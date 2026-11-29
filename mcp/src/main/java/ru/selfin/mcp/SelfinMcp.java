@@ -2,6 +2,7 @@ package ru.selfin.mcp;
 
 import io.modelcontextprotocol.json.McpJsonDefaults;
 import io.modelcontextprotocol.server.McpServer;
+import io.modelcontextprotocol.server.McpSyncServer;
 import io.modelcontextprotocol.server.McpSyncServerExchange;
 import io.modelcontextprotocol.server.transport.StdioServerTransportProvider;
 import io.modelcontextprotocol.spec.McpError;
@@ -9,6 +10,7 @@ import io.modelcontextprotocol.spec.McpSchema;
 
 import java.io.IOException;
 import java.net.URI;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -38,6 +40,12 @@ public final class SelfinMcp {
             return;
         }
 
+        var transport = new StdioServerTransportProvider(McpJsonDefaults.getMapper());
+        var server = configure(McpServer.sync(transport), selfin);
+        Runtime.getRuntime().addShutdownHook(new Thread(server::close, "selfin-mcp-shutdown"));
+    }
+
+    static McpSyncServer configure(McpServer.SyncSpecification<?> specification, SelfinClient selfin) {
         var tool = McpSchema.Tool.builder("get_available_money",
                         Map.of("type", "object", "properties", Map.of(), "additionalProperties", false))
                 .description("""
@@ -48,12 +56,12 @@ public final class SelfinMcp {
                         """)
                 .annotations(McpSchema.ToolAnnotations.builder().readOnlyHint(true).build())
                 .build();
-        var transport = new StdioServerTransportProvider(McpJsonDefaults.getMapper());
         var plans = new PlanTools(selfin);
         var facts = new FactTools(selfin);
         var expensePreview = new ExpensePreview(selfin);
         var analytics = new ExpenseAnalytics(selfin);
-        var server = McpServer.sync(transport)
+        return specification
+                .requestTimeout(Duration.ofMinutes(2))
                 .serverInfo("selfin", "0.1.0")
                 .capabilities(McpSchema.ServerCapabilities.builder().tools(false).build())
                 .toolCall(tool, (exchange, request) -> getAvailableMoney(selfin, request.arguments()))
@@ -256,7 +264,6 @@ public final class SelfinMcp {
                         facts.save(arguments(request, SaveRequest.class).draftId(),
                                 line -> confirm(exchange, "Записать эту трату в Selfin?", List.of(line)))))
                 .build();
-        Runtime.getRuntime().addShutdownHook(new Thread(server::close, "selfin-mcp-shutdown"));
     }
 
     static McpSchema.CallToolResult getAvailableMoney(SelfinClient selfin, Map<String, Object> arguments) {
@@ -300,8 +307,14 @@ public final class SelfinMcp {
             throw new IllegalArgumentException("Этот клиент не поддерживает подтверждение списка. Вызов записи недоступен.");
         }
         String message = title + "\n\n" + String.join("\n", lines);
-        McpSchema.ElicitResult response = exchange.createElicitation(
-                McpSchema.ElicitFormRequest.builder(message, CONFIRMATION_SCHEMA).build());
+        McpSchema.ElicitResult response;
+        try {
+            response = exchange.createElicitation(
+                    McpSchema.ElicitFormRequest.builder(message, CONFIRMATION_SCHEMA).build());
+        } catch (RuntimeException exception) {
+            throw new IllegalArgumentException(
+                    "Не удалось получить подтверждение в клиенте. Ничего не записано.");
+        }
         return response != null && response.action() == McpSchema.ElicitResult.Action.ACCEPT
                 && response.content() != null && Boolean.TRUE.equals(response.content().get("confirm"));
     }
