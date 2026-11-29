@@ -2,6 +2,8 @@ package ru.selfin.mcp;
 
 import com.sun.net.httpserver.HttpServer;
 import io.modelcontextprotocol.spec.McpSchema;
+import io.modelcontextprotocol.server.McpServer;
+import io.modelcontextprotocol.server.McpSyncServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -10,6 +12,7 @@ import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
@@ -131,7 +134,32 @@ class SelfinMcpTest {
                 () -> new SelfinClient(URI.create("http://example.test"), TOKEN));
     }
 
+    @Test
+    void configuresTwoMinuteClientRequestTimeout() {
+        var specification = new CapturingSpecification();
+
+        SelfinMcp.configure(specification, new SelfinClient(base, TOKEN));
+
+        assertEquals(Duration.ofMinutes(2), specification.requestTimeout);
+    }
+
     private McpSchema.CallToolResult call(Map<String, Object> arguments) {
         return SelfinMcp.getAvailableMoney(new SelfinClient(base, TOKEN), arguments);
+    }
+
+    private static final class CapturingSpecification
+            extends McpServer.SyncSpecification<CapturingSpecification> {
+        private Duration requestTimeout;
+
+        @Override
+        public McpServer.SyncSpecification<CapturingSpecification> requestTimeout(Duration timeout) {
+            requestTimeout = timeout;
+            return super.requestTimeout(timeout);
+        }
+
+        @Override
+        public McpSyncServer build() {
+            return null;
+        }
     }
 }

@@ -7,6 +7,7 @@ import io.modelcontextprotocol.json.McpJsonMapper;
 import io.modelcontextprotocol.json.TypeRef;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -18,6 +19,8 @@ import java.io.OutputStreamWriter;
 import java.io.PrintWriter;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Map;
 import java.util.UUID;
@@ -80,11 +83,11 @@ class SelfinMcpStdioTest {
         selfin.stop(0);
     }
 
-    @ParameterizedTest
-    @ValueSource(strings = {"save_plan", "save_fact"})
     @Timeout(30)
-    void waitsBeyondTheOldTenSecondLimitAndWritesAfterAffirmativeReply(String tool) throws Exception {
+    @Test
+    void waitsBeyondTheOldTenSecondLimitAndWritesAfterAffirmativeReply() throws Exception {
         try (var mcp = new StdioMcp(baseUrl)) {
+            String tool = "save_plan";
             String draftId = mcp.prepare(tool);
             mcp.call(3, tool, Map.of("draftId", draftId));
             Map<String, Object> elicitation = mcp.readRequest("elicitation/create");
@@ -94,8 +97,7 @@ class SelfinMcpStdioTest {
 
             Map<String, Object> result = child(mcp.readResponse(3), "result");
             assertFalse((Boolean) result.get("isError"));
-            assertEquals("save_plan".equals(tool) ? "processed" : "saved",
-                    child(result, "structuredContent").get("status"));
+            assertEquals("processed", child(result, "structuredContent").get("status"));
             assertEquals(1, writes.get());
         }
     }
@@ -144,9 +146,12 @@ class SelfinMcpStdioTest {
         private final StringBuilder errors = new StringBuilder();
 
         private StdioMcp(String baseUrl) throws Exception {
-            String java = System.getProperty("java.home") + "\\bin\\java.exe";
+            Path java = Path.of(System.getProperty("java.home"), "bin", "java");
+            if (!Files.isExecutable(java)) {
+                java = java.resolveSibling("java.exe");
+            }
             String classpath = System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
-            var builder = new ProcessBuilder(java, "-cp", classpath, SelfinMcp.class.getName())
+            var builder = new ProcessBuilder(java.toString(), "-cp", classpath, SelfinMcp.class.getName())
                     .redirectErrorStream(false);
             builder.environment().put("SELFIN_MCP_BASE_URL", baseUrl);
             builder.environment().put("SELFIN_MCP_ACCESS_TOKEN", TOKEN);

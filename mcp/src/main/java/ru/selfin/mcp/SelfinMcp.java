@@ -5,7 +5,6 @@ import io.modelcontextprotocol.server.McpServer;
 import io.modelcontextprotocol.server.McpSyncServer;
 import io.modelcontextprotocol.server.McpSyncServerExchange;
 import io.modelcontextprotocol.server.transport.StdioServerTransportProvider;
-import io.modelcontextprotocol.spec.McpError;
 import io.modelcontextprotocol.spec.McpSchema;
 
 import java.io.IOException;
@@ -351,8 +350,6 @@ public final class SelfinMcp {
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
             return error("Запрос прервался. Повтори запрос с теми же параметрами.");
-        } catch (McpError exception) {
-            return error("Не удалось получить подтверждение в клиенте Codex.");
         }
     }
 
