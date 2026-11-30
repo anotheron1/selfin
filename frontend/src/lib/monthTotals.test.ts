@@ -78,6 +78,11 @@ describe('итог тремя фразами (п. 5) и четвёртая — �
             ['Ушло', 72850, 'по плану 61 600', '+11 250'],
             ['Отложено', 10000, 'по плану 8 000', '+2 000'],
         ]);
+        // «Впереди по плану ещё» — только у идущего месяца (п. 7), даже если план не добран.
+        for (const state of ['past', 'future'] as const) {
+            expect(plain(summaryPhrases(monthTotals(OCT), state, { incomeAhead: '', ahead: 5000, bookings: 'Аренда — 3 окт.' })
+                .map(x => x.lead))).not.toContain('Впереди по плану ещё');
+        }
     });
 
     it('месяц идёт: «по плану на месяц», доходы впереди, «впереди по плану» с бронями; разницы нет', () => {
@@ -215,6 +220,10 @@ describe('строки категорий (пп. 5, 7)', () => {
             ['Жильё и быт', true, 'план 25 000 · впереди: Аренда — сегодня'],
             ['Связь и подписки', true, 'план 1 600 · впереди: Связь — 15 и 25 нояб.'],
         ]);
+        // «Впереди: …» — только у строки без записей (п. 7): у «Продуктов» записи есть, план 20-го — не под строкой.
+        const later = plan({ categoryName: 'Продукты', priority: 'MEDIUM', plannedAmount: 3000, description: 'Ашан', date: '2026-11-20' });
+        expect(plain(totalsRows(nov, [...novEvents, later], 'EXPENSE', 'now', '2026-11-12', bars)[0].note))
+            .toBe('план 15 000 · к концу ~16 200 · Пятёрочка');
     });
 
     it('прогноз — только у идущего месяца', () => {
@@ -227,9 +236,10 @@ describe('строки категорий (пп. 5, 7)', () => {
         expect(plain(aheadOfPlan(r))).toBe(9360 + 500);
     });
 
-    it('брони впереди — с датой от сегодня и без записи; ожидания и закрытые не в счёт', () => {
+    it('брони впереди — с датой от сегодня и без записи; ожидания, закрытые и оплаченные частью не в счёт', () => {
         expect(plain(bookingsAhead([
             ...novEvents,
+            plan({ plannedAmount: 25000, description: 'Оплачена частью', date: '2026-11-20', linkedFactsCount: 1, linkedFactsAmount: 5000 }),
             plan({ plannedAmount: 300, description: 'Стрижка', priority: 'MEDIUM', date: '2026-11-20' }),
             plan({ plannedAmount: 300, description: 'Вчера', date: '2026-11-11' }),
             plan({ plannedAmount: 300, description: 'Закрыта по-старому', date: '2026-11-20', factAmount: 300 }),
@@ -251,7 +261,8 @@ describe('«Кроме этого — в «Ушло» не входит» (п. 5
         const events = [
             ev({ type: 'FUND_TRANSFER', categoryName: 'Накопление', targetFundName: 'Отпуск', factAmount: 8000 }),
             plan({ type: 'FUND_TRANSFER', categoryName: 'Накопление', targetFundName: 'Отпуск', plannedAmount: 8000, linkedFactsCount: 1, linkedFactsAmount: 8000 }),
-            ev({ type: 'FUND_TRANSFER', categoryName: 'Накопление', targetFundName: 'НЗ', factAmount: 2000 }),
+            // План копилки — только из строк плана, даже если у записи стоит сумма плана.
+            ev({ type: 'FUND_TRANSFER', categoryName: 'Накопление', targetFundName: 'НЗ', factAmount: 2000, plannedAmount: 2000 }),
             plan({ type: 'FUND_TRANSFER', categoryName: 'Накопление', targetFundName: 'Машина', plannedAmount: 5000 }),
         ];
         expect(plain(beyondSaved(events))).toEqual({ total: 10000, note: 'Отпуск 8 000 · план 8 000; НЗ 2 000 · без плана' });
