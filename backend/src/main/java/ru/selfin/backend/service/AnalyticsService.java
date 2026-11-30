@@ -61,9 +61,12 @@ public class AnalyticsService {
                 eventRepository.findFirstLiveRowDate());
     }
 
-    /** {@code true} — покупки «в кредит», {@code false} — всё, что идёт в «Ушло» и «Пришло». */
+    /**
+     * {@code true} — покупки «в кредит», {@code false} — всё, что идёт в «Ушло» и «Пришло». Покупка — с суммой: запись,
+     * у которой сумму сняли, а отметка осталась, ничего не купила (то же правило — «в кредит записано» листа).
+     */
     private static Map<Boolean, List<FinancialEvent>> byCredit(List<FinancialEvent> events) {
-        return events.stream().collect(Collectors.partitioningBy(FinancialEvent::isOnCredit));
+        return events.stream().collect(Collectors.partitioningBy(e -> e.isOnCredit() && e.getFactAmount() != null));
     }
 
     /**

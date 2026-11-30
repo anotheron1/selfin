@@ -171,6 +171,18 @@ class AnalyticsServiceTest {
         assertThat(report.rows()).extracting(RowDto::type).doesNotContain(RowType.TOTAL_CREDIT);
     }
 
+    @Test
+    @DisplayName("запись «в кредит» без суммы — не покупка: ни в списке, ни строкой «Куплено в кредит»")
+    void onCreditWithoutAmount_notAPurchase() {
+        // PATCH /events/{id}/fact с factAmount: null снимает сумму, отметка остаётся (ревью PR 1 без контекста).
+        monthReturns(fact(category("Покупки", Priority.MEDIUM), TODAY, null, true, "Телевизор"));
+        when(eventRepository.findFirstLiveRowDate()).thenReturn(TODAY);
+
+        assertThat(service.getReport(TODAY).creditPurchases()).isEmpty();
+        assertThat(service.getMultiMonthReport(TODAY.withDayOfMonth(1), TODAY.withDayOfMonth(TODAY.lengthOfMonth()))
+                .rows()).extracting(RowDto::type).doesNotContain(RowType.TOTAL_CREDIT);
+    }
+
     // ─── вид категории в строке (срез 5, п. 3) ───────────────────────────────
 
     @Test

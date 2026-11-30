@@ -200,8 +200,14 @@ class MonthPlanFromCoreIT {
         mockMvc.perform(post("/api/v1/wishlist/items/{id}/convert", toFund).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"sourceKind\": \"WISHLIST\", \"target\": \"FUND\"}"))
                 .andExpect(status().isOk());
+        // План из конверсии — позже хотелки: её деньги несёт он, своей датой (ревью PR 1 без контекста).
+        String toPlan = wishlist("В план", 30_000, day);
+        mockMvc.perform(post("/api/v1/wishlist/items/{id}/convert", toPlan).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"sourceKind\": \"WISHLIST\", \"target\": \"PLAN_EVENT\", \"planDate\": \"%s\"}"
+                                .formatted(later)))
+                .andExpect(status().isOk());
 
-        assertThat(firstRowDate()).as("удалённая, обсуждаемая и сконвертированная в копилку — не строки месяца")
+        assertThat(firstRowDate()).as("удалённая, обсуждаемая и сконвертированные — не строки месяца")
                 .isEqualTo(later);
         assertThat(monthsOfWindow()).containsExactly(YearMonth.from(later).toString());
 
