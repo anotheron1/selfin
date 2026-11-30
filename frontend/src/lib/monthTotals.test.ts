@@ -264,6 +264,8 @@ describe('«Кроме этого — в «Ушло» не входит» (п. 5
             total: 65000.5, note: 'Ноутбук, «Покупки»; «Техника». Возвращаешь платежами — они в «Ушло» своего месяца.',
         });
         expect(plain(beyondCredit([]))).toBeNull();
+        const four = ['А', 'Б', 'В', 'Г'].map(d => ({ description: d, categoryName: 'К', amount: 1, date: '2026-10-01' }));
+        expect(plain(beyondCredit(four)!.note)).toBe('А, «К»; Б, «К»; В, «К» и ещё 1. Возвращаешь платежами — они в «Ушло» своего месяца.');
     });
 });
 
