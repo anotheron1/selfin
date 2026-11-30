@@ -51,7 +51,9 @@ describe('таблица (п. 18)', () => {
     });
 
     it('доход — цветом дохода; «Доходы минус расходы» — обычным, минус — знаком (Р4, правило 12)', () => {
-        expect(html).toMatch(/text-sf-accent">81 000/);
+        // «Доходы» и «Зарплата» — по четыре месяца; больше цвета дохода в таблице нет.
+        expect(html.match(/text-sf-accent">/g)).toHaveLength(8);
+        expect(html).toMatch(/└<\/span>Зарплата<\/th><td[^>]*><span class="[^"]*text-sf-accent">75 000/);
         expect(html).not.toMatch(/text-sf-accent">8 150/);
         expect(text(html)).toContain('−7 740');
     });
