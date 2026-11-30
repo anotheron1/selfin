@@ -21,14 +21,18 @@ export function monthsWindow(period: MonthsPeriod, year: number, month: number):
 
 const monthName = (year: number, month: number) => new Date(year, month, 1).toLocaleDateString('ru-RU', { month: 'long' });
 
-/** Надпись окна: «май – октябрь 2026», через год — «ноябрь 2025 – январь 2026», у «Года» — «2026». */
+const monthShort = (year: number, month: number) => new Date(year, month, 1).toLocaleDateString('ru-RU', { month: 'short' });
+
+/**
+ * Надпись окна: «май – октябрь 2026», у «Года» — «2026». Через год — короткими именами, «сент. 2026 – февр. 2027»:
+ * полными строка не помещается в 390 и страница уезжает вбок (ревью PR 2, замер — 379 px из 358).
+ */
 export function windowTitle(period: MonthsPeriod, year: number, month: number): string {
     if (period === 'year') return String(year);
     const start = new Date(year, month - (period === '3m' ? 2 : 5), 1);
-    const from = monthName(start.getFullYear(), start.getMonth());
     return start.getFullYear() === year
-        ? `${from} – ${monthName(year, month)} ${year}`
-        : `${from} ${start.getFullYear()} – ${monthName(year, month)} ${year}`;
+        ? `${monthName(year, start.getMonth())} – ${monthName(year, month)} ${year}`
+        : `${monthShort(start.getFullYear(), start.getMonth())} ${start.getFullYear()} – ${monthShort(year, month)} ${year}`;
 }
 
 /** Вид следует за периодом, значок подменяет до смены периода (решение 69, как календарь «Сегодня»). */

@@ -28,6 +28,8 @@ export default function Analytics() {
     useEffect(() => {
         let live = true;
         setLoading(true);
+        // Месяц сменился в том же экране (вкладка, «назад») — прежние суммы не остаются под новым заголовком (ревью Gemini).
+        setAnalytics(null);
         fetchAnalyticsReport(`${month}-01`)
             .then(r => { if (live) setAnalytics(r); })
             .finally(() => { if (live) setLoading(false); });

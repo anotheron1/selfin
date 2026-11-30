@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ChartNoAxesColumn, LayoutGrid } from 'lucide-react';
-import { Choices } from '@/ds';
+import { Button, Choices } from '@/ds';
 import { cn } from '@/lib/utils';
 import { fetchEventMonths, fetchMultiMonthReport } from '../api';
+import { CHANGED } from '../api/client';
 import MonthPicker from '../components/journal/MonthPicker';
 import { todayIso } from '../lib/factDate';
 import { fmtNum } from '../lib/format';
@@ -30,6 +31,7 @@ const byMonth = (report: MultiMonthReport, type: MultiMonthRowType) =>
 /** Столбцы: ушло заливкой, по плану пунктиром, пришло кружком; сумма «ушло» — над самым высоким из трёх. */
 export function Bars({ report, selected }: { report: MultiMonthReport; selected: string }) {
     const out = byMonth(report, 'TOTAL_EXPENSE'), inc = byMonth(report, 'TOTAL_INCOME');
+    const crowded = report.months.length > 10;
     const cols = report.months.map(m => ({
         m, out: out.get(m)?.actual ?? null, plan: out.get(m)?.planned ?? 0, income: inc.get(m)?.actual ?? null,
     }));
@@ -58,7 +60,8 @@ export function Bars({ report, selected }: { report: MultiMonthReport; selected:
                                 style={{ bottom: `calc(${pct(top)} + 8px)` }}>{fmtNum(c.out)}</span>}
                         </span>
                         <span className={cn('pt-1 text-center text-sf-caption lg:text-sf-label', on ? 'font-semibold text-sf-ink' : 'text-sf-muted')}>
-                            {shortMonth(c.m)}
+                            {/* Одиннадцать и двенадцать месяцев на 390 словами слипаются («февр.», «сент.» в 30 px) — буквой, как клетки «Года». */}
+                            {crowded ? <><span className="lg:hidden">{shortMonth(c.m)[0].toUpperCase()}</span><span className="hidden lg:inline">{shortMonth(c.m)}</span></> : shortMonth(c.m)}
                         </span>
                     </Link>
                 );
@@ -113,10 +116,12 @@ function MonthsRow({ row, months }: { row: MultiMonthRow; months: string[] }) {
 /** Таблица под столбцами: на 390 открыта на последнем месяце, колонка статей стоит на месте; на 1440 — без прокрутки. */
 export function MonthsTable({ report, selected }: { report: MultiMonthReport; selected: string }) {
     const scroller = useRef<HTMLDivElement>(null);
+    // К последнему месяцу — когда сменились месяцы, а не когда те же числа перечитаны после записи.
+    const months = report.months.join();
     useEffect(() => {
         const el = scroller.current;
         if (el) el.scrollLeft = el.scrollWidth;
-    }, [report]);
+    }, [months]);
     return (
         <>
             <div ref={scroller} className="-mx-4 mt-5 overflow-x-auto lg:mx-0">
@@ -155,13 +160,16 @@ export function YearCells({ report, selected, today, before }: {
     /** Строка клеток; без категории — «Ушло всего»: жирным, нажатие — итоги месяца целиком. */
     const line = (row: MultiMonthRow, name: string, category?: string) => {
         const actual = new Map(row.values.map(v => [v.month, v.actual]));
-        const levels = rowLevels(report.months.map(m => actual.get(m) ?? null), states);
+        const values = report.months.map(m => actual.get(m) ?? null);
+        const levels = rowLevels(values, states);
+        // Ступень видна только цветом — диктору сумма словами (ревью PR 2).
+        const said = (i: number) => values[i] ? fmtNum(values[i]!) : states[i] === 'ahead' ? 'впереди' : 'записей нет';
         return (
             <div key={row.label} className="flex items-center gap-1.5 py-[3px]">
                 <span className={cn('w-[104px] shrink-0 text-sf-label lg:w-[200px] lg:text-sf-control', !category && 'font-semibold')}>{name}</span>
                 <span className="flex min-w-0 flex-1 gap-0.5 lg:flex-none">
                     {report.months.map((m, i) => (
-                        <Link key={m} to={monthLink(m, category)} aria-label={`${name}, ${monthLabel(m)}`}
+                        <Link key={m} to={monthLink(m, category)} aria-label={`${name}, ${monthLabel(m)} — ${said(i)}`}
                             className={cn(CELL, 'aspect-square rounded-[6px]',
                                 states[i] === 'ahead' ? 'border-[1.5px] border-dashed border-[var(--sf-bar-go)]' : levels[i] == null && 'bg-sf-chip',
                                 states[i] === 'now' && 'shadow-[inset_0_0_0_1.5px_var(--sf-accent)]')}
@@ -205,22 +213,34 @@ export function YearCells({ report, selected, today, before }: {
     );
 }
 
-export default function Months() {
+export default function Months({ refreshSignal }: { refreshSignal?: number }) {
     const now = new Date();
     const [period, setPeriod] = useState<MonthsPeriod>('6m');
     const [manual, setManual] = useState<MonthsView | null>(null);
     const [{ year, month }, setSelected] = useState({ year: now.getFullYear(), month: now.getMonth() });
-    const [report, setReport] = useState<MultiMonthReport | null>(null);
-    const [failed, setFailed] = useState(false);
     const { startDate, endDate } = monthsWindow(period, year, month);
+    const window_ = `${startDate}/${endDate}`;
+    // Отчёт — вместе с окном, к которому прочитан: смена окна — «Загрузка...», а перечитывание того же окна после записи
+    // (refreshSignal, CHANGED — как у «Денег») меняет числа на месте, без мигания и без сброса прокрутки таблицы.
+    const [loaded, setLoaded] = useState<{ window: string; report: MultiMonthReport } | null>(null);
+    const [failed, setFailed] = useState<string | null>(null);
+    const [again, setAgain] = useState(0);
 
     useEffect(() => {
         let live = true;
-        setReport(null);
-        setFailed(false);
-        fetchMultiMonthReport(startDate, endDate).then(r => { if (live) setReport(r); }, () => { if (live) setFailed(true); });
+        fetchMultiMonthReport(startDate, endDate).then(
+            r => { if (live) { setLoaded({ window: window_, report: r }); setFailed(null); } },
+            () => { if (live) setFailed(window_); });
         return () => { live = false; };
-    }, [startDate, endDate]);
+    }, [startDate, endDate, window_, refreshSignal, again]);
+
+    useEffect(() => {
+        const reload = () => setAgain(n => n + 1);
+        window.addEventListener(CHANGED, reload);
+        return () => window.removeEventListener(CHANGED, reload);
+    }, []);
+
+    const report = loaded?.window === window_ ? loaded.report : null;
 
     const view = monthsView(period, manual);
     const selected = ym(year, month);
@@ -243,8 +263,13 @@ export default function Months() {
                 <MonthPicker year={year} month={month} title={windowTitle(period, year, month)} byYear={period === 'year'}
                     onChange={(y, m) => setSelected({ year: y, month: m })} loadMonths={fetchEventMonths} />
             </div>
-            {failed && <p role="alert" className="py-10 text-center text-sf-body text-sf-muted">Не удалось загрузить — попробуй ещё раз</p>}
-            {!failed && !report && <p className="animate-pulse py-10 text-center text-sf-note text-sf-muted">Загрузка...</p>}
+            {!report && failed === window_ && (
+                <div role="alert" className="flex flex-col items-center gap-3 py-10 text-center text-sf-body text-sf-muted">
+                    Не удалось загрузить
+                    <Button size="s" onClick={() => { setFailed(null); setAgain(n => n + 1); }}>Повторить</Button>
+                </div>
+            )}
+            {!report && failed !== window_ && <p className="animate-pulse py-10 text-center text-sf-note text-sf-muted">Загрузка...</p>}
             {report && report.months.length === 0 && <p className="py-10 text-center text-sf-body text-sf-muted">В эти месяцы записей нет.</p>}
             {report && report.months.length > 0 && (view === 'bars'
                 ? <>

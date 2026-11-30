@@ -72,7 +72,7 @@ function Screens() {
             <Route path="/budget" element={<Budget refreshSignal={refreshKey} />} />
             <Route path="/funds" element={<Funds refreshSignal={refreshKey} />} />
             <Route path="/analytics" element={<Analytics />} />
-            <Route path="/months" element={<Months />} />
+            <Route path="/months" element={<Months refreshSignal={refreshKey} />} />
             <Route path="/capital" element={<Capital refreshSignal={refreshKey} />} />
             <Route path="/strategy" element={<Strategy />} />
             <Route path="/wishlist" element={<Wishlist />} />

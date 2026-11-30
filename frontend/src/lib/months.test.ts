@@ -22,7 +22,10 @@ describe('окно', () => {
 
     it('надпись окна', () => {
         expect(windowTitle('6m', 2026, 9)).toBe('май – октябрь 2026');
-        expect(windowTitle('3m', 2026, 0)).toBe('ноябрь 2025 – январь 2026');
+        // Через год — короткими: «сентябрь 2026 – февраль 2027» на 390 не помещалась.
+        expect(windowTitle('3m', 2026, 0)).toBe('нояб. 2025 – янв. 2026');
+        expect(windowTitle('6m', 2027, 1)).toBe('сент. 2026 – февр. 2027');
+        expect(windowTitle('6m', 2026, 11)).toBe('июль – декабрь 2026');
         expect(windowTitle('year', 2026, 9)).toBe('2026');
     });
 });

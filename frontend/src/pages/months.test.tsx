@@ -83,6 +83,16 @@ describe('столбцы (п. 16)', () => {
         expect(labels.map(m => [m[2], m[1].includes('hidden')])).toEqual([['63 100', true], ['72 850', false], ['7 740', true]]);
     });
 
+    it('двенадцать месяцев на 390 — буквой, на 1440 — словом; шесть — словом везде', () => {
+        const year = Array.from({ length: 12 }, (_, i) => `2026-${String(i + 1).padStart(2, '0')}`);
+        const full: MultiMonthReport = { months: year, rows: [{ type: 'TOTAL_EXPENSE', label: 'Расходы', categoryType: null,
+            values: year.map(month => ({ month, planned: 1000, actual: 900 })) }] };
+        const twelve = render(<Bars report={full} selected="2026-10" />);
+        expect(twelve).toContain('<span class="lg:hidden">Ф</span><span class="hidden lg:inline">февр.</span>');
+        expect(html).not.toContain('lg:hidden">С');
+        expect(text(html)).toMatch(/сент\. .*окт\. .*нояб\. .*дек\./);
+    });
+
     it('у месяца впереди — только план, без столбца и кружка', () => {
         const dec = html.slice(html.indexOf('href="/analytics?month=2026-12"'));
         expect(dec).toContain('data-plan');
@@ -116,6 +126,12 @@ describe('«Год» клетками (п. 16)', () => {
         expect(cells('Продукты')[2]).toMatch(/bg-sf-chip/);
     });
 
+    it('диктору — сумма словами: ступень видна только цветом', () => {
+        expect(cells('Кафе и доставка')[1]).toContain('aria-label="Кафе и доставка, октябрь 2026 — 3 650"');
+        expect(cells('Продукты')[2]).toContain('aria-label="Продукты, ноябрь 2026 — записей нет"');
+        expect(cells('Продукты')[3]).toContain('aria-label="Продукты, декабрь 2026 — впереди"');
+    });
+
     it('подписи и месяцы до первой записи', () => {
         expect(text(html)).toContain('в строке: меньше больше месяц идёт впереди Нажми на клетку — итоги этой категории за тот месяц. До сентября записей нет — колонок нет.');
         const fromStart = render(<YearCells report={REPORT} selected="2026-10" today="2026-11-30" before={null} />);
@@ -142,6 +158,18 @@ describe('экран', () => {
     it('периоды и таблица ушли из «Итогов месяца» — экран про один месяц (решение 68)', async () => {
         const src = (await import('node:fs')).readFileSync(new URL('./Analytics.tsx', import.meta.url), 'utf8');
         expect(src).not.toMatch(/Preset|fetchMultiMonthReport|AnalyticsRow|12 мес/);
-        expect(src).toContain("monthParam(params.get('month'))");
+        // Сторож по исходнику: экран не рендерится без браузера. Месяц — из адреса, в запрос — его первое число,
+        // прежние суммы сбрасываются до ответа (ревью PR 2).
+        expect(src).toContain("const month = monthParam(params.get('month')) ?? current;");
+        expect(src).toMatch(/setAnalytics\(null\);\s*fetchAnalyticsReport\(`\$\{month\}-01`\)/);
+    });
+
+    it('перечитывается после записи и по «Повторить» (ревью PR 2)', async () => {
+        const src = (await import('node:fs')).readFileSync(new URL('./Months.tsx', import.meta.url), 'utf8');
+        expect(src).toMatch(/window\.addEventListener\(CHANGED, reload\)/);
+        expect(src).toMatch(/\[startDate, endDate, window_, refreshSignal, again\]\);/);
+        expect(src).toMatch(/onClick=\{\(\) => \{ setFailed\(null\); setAgain\(n => n \+ 1\); \}\}>Повторить</);
+        const app = (await import('node:fs')).readFileSync(new URL('../App.tsx', import.meta.url), 'utf8');
+        expect(app).toContain('<Months refreshSignal={refreshKey} />');
     });
 });
