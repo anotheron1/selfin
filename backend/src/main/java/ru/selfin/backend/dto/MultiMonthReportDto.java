@@ -27,6 +27,8 @@ public record MultiMonthReportDto(
         TOTAL_INCOME,
         TOTAL_EXPENSE,
         TOTAL_FUND_TRANSFER,
+        /** «Куплено в кредит» (срез 5, п. 2): только если в окне есть такие записи; в «Расходы» они не входят. */
+        TOTAL_CREDIT,
         CATEGORY,
         /** «Доходы минус расходы», не остаток: имя — от прежней подписи «Баланс», контракт не ломаем (Р4). */
         BALANCE

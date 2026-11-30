@@ -1,5 +1,7 @@
 package ru.selfin.backend.dto;
 
+import ru.selfin.backend.model.enums.Priority;
+
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
@@ -13,10 +15,14 @@ import java.util.List;
  *
  * @param planFact          отчёт план-факт по категориям
  * @param priorityBreakdown разбивка месяца по характеру строк
+ * @param creditPurchases   покупки «в кредит» месяца по дате — в «Ушло» не входят (срез 5, п. 2; решение 67)
+ * @param firstRowDate      дата самой ранней живой строки человека; {@code null} — строк нет (срез 5, п. 4)
  */
 public record AnalyticsReportDto(
         PlanFactReport planFact,
-        PriorityBreakdown priorityBreakdown) {
+        PriorityBreakdown priorityBreakdown,
+        List<CreditPurchase> creditPurchases,
+        LocalDate firstRowDate) {
 
     /**
      * Строка отчёта план-факт по одной категории.
@@ -26,13 +32,19 @@ public record AnalyticsReportDto(
      * @param planned      суммарный план за период
      * @param fact         суммарный факт за период
      * @param delta        разница {@code fact - planned}; отрицательная = перерасход (EXPENSE) / недобор (INCOME)
+     * @param priority     вид категории — бронь, ожидание, хотелка (срез 5, п. 3); из категории, а не из записей
      */
     public record CategoryPlanFact(
             String categoryName,
             String type,
             BigDecimal planned,
             BigDecimal fact,
-            BigDecimal delta) {
+            BigDecimal delta,
+            Priority priority) {
+    }
+
+    /** Покупка «в кредит»: деньги ушли с кредитки, в «Ушло» их нет — их вычтут возвраты на кредитку. */
+    public record CreditPurchase(String description, String categoryName, BigDecimal amount, LocalDate date) {
     }
 
     /**

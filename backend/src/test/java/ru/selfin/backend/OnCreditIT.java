@@ -61,8 +61,8 @@ class OnCreditIT {
     // ── п. 1: запись в кредит ────────────────────────────────────────────────
 
     @Test
-    @DisplayName("в кредит: остаток основной и «Свободно» прежние; запись в журнале с отметкой и в аналитике")
-    void onCredit_leavesCardAndFree_staysInJournalAndAnalytics() throws Exception {
+    @DisplayName("в кредит: остаток основной и «Свободно» прежние; запись в журнале с отметкой, в итогах — своим списком")
+    void onCredit_leavesCardAndFree_staysInJournalAndOwnList() throws Exception {
         BigDecimal free = pocket();
         BigDecimal card = mainByRecords();
 
@@ -73,9 +73,38 @@ class OnCreditIT {
         JsonNode row = journalRow(id);
         assertThat(row.get("onCredit").asBoolean()).as("журнал пишет «в кредит»").isTrue();
         assertThat(row.get("factAmount").decimalValue()).isEqualByComparingTo("30000");
-        assertThat(json(mvc.perform(get("/api/v1/analytics/report?date=" + today)).andExpect(status().isOk()))
-                .get("planFact").get("totalFactExpense").decimalValue())
-                .as("покупка — расход месяца, как любая трата").isEqualByComparingTo("30000");
+        // Решение 67: «Ушло» считает, как «Свободно», — покупка в кредит его не уменьшала, возвраты уменьшают.
+        JsonNode report = report();
+        assertThat(report.get("planFact").get("totalFactExpense").decimalValue())
+                .as("покупка в кредит — не в «Ушло»").isEqualByComparingTo("0");
+        assertThat(report.get("creditPurchases")).singleElement().satisfies(p -> {
+            assertThat(p.get("amount").decimalValue()).isEqualByComparingTo("30000");
+            assertThat(p.get("description").asText()).isEqualTo("трата");
+            assertThat(p.get("date").asText()).isEqualTo(today.toString());
+        });
+    }
+
+    @Test
+    @DisplayName("итоги месяца и по месяцам: возврат на кредитку — в «Ушло», покупка в кредит — своей строкой; "
+            + "снятая отметка возвращает её в категорию")
+    void reports_repaymentInSpent_purchaseOwnRow_unmarkBringsBack() throws Exception {
+        String shop = category(0);
+        String bought = id(fact(shop, today, "30000", "EXPENSE", true).andExpect(status().isCreated()));
+        fact(category(1), today, "10000", "EXPENSE", false).andExpect(status().isCreated());
+
+        assertThat(report().get("planFact").get("totalFactExpense").decimalValue()).isEqualByComparingTo("10000");
+        JsonNode rows = multiMonth().get("rows");
+        assertThat(thisMonth(rows, "TOTAL_EXPENSE").get("actual").decimalValue()).isEqualByComparingTo("10000");
+        assertThat(thisMonth(rows, "TOTAL_CREDIT").get("actual").decimalValue()).isEqualByComparingTo("30000");
+        assertThat(thisMonth(rows, "BALANCE").get("actual").decimalValue()).as("доходов нет: 0 − 10 000")
+                .isEqualByComparingTo("-10000");
+
+        patchFact(bought, "{\"factAmount\": 30000, \"onCredit\": false}").andExpect(status().isOk());
+
+        JsonNode report = report();
+        assertThat(report.get("planFact").get("totalFactExpense").decimalValue()).isEqualByComparingTo("40000");
+        assertThat(report.get("creditPurchases")).isEmpty();
+        assertThat(multiMonth().get("rows")).extracting(r -> r.get("type").asText()).doesNotContain("TOTAL_CREDIT");
     }
 
     @Test
@@ -231,6 +260,21 @@ class OnCreditIT {
                         .content("{\"date\":\"%s\",\"amount\":%s%s}".formatted(date, amount,
                                 account != null ? ",\"accountId\":\"" + account + "\"" : "")))
                 .andExpect(status().isCreated());
+    }
+
+    private JsonNode report() throws Exception {
+        return json(mvc.perform(get("/api/v1/analytics/report?date=" + today)).andExpect(status().isOk()));
+    }
+
+    private JsonNode multiMonth() throws Exception {
+        return json(mvc.perform(get("/api/v1/analytics/multi-month").param("startDate", today.withDayOfMonth(1).toString())
+                .param("endDate", today.toString())).andExpect(status().isOk()));
+    }
+
+    /** Значение строки отчёта по месяцам за текущий месяц — окно из одного месяца. */
+    private static JsonNode thisMonth(JsonNode rows, String type) {
+        for (JsonNode r : rows) if (type.equals(r.get("type").asText())) return r.get("values").get(0);
+        throw new AssertionError("нет строки " + type);
     }
 
     private JsonNode sheet() throws Exception {
