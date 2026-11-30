@@ -9,6 +9,7 @@ import Capital from './pages/Capital';
 import Budget from './pages/Budget';
 import Funds from './pages/Funds';
 import { ConsentText, Privacy } from './pages/Legal';
+import Months from './pages/Months';
 import Settings from './pages/Settings';
 import SignIn from './pages/SignIn';
 import Start from './pages/Start';
@@ -19,12 +20,13 @@ import Wishlist from './pages/Wishlist';
 
 /**
  * Журнал на широком экране — две колонки, основной список и ожидания (ANO-176), и в прежние
- * 672 px они не помещаются; «Деньги» (срез 4) — тоже две колонки. «Сегодня» (срез 2) раскладывает ширину сам: небо и
+ * 672 px они не помещаются; «Деньги» (срез 4) — тоже две колонки; «По месяцам» (срез 5) — таблица всех месяцев окна
+ * без прокрутки вбок. «Сегодня» (срез 2) раскладывает ширину сам: небо и
  * пейзаж — во всю ширину окна. Остальные экраны раскладываются под ширину в своих срезах.
  */
 function Main({ children }: { children: React.ReactNode }) {
   const path = useLocation().pathname;
-  const width = ['/', '/budget', '/capital'].includes(path) ? undefined : 'max-w-2xl mx-auto';
+  const width = ['/', '/budget', '/capital', '/months'].includes(path) ? undefined : 'max-w-2xl mx-auto';
   return <main className={width}><SectionTrack />{children}</main>;
 }
 
@@ -70,6 +72,7 @@ function Screens() {
             <Route path="/budget" element={<Budget refreshSignal={refreshKey} />} />
             <Route path="/funds" element={<Funds refreshSignal={refreshKey} />} />
             <Route path="/analytics" element={<Analytics />} />
+            <Route path="/months" element={<Months refreshSignal={refreshKey} />} />
             <Route path="/capital" element={<Capital refreshSignal={refreshKey} />} />
             <Route path="/strategy" element={<Strategy />} />
             <Route path="/wishlist" element={<Wishlist />} />

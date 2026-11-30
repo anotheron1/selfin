@@ -10,7 +10,7 @@ import { SECTIONS, headerLine, sectionOf, showsCards, showsHeader } from './sect
 import { FrameHeader, FrameNav, SectionTrack } from './AppFrame';
 import type { PocketResponse } from '../../types/api';
 
-const SCREENS = ['/', '/budget', '/analytics', '/funds', '/wishlist', '/strategy', '/capital', '/settings'];
+const SCREENS = ['/', '/budget', '/analytics', '/months', '/funds', '/wishlist', '/strategy', '/capital', '/settings'];
 
 describe('разделы', () => {
     it('четыре раздела в порядке капсулы', () => {
@@ -19,13 +19,13 @@ describe('разделы', () => {
 
     it('каждый прежний экран, кроме настроек, — в своём разделе', () => {
         expect(SCREENS.map(p => sectionOf(p)?.label ?? null)).toEqual(
-            ['Сегодня', 'Журнал', 'Журнал', 'Цели', 'Цели', 'Цели', 'Деньги', null]);
+            ['Сегодня', 'Журнал', 'Журнал', 'Журнал', 'Цели', 'Цели', 'Цели', 'Деньги', null]);
     });
 
     it('экраны внутри раздела — по решению 25', () => {
         expect(SECTIONS.map(s => s.screens.map(x => `${x.to} ${x.label}`))).toEqual([
             ['/ Сегодня'],
-            ['/budget Журнал', '/analytics Итоги месяца'],
+            ['/budget Журнал', '/analytics Итоги месяца', '/months По месяцам'],
             ['/funds Цели', '/wishlist Примерить покупку', '/strategy На годы вперёд'],
             ['/capital Деньги'],
         ]);
@@ -101,9 +101,10 @@ describe('навигация', () => {
 describe('дорожка экранов раздела', () => {
     const track = (path: string) => render(path, <SectionTrack />);
 
-    it('у «Журнала» — Журнал и Итоги месяца, текущий отмечен', () => {
+    it('у «Журнала» — Журнал, Итоги месяца и По месяцам, текущий отмечен (решение 68)', () => {
         const html = track('/analytics');
         expect(html).toContain('href="/budget"');
+        expect(html).toContain('href="/months"');
         expect(html).toMatch(/href="\/analytics"[^>]*aria-current="page"|aria-current="page"[^>]*href="\/analytics"/);
     });
 

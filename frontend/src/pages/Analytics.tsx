@@ -1,80 +1,50 @@
 import { useEffect, useState } from 'react';
-import { fetchMultiMonthReport, fetchAnalyticsReport } from '../api';
+import { useSearchParams } from 'react-router-dom';
+import { fetchAnalyticsReport } from '../api';
 import CategoryProgressSection from '../components/analytics/CategoryProgressSection';
-import type { AnalyticsReport, MultiMonthReport, MultiMonthRow } from '../types/api';
+import type { AnalyticsReport } from '../types/api';
 import { differenceSign } from '../lib/planFact';
-import { periodRange } from '../lib/periodRange';
+import { todayIso } from '../lib/factDate';
+import { monthLabel, monthParam } from '../lib/months';
 import BudgetStructureSection from '../components/BudgetStructureSection';
 import { ScrollArea } from '../components/ui/scroll-area';
-import { Button } from '../components/ui/button';
-
-type Preset = '1m' | '3m' | '6m' | '12m';
 
 const fmt = (n: number) =>
     new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'RUB', minimumFractionDigits: 0 }).format(n);
 
-const fmtAmt = (n: number | null) => n != null ? fmt(n) : '—';
-
-const fmtTable = (n: number | null) =>
-    n != null
-        ? new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 }).format(n) + ' ₽'
-        : '—';
-
+/**
+ * «Итоги месяца» — один месяц (решение 68): периоды и таблица за несколько месяцев — на «По месяцам». Месяц — из адреса
+ * (`?month=2026-10`, нажатие на месяц там), иначе текущий (срез 5, п. 17). Экран целиком переписывает PR 3 среза 5.
+ */
 export default function Analytics() {
-    const [preset, setPreset] = useState<Preset>('1m');
+    const [params] = useSearchParams();
+    const current = todayIso(new Date()).slice(0, 7);
+    const month = monthParam(params.get('month')) ?? current;
     /** ANO-122: отчёт отклонений раскрывается действием — запрет 2 действует и здесь. */
     const [showPlanFact, setShowPlanFact] = useState(false);
-    const [report, setReport] = useState<MultiMonthReport | null>(null);
     const [analytics, setAnalytics] = useState<AnalyticsReport | null>(null);
     const [loading, setLoading] = useState(true);
 
     useEffect(() => {
+        let live = true;
         setLoading(true);
-        if (preset === '1m') {
-            setReport(null);
-            fetchAnalyticsReport()
-                .then(setAnalytics)
-                .finally(() => setLoading(false));
-        } else {
-            setAnalytics(null);
-            const { startDate, endDate } = periodRange(preset === '3m' ? 3 : preset === '6m' ? 6 : 12, new Date());
-            fetchMultiMonthReport(startDate, endDate)
-                .then(setReport)
-                .finally(() => setLoading(false));
-        }
-    }, [preset]);
-
-    const presetLabels: Record<Preset, string> = {
-        '1m': 'Месяц',
-        '3m': '3 мес',
-        '6m': '6 мес',
-        '12m': '12 мес',
-    };
+        // Месяц сменился в том же экране (вкладка, «назад») — прежние суммы не остаются под новым заголовком (ревью Gemini).
+        setAnalytics(null);
+        fetchAnalyticsReport(`${month}-01`)
+            .then(r => { if (live) setAnalytics(r); })
+            .finally(() => { if (live) setLoading(false); });
+        return () => { live = false; };
+    }, [month]);
 
     return (
         <div className="flex flex-col">
-            {/* Period selector */}
-            <div className="flex gap-2 px-4 pt-4 pb-2 shrink-0">
-                {(['1m', '3m', '6m', '12m'] as const).map(p => (
-                    <Button
-                        key={p}
-                        size="sm"
-                        variant={preset === p ? 'default' : 'secondary'}
-                        onClick={() => setPreset(p)}
-                    >
-                        {presetLabels[p]}
-                    </Button>
-                ))}
-            </div>
-
             {loading && (
                 <p className="text-center py-10 text-sm text-muted-foreground animate-pulse">Загрузка...</p>
             )}
 
-            {/* Текущий месяц: детальные секции */}
-            {!loading && preset === '1m' && analytics && (
+            {!loading && analytics && (
                 <ScrollArea className="flex-1">
-                    <div className="px-4 pb-6 space-y-5">
+                    <div className="px-4 pt-4 pb-6 space-y-5">
                         {/* ANO-119/ANO-122: отчёт отклонений раскрывается действием, а не
                             встречает человека сам. Запрет 2 — «только по явному запросу»,
                             и «Аналитика» тут не исключение: она открывалась именно им. */}
@@ -82,14 +52,15 @@ export default function Analytics() {
                             style={{ background: 'var(--color-surface)', border: '1px solid var(--color-border)' }}>
                             <button onClick={() => setShowPlanFact(v => !v)}
                                 className="w-full flex items-center justify-between px-4 py-3 text-sm font-medium">
-                                <span>Как прошёл месяц</span>
+                                <span>Как прошёл {monthLabel(month)}</span>
                                 <span style={{ color: 'var(--color-text-muted)' }}>
                                     {showPlanFact ? 'свернуть' : 'посмотреть'}
                                 </span>
                             </button>
                         </div>
                         {showPlanFact && <PlanFactSection planFact={analytics.planFact} />}
-                        {showPlanFact && <CategoryProgressSection />}
+                        {/* Полосы и прогноз считаются по текущему месяцу (дашборд): у другого месяца они были бы чужими. */}
+                        {showPlanFact && month === current && <CategoryProgressSection />}
                         {/* «Структура месяца» — тот же разбор прошлого, поэтому живёт под тем же
                             раскрытием (ANO-122). С ANO-165 — только числа, без оценок. */}
                         {showPlanFact && analytics.priorityBreakdown && (
@@ -99,79 +70,12 @@ export default function Analytics() {
                 </ScrollArea>
             )}
 
-            {!loading && preset === '1m' && analytics && analytics.planFact.categories.length === 0 && (
+            {!loading && analytics && analytics.planFact.categories.length === 0 && (
                 <p className="text-center py-10 text-sm" style={{ color: 'var(--color-text-muted)' }}>
-                    Нет данных за текущий месяц.
+                    Нет данных за {month === current ? 'текущий месяц' : monthLabel(month)}.
                 </p>
             )}
-
-            {/* Многомесячная таблица */}
-            {!loading && preset !== '1m' && report && (
-                <ScrollArea className="flex-1">
-                    <div className="overflow-x-auto">
-                        <table className="w-full text-sm border-collapse min-w-max">
-                            <thead>
-                                <tr className="border-b border-border">
-                                    <th className="sticky left-0 z-10 bg-background text-left px-4 py-2 font-medium text-muted-foreground min-w-[160px]">
-                                        Статья
-                                    </th>
-                                    {report.months.map(m => (
-                                        <th key={m} className="text-right px-4 py-2 font-medium text-muted-foreground min-w-[100px]">
-                                            {new Date(m + '-01').toLocaleDateString('ru-RU', { month: 'short', year: '2-digit' })}
-                                        </th>
-                                    ))}
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {report.rows.map((row, i) => (
-                                    <AnalyticsRow key={i} row={row} months={report.months} />
-                                ))}
-                            </tbody>
-                        </table>
-                    </div>
-                </ScrollArea>
-            )}
         </div>
-    );
-}
-
-// ─── Multi-month table row ────────────────────────────────────────────────────
-
-function AnalyticsRow({ row, months }: { row: MultiMonthRow; months: string[] }) {
-    const isTotal = row.type !== 'CATEGORY';
-    const isBalance = row.type === 'BALANCE';
-    const isIncome = row.type === 'TOTAL_INCOME' || row.categoryType === 'INCOME';
-
-    const valueMap = new Map(row.values.map(v => [v.month, v]));
-
-    return (
-        <tr className={`border-b border-border/50 ${isTotal ? 'bg-card' : 'hover:bg-card/50'}`}>
-            <td className={`sticky left-0 z-10 px-4 py-2 ${isBalance ? 'bg-secondary font-bold' : isTotal ? 'bg-card font-semibold' : 'bg-background'}`}>
-                {!isTotal && <span className="text-muted-foreground mr-1">└</span>}
-                {row.label}
-            </td>
-            {months.map(m => {
-                const v = valueMap.get(m);
-                if (!v) return <td key={m} className="text-right px-4 py-2 text-muted-foreground">—</td>;
-
-                // Р4: «Доходы минус расходы» — обычным цветом. Зелёный — цвет дохода, а не оценка;
-                // красный минус и зелёный плюс у разницы оценивали бы месяц (правило 12).
-                const actualColor = isIncome ? 'text-green-500' : 'text-foreground';
-
-                return (
-                    <td key={m} className="text-right px-4 py-2">
-                        {v.actual != null ? (
-                            <div>
-                                <div className={`font-medium ${actualColor}`}>{fmtTable(v.actual)}</div>
-                                <div className="text-xs text-muted-foreground">{fmtTable(v.planned)}</div>
-                            </div>
-                        ) : (
-                            <div className="text-muted-foreground">{fmtTable(v.planned)}</div>
-                        )}
-                    </td>
-                );
-            })}
-        </tr>
     );
 }
 

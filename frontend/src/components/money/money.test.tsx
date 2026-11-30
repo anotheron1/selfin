@@ -269,6 +269,6 @@ describe('ревью Gemini на #241', () => {
 describe('ширина «Денег» на 1440', () => {
     it('страница без прежних 672 px — иначе две колонки не помещаются (стенд, 1440)', async () => {
         const app = (await import('node:fs')).readFileSync(new URL('../../App.tsx', import.meta.url), 'utf8');
-        expect(app).toContain("['/', '/budget', '/capital'].includes(path) ? undefined : 'max-w-2xl mx-auto'");
+        expect(app).toMatch(/\[[^\]]*'\/capital'[^\]]*\]\.includes\(path\) \? undefined : 'max-w-2xl mx-auto'/);
     });
 });
