@@ -79,7 +79,7 @@ describe('итог тремя фразами (п. 5) и четвёртая — �
             ['Отложено', 10000, 'по плану 8 000', '+2 000'],
         ]);
         // «Впереди по плану ещё» — только у идущего месяца (п. 7), даже если план не добран.
-        for (const state of ['past', 'future'] as const) {
+        for (const state of ['past', 'ahead'] as const) {
             expect(plain(summaryPhrases(monthTotals(OCT), state, { incomeAhead: '', ahead: 5000, bookings: 'Аренда — 3 окт.' })
                 .map(x => x.lead))).not.toContain('Впереди по плану ещё');
         }
