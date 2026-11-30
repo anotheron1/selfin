@@ -8,7 +8,7 @@ import type { PocketResponse } from '../../types/api';
  */
 export const SECTIONS = [
     { key: 'today', label: 'Сегодня', screens: [{ to: '/', label: 'Сегодня' }] },
-    { key: 'journal', label: 'Журнал', screens: [{ to: '/budget', label: 'Журнал' }, { to: '/analytics', label: 'Итоги месяца' }] },
+    { key: 'journal', label: 'Журнал', screens: [{ to: '/budget', label: 'Журнал' }, { to: '/analytics', label: 'Итоги месяца' }, { to: '/months', label: 'По месяцам' }] },
     {
         key: 'goals', label: 'Цели', screens: [
             { to: '/funds', label: 'Цели' },

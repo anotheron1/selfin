@@ -41,9 +41,11 @@ describe('цвет — не приговор (ANO-123)', () => {
     it('таблица за месяцы: «Доходы минус расходы» — без красного фона и без красного и зелёного (Р4)', () => {
         // Карта C1, Р4: спека 26.09 сняла оценку с разницы, а эту строку не упомянула. Зелёный
         // плюс без красного минуса остался бы той же оценкой, только незаметнее.
-        const row = span(read('../pages/Analytics.tsx'), 'function AnalyticsRow', '// ─── Секция');
-        expect(row).not.toMatch(/destructive/);
-        expect(span(row, 'const actualColor', ';')).not.toMatch(/isBalance/);
+        // С среза 5 таблица — на «По месяцам» (решение 68).
+        const row = span(read('../pages/Months.tsx'), 'function MonthsRow', '/** Таблица под столбцами');
+        expect(row).not.toMatch(/destructive|sf-error/);
+        expect(row).not.toMatch(VERDICT);
+        expect(span(row, 'const actualColor', ';')).not.toMatch(/BALANCE|total/);
     });
 
     it('журнал: «факт» под строкой плана — без цвета «в пользу» и «против»', () => {
