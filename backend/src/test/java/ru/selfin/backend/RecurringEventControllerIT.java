@@ -137,7 +137,7 @@ class RecurringEventControllerIT {
         String catId = getFirstCategoryId();
         String idem = UUID.randomUUID().toString();
         String startDate = LocalDate.now().plusDays(1).toString();   // I3 — будущее
-        String endDate = LocalDate.now().plusMonths(11).plusDays(1).toString();
+        String endDate = LocalDate.now().plusDays(1).plusMonths(11).toString();   // от первого платежа
 
         String body = """
             {
