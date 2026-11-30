@@ -102,7 +102,8 @@ describe('«Год» клетками (п. 16)', () => {
 
     it('клетка — итоги месяца с категорией; у «Ушло всего» — без категории', () => {
         expect(cells('Продукты')[1]).toContain('href="/analytics?month=2026-10&amp;category=%D0%9F%D1%80%D0%BE%D0%B4%D1%83%D0%BA%D1%82%D1%8B"');
-        expect(cells('Расходы')[0]).toContain('href="/analytics?month=2026-09"');
+        expect(cells('Ушло всего')[0]).toContain('href="/analytics?month=2026-09"');
+        expect(cells('Расходы')).toEqual([]);
     });
 
     it('ступени по строке; идущий обведён, впереди — пунктиром; без записей — пустая', () => {

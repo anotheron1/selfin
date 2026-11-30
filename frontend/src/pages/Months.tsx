@@ -152,15 +152,16 @@ export function YearCells({ report, selected, today, before }: {
     before: string | null;
 }) {
     const states = report.months.map(m => monthState(m, today));
-    const line = (row: MultiMonthRow, label: React.ReactNode, category?: string) => {
+    /** Строка клеток; без категории — «Ушло всего»: жирным, нажатие — итоги месяца целиком. */
+    const line = (row: MultiMonthRow, name: string, category?: string) => {
         const actual = new Map(row.values.map(v => [v.month, v.actual]));
         const levels = rowLevels(report.months.map(m => actual.get(m) ?? null), states);
         return (
             <div key={row.label} className="flex items-center gap-1.5 py-[3px]">
-                <span className="w-[104px] shrink-0 text-sf-label lg:w-[200px] lg:text-sf-control">{label}</span>
+                <span className={cn('w-[104px] shrink-0 text-sf-label lg:w-[200px] lg:text-sf-control', !category && 'font-semibold')}>{name}</span>
                 <span className="flex min-w-0 flex-1 gap-0.5 lg:flex-none">
                     {report.months.map((m, i) => (
-                        <Link key={m} to={monthLink(m, category)} aria-label={`${row.label}, ${monthLabel(m)}`}
+                        <Link key={m} to={monthLink(m, category)} aria-label={`${name}, ${monthLabel(m)}`}
                             className={cn(CELL, 'aspect-square rounded-[6px]',
                                 states[i] === 'ahead' ? 'border-[1.5px] border-dashed border-[var(--sf-bar-go)]' : levels[i] == null && 'bg-sf-chip',
                                 states[i] === 'now' && 'shadow-[inset_0_0_0_1.5px_var(--sf-accent)]')}
@@ -185,7 +186,7 @@ export function YearCells({ report, selected, today, before }: {
                     ))}
                 </span>
             </div>
-            {total && line(total, <b className="font-semibold">Ушло всего</b>)}
+            {total && line(total, 'Ушло всего')}
             <div className="my-0.5 h-px bg-sf-rule" />
             {cats.map(c => line(c, c.label, c.label))}
             <div className="mt-2 flex flex-col gap-1.5 text-sf-caption text-sf-muted">
