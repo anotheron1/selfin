@@ -100,7 +100,9 @@ describe('поиск на экране', () => {
         expect(page).toMatch(/className=\{cn\('flex-1 lg:max-w-\[440px\]', !searching && 'hidden lg:flex'\)\}/);
         // Повторное открытие (фокус в поле на 1440) не перетирает прокрутку месяца; лупа ставит фокус в поле.
         expect(page).toMatch(/const openSearch = \(\) => \{\s*if \(searchingNow\.current\) return;\s*scrollBefore\.current = window\.scrollY;/);
-        expect(page).toMatch(/useEffect\(\(\) => \{ if \(searching\) searchRef\.current\?\.focus\(\); \}, \[searching\]\);/);
+        // Открыт ссылкой «Открыть в журнале» (срез 5, п. 14) — без фокуса: клавиатура телефона не поднимается.
+        expect(page).toMatch(/if \(searching && !fromLink\.current\) searchRef\.current\?\.focus\(\);\s*fromLink\.current = false;\s*\}, \[searching\]\);/);
+        expect(page).toMatch(/const \[linked\] = useState\(\(\) => linkCriteria\(params\)\);\s*const \[searching, setSearching\] = useState\(linked != null\);\s*const \[criteria, setCriteria\] = useState\(linked \?\? NO_SEARCH\);/);
     });
 
     it('поиск заново после записи в этой вкладке и в другой; ввод открывает поиск, Esc закрывает', () => {

@@ -8,10 +8,14 @@ import { signedFact } from './factSign';
  * Что подходит под поиск, решает сервер (`GET /events/search`, EventSearch); здесь — чипы, заголовок и месяцы.
  */
 
-export type Period = 'all' | 'month' | 'prev' | 'year';
+/** Месяц «2026-10» — поиск из листа категории «Итогов месяца» (срез 5, п. 14): категория за этот месяц. */
+export type MonthPeriod = `${number}-${number}`;
+export type Period = 'all' | 'month' | 'prev' | 'year' | MonthPeriod;
+
+const isMonth = (p: Period): p is MonthPeriod => /^\d{4}-\d{2}$/.test(p);
 
 /** Чип периода: подпись в выборе и хвост заголовка «Нашлось … за всё время». */
-export const PERIODS: Record<Period, { label: string; tail: string }> = {
+export const PERIODS: Record<Exclude<Period, MonthPeriod>, { label: string; tail: string }> = {
     all: { label: 'За всё время', tail: 'за всё время' },
     month: { label: 'Этот месяц', tail: 'за этот месяц' },
     prev: { label: 'Прошлый месяц', tail: 'за прошлый месяц' },
@@ -27,6 +31,13 @@ export interface SearchCriteria {
     factsOnly: boolean;
 }
 
+/** Подпись периода; у месяца — «Октябрь 2026», «за октябрь 2026». */
+export function periodWords(p: Period): { label: string; tail: string } {
+    if (!isMonth(p)) return PERIODS[p];
+    const [y, m] = p.split('-').map(Number);
+    return { label: `${MONTHS[m - 1]} ${y}`, tail: `за ${MONTHS[m - 1].toLowerCase()} ${y}` };
+}
+
 export const NO_SEARCH: SearchCriteria = { q: '', period: 'all', categoryId: null, priority: null, factsOnly: true };
 
 /** Искать есть что: слово, число, категория или вид. Один период или «Только записи» — это просто журнал. */
@@ -38,6 +49,10 @@ const iso = (d: Date) =>
 
 /** Даты периода от сегодня; «За всё время» — без дат. */
 export function periodRange(p: Period, today: string): { from?: string; to?: string } {
+    if (isMonth(p)) {
+        const [y, m] = p.split('-').map(Number);
+        return { from: iso(new Date(y, m - 1, 1)), to: iso(new Date(y, m, 0)) };
+    }
     const [y, m] = today.split('-').map(Number);
     if (p === 'month') return { from: iso(new Date(y, m - 1, 1)), to: iso(new Date(y, m, 0)) };
     if (p === 'prev') return { from: iso(new Date(y, m - 2, 1)), to: iso(new Date(y, m - 1, 0)) };
@@ -72,12 +87,23 @@ const signed = (toFree: number) => `${toFree > 0 ? '+' : ''}${rub(Math.abs(toFre
  * «строк» и «записано X»: сумма — только записанного. Нашлось больше, чем пришло, — «Показаны 200 свежих».
  */
 export function foundHeader(r: SearchResult, c: SearchCriteria): { found: string | null; tail: string; more: string | null } {
-    const tail = PERIODS[c.period].tail;
+    const tail = periodWords(c.period).tail;
     if (r.total === 0) return { found: null, tail, more: null };
     const count = `${r.total} ${ruPlural(r.total, c.factsOnly ? ['запись', 'записи', 'записей'] : ['строка', 'строки', 'строк'])}`;
     const sum = Math.round(r.recorded) === 0 ? '' : ` · ${c.factsOnly ? '' : 'записано '}${signed(r.recorded)}`;
     const more = r.total > r.rows.length ? `Показаны ${r.rows.length} свежих` : null;
     return { found: `${count}${sum}`, tail, more };
+}
+
+/** «Открыть в журнале» из листа категории (срез 5, п. 14): журнал с поиском по категории за месяц. */
+export const journalLink = (categoryId: string, month: string) => `/budget?${new URLSearchParams({ category: categoryId, month })}`;
+
+/** Поиск из адреса журнала — `?category=…&month=2026-10`; иначе null: журнал открывается как обычно. */
+export function linkCriteria(params: URLSearchParams): SearchCriteria | null {
+    const categoryId = params.get('category');
+    const month = params.get('month');
+    if (!categoryId || !month || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return null;
+    return { ...NO_SEARCH, categoryId, period: month as MonthPeriod };
 }
 
 const MONTHS = ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь', 'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'];

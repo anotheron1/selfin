@@ -161,7 +161,9 @@ describe('экран', () => {
         // Сторож по исходнику: экран не рендерится без браузера. Месяц — из адреса, в запрос — его первое число,
         // прежние суммы сбрасываются до ответа (ревью PR 2).
         expect(src).toContain("const month = monthParam(params.get('month')) ?? current;");
-        expect(src).toMatch(/setAnalytics\(null\);\s*fetchAnalyticsReport\(`\$\{month\}-01`\)/);
+        // С PR 3 — отчёт вместе с месяцем, к которому прочитан: чужой месяц не рисуется под новым заголовком.
+        expect(src).toContain('fetchAnalyticsReport(`${month}-01`)');
+        expect(src).toContain('const data = loaded?.month === month ? loaded : null;');
     });
 
     it('перечитывается после записи и по «Повторить» (ревью PR 2)', async () => {
