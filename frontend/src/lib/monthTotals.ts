@@ -1,11 +1,12 @@
 import type {
-    AnalyticsReport, CategoryProgressBar, CreditPurchase, EventType, FinancialEvent, Priority, PriorityBreakdown,
+    AnalyticsReport, CategoryPlanFact, CategoryProgressBar, CreditPurchase, EventType, FinancialEvent, Priority, PriorityBreakdown,
 } from '../types/api';
 import { fmtAmount, fmtDayShort, fmtNum } from './format';
 import { expectationGroups } from './journalSections';
 import type { MonthState } from './months';
 import { differenceSign } from './planFact';
 import { PRIORITY_DOT_CONFIG } from './priority';
+import { ruPlural } from './plural';
 
 /**
  * «Итоги месяца» — счёт экрана (срез 5, пп. 5–14; решения 66, 67, 70, 71; доски S5-B1, S5-W1, S5-X1, S5-D1, S5-D2,
@@ -139,6 +140,14 @@ export function datesWord(dates: string[], today: string): string {
     return joinAnd([...(unique.includes(today) ? ['сегодня'] : []), ...days]);
 }
 
+/** Записи без названий под строкой — датами, как «10 и 25 окт.» доски S5-X1; дней больше пяти — числом записей. */
+function recordDates(records: FinancialEvent[], today: string): string {
+    const dates = records.map(e => e.date!).filter(Boolean);
+    return new Set(dates).size > 5
+        ? `${records.length} ${ruPlural(records.length, ['запись', 'записи', 'записей'])}`
+        : datesWord(dates, today);
+}
+
 /** Не больше `max`, остальное — «и ещё N». */
 const capped = (xs: string[], max: number) =>
     xs.length > max ? `${xs.slice(0, max).join(', ')} и ещё ${xs.length - max}` : xs.join(', ');
@@ -172,7 +181,14 @@ export interface TotalsRow {
  */
 export function totalsRows(r: AnalyticsReport, events: FinancialEvent[], type: 'EXPENSE' | 'INCOME', state: MonthState,
     today: string, bars: CategoryProgressBar[]): TotalsRow[] {
-    return r.planFact.categories.filter(c => c.type === type).map((c): TotalsRow => {
+    const own = r.planFact.categories.filter(c => c.type === type);
+    // Категория, где только покупки в кредит, строки в отчёте не имеет (PR 1) — её пометке нужна строка; вид — записи.
+    const creditOnly = type === 'EXPENSE'
+        ? [...new Set(r.creditPurchases.map(p => p.categoryName))].filter(name => !own.some(c => c.categoryName === name))
+            .map((name): CategoryPlanFact => ({ categoryName: name, type, planned: 0, fact: 0, delta: 0,
+                priority: events.find(e => e.categoryName === name && isCreditPurchase(e))?.priority ?? 'MEDIUM' }))
+        : [];
+    return [...own, ...creditOnly].map((c): TotalsRow => {
         const records = recordsOf(events, c.categoryName, type);
         const named = recordNames(records.map(e => e.description ?? ''));
         const bar = state === 'now' && type === 'EXPENSE' ? bars.find(b => b.categoryName === c.categoryName) : undefined;
@@ -185,7 +201,7 @@ export function totalsRows(r: AnalyticsReport, events: FinancialEvent[], type: '
             c.planned > 0 ? `план ${fmtNum(c.planned)}` : 'без плана',
             state === 'past' && c.planned > 0 ? diffWord(c.fact, c.planned) : null,
             forecast != null ? `к концу ~${fmtNum(forecast)}` : null,
-            named || datesWord(records.map(e => e.date!).filter(Boolean), today) || null,
+            named || recordDates(records, today) || null,
             ahead ? `впереди: ${ahead}` : null,
             credit > 0 ? `и ${fmtAmount(credit)} в кредит — ниже` : null,
         ].filter(Boolean).join(' · ');

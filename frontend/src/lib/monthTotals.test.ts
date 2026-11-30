@@ -160,11 +160,29 @@ describe('строки категорий (пп. 5, 7)', () => {
         expect(plain(rows[1].credit)).toBe(64000);
     });
 
+    it('категория, где только покупка в кредит, — строкой с прочерком и пометкой (Т5; строки в отчёте у неё нет)', () => {
+        const onlyCredit = [{ description: 'Пылесос', categoryName: 'Покупки', amount: 30000, date: '2026-10-25' }];
+        const withCredit = [...events, ev({ categoryName: 'Покупки', priority: 'LOW', factAmount: 30000, description: 'Пылесос', onCredit: true })];
+        const all = totalsRows({ ...OCT, creditPurchases: onlyCredit }, withCredit, 'EXPENSE', 'past', '2026-11-12', []);
+        expect(plain(all.map(r => r.name))).toEqual(['Жильё и быт', 'Прочее', 'Продукты', 'Покупки']);
+        expect(plain(all[3])).toEqual({ name: 'Покупки', type: 'EXPENSE', priority: 'LOW', fact: 0, plan: 0, dash: true,
+            note: 'без плана · и 30 000 ₽ в кредит — ниже', forecast: null, credit: 30000 });
+        // Доходов это не касается.
+        expect(plain(totalsRows({ ...OCT, creditPurchases: onlyCredit }, withCredit, 'INCOME', 'past', '2026-11-12', []).map(r => r.name)))
+            .not.toContain('Покупки');
+    });
+
     it('записи без названий — датами', () => {
         const income = totalsRows(OCT, events, 'INCOME', 'past', '2026-11-12', []);
         expect(plain(income.map(r => [r.name, r.note]))).toEqual([
             ['Зарплата', 'план 75 000 · ±0 · 10 и 25 окт.'], ['Подработка', 'без плана'],
         ]);
+        // Стенд 30.11: «Продукты» июля без названий — 27 дат строкой. Больше пяти дней — числом записей.
+        const daily = Array.from({ length: 7 }, (_, i) => ev({ categoryName: 'Продукты', factAmount: 100, date: `2026-10-0${i + 1}` }));
+        const many = totalsRows(OCT, daily, 'EXPENSE', 'past', '2026-11-12', []);
+        expect(plain(many.find(r => r.name === 'Продукты')!.note)).toBe('план 15 000 · +2 300 · 7 записей');
+        const five = totalsRows(OCT, daily.slice(2), 'EXPENSE', 'past', '2026-11-12', []);
+        expect(plain(five.find(r => r.name === 'Продукты')!.note)).toBe('план 15 000 · +2 300 · 3, 4, 5, 6 и 7 окт.');
     });
 
     it('правило пяти записей — своей функцией', () => {
