@@ -163,11 +163,7 @@ function PlanPlate({ title, report, events, today }: { title: string; report: An
     );
 }
 
-/**
- * Месяц прочитан — что на экране: пусто (п. 8) или итог, «Куда ушло», «Откуда пришло», «Кроме этого» и «… по дням».
- * Лист категории и форма «+» — здесь же; смена месяца пересоздаёт всё (`key`), открытый лист не переезжает в чужой месяц.
- */
-export function TotalsBody({ month, today, data, hints, onHints, onGo, category, onCategoryClosed }: {
+type TotalsProps = {
     month: string;
     today: string;
     data: Omit<Loaded, 'month'>;
@@ -177,9 +173,25 @@ export function TotalsBody({ month, today, data, hints, onHints, onGo, category,
     /** `?category=` — лист этой категории открыт сразу (клетка «Года» на «По месяцам»). */
     category: string | null;
     onCategoryClosed: () => void;
-}) {
-    const [sheet, setSheet] = useState<Sheet | null>(() => (category ? { name: category, type: 'EXPENSE' } : null));
+};
+
+/**
+ * Месяц прочитан — что на экране: пусто (п. 8) или итог, «Куда ушло», «Откуда пришло», «Кроме этого» и «… по дням».
+ * Смена месяца пересоздаёт всё (`key`), открытый лист не переезжает в чужой месяц. Форма «Записать трату» — над экраном:
+ * первая запись переводит его из «пусто» в итог, а форма со строкой «Отменить» должна остаться (ревью #258).
+ */
+export function TotalsBody(props: TotalsProps) {
     const [adding, setAdding] = useState(false);
+    return (
+        <>
+            <TotalsView {...props} onAdd={() => setAdding(true)} />
+            {adding && <QuickAddModal preset={{ type: 'EXPENSE' }} onClose={() => setAdding(false)} onSuccess={() => {}} />}
+        </>
+    );
+}
+
+function TotalsView({ month, today, data, hints, onHints, onGo, category, onCategoryClosed, onAdd }: TotalsProps & { onAdd: () => void }) {
+    const [sheet, setSheet] = useState<Sheet | null>(() => (category ? { name: category, type: 'EXPENSE' } : null));
     const closeSheet = () => { setSheet(null); if (category) onCategoryClosed(); };
 
     const [year, mon] = month.split('-').map(Number);
@@ -218,11 +230,10 @@ export function TotalsBody({ month, today, data, hints, onHints, onGo, category,
                             <p className="text-sf-control leading-[1.45]">
                                 Сколько пришло и ушло и куда — рядом с планом. Например: «Продукты — 17 300 ₽, по плану 15 000».
                             </p>
-                            <Button className="mb-1 mt-3 w-full" onClick={() => setAdding(true)}>Записать трату</Button>
+                            <Button className="mb-1 mt-3 w-full" onClick={onAdd}>Записать трату</Button>
                         </Plate>
                     )}
                 {hasPlan && <PlanPlate title={`В плане на ${monthName}`} report={report} events={events} today={today} />}
-                {adding && <QuickAddModal preset={{ type: 'EXPENSE' }} onClose={() => setAdding(false)} onSuccess={() => {}} />}
             </div>
         );
     }

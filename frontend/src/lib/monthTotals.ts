@@ -264,8 +264,9 @@ export function totalsEmpty(p: { month: string; today: string; firstRowDate: str
     if (p.recorded) return null;
     const current = p.today.slice(0, 7);
     const first = p.firstRowDate?.slice(0, 7) ?? null;
+    // Текущий — раньше «до первой строки»: первая строка нового человека бывает планом следующего месяца (ревью #258).
+    if (p.month === current) return first == null || first >= current ? 'new' : null;
     if (first && p.month < first) return 'before';
-    if (p.month === current) return first == null || first === current ? 'new' : null;
     return p.month < current ? 'none' : null;
 }
 

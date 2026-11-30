@@ -159,6 +159,13 @@ describe('сторожа по исходнику', () => {
         expect(src).not.toMatch(/fetchWishlist/);
     });
 
+    it('форма «Записать трату» живёт над экраном: первая запись не снимает её вместе со строкой «Отменить» (ревью #258)', () => {
+        const wrapper = src.slice(src.indexOf('export function TotalsBody'), src.indexOf('function TotalsView'));
+        expect(wrapper).toMatch(/\{adding && <QuickAddModal preset=\{\{ type: 'EXPENSE' \}\} onClose=\{\(\) => setAdding\(false\)\}/);
+        expect(src.match(/<QuickAddModal/g)).toHaveLength(1);
+        expect(src).toContain('onClick={onAdd}>Записать трату</Button>');
+    });
+
     it('старое ушло: раскрытие, таблица план-факт, полосы и «Структура месяца» (задача 3.9)', () => {
         expect(src).not.toMatch(/showPlanFact|PlanFactSection|PlanFactGroup|CategoryProgressSection|BudgetStructureSection|ОТЧЁТ ПЛАН-ФАКТ/);
     });

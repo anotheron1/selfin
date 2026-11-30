@@ -286,6 +286,9 @@ describe('пусто (п. 8)', () => {
     it('новый человек: текущий месяц — его первый, записей нет', () => {
         expect(plain(totalsEmpty({ ...base, month: '2026-11', firstRowDate: '2026-11-12' }))).toBe('new');
         expect(plain(totalsEmpty({ ...base, month: '2026-11', firstRowDate: null }))).toBe('new');
+        // Ревью #258: первая строка — план следующего месяца (зарплата 5-го у первого входа 30-го) — всё равно первый раз,
+        // а не «записей нет, selfin считает с 5 дек.».
+        expect(plain(totalsEmpty({ ...base, today: '2026-11-30', month: '2026-11', firstRowDate: '2026-12-05' }))).toBe('new');
     });
 
     it('месяц раньше первого', () => {
