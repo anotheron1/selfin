@@ -41,14 +41,29 @@ public class AnalyticsService {
      * разбивку по характеру строк.
      *
      * @param asOfDate опорная дата расчёта (обычно сегодня)
+     * <p>Покупка «в кредит» в «Ушло» не входит — ни в категорию, ни в итог, ни в разбивку, — она идёт своим списком
+     * (срез 5, п. 2; решение 67). «Ушло» считает, как «Свободно»: покупка его не уменьшала, возвраты на кредитку —
+     * обычные траты своего месяца — уменьшают. Так каждый рубль считается один раз.
+     *
      * @return агрегированный {@link AnalyticsReportDto}
      */
     @Transactional(readOnly = true)
     public AnalyticsReportDto getReport(LocalDate asOfDate) {
         LocalDate monthStart = asOfDate.withDayOfMonth(1);
         LocalDate monthEnd = asOfDate.withDayOfMonth(asOfDate.lengthOfMonth());
-        List<FinancialEvent> monthEvents = monthPlanEvents(monthStart, monthEnd);
-        return new AnalyticsReportDto(buildPlanFact(monthEvents), buildPriorityBreakdown(monthEvents));
+        Map<Boolean, List<FinancialEvent>> byCredit = byCredit(monthPlanEvents(monthStart, monthEnd));
+        List<FinancialEvent> spent = byCredit.get(false);
+        List<CreditPurchase> credit = byCredit.get(true).stream()
+                .sorted(Comparator.comparing(FinancialEvent::getDate))
+                .map(e -> new CreditPurchase(e.getDescription(), e.getCategory().getName(), e.getFactAmount(), e.getDate()))
+                .toList();
+        return new AnalyticsReportDto(buildPlanFact(spent), buildPriorityBreakdown(spent), credit,
+                eventRepository.findFirstLiveRowDate());
+    }
+
+    /** {@code true} — покупки «в кредит», {@code false} — всё, что идёт в «Ушло» и «Пришло». */
+    private static Map<Boolean, List<FinancialEvent>> byCredit(List<FinancialEvent> events) {
+        return events.stream().collect(Collectors.partitioningBy(FinancialEvent::isOnCredit));
     }
 
     /**
@@ -74,8 +89,11 @@ public class AnalyticsService {
         record Key(String name, EventType type) {}
 
         Map<Key, BigDecimal[]> acc = new LinkedHashMap<>();
+        Map<Key, Priority> kinds = new HashMap<>();
         for (FinancialEvent e : events) {
             Key key = new Key(e.getCategory().getName(), e.getType());
+            // Вид строки — из категории (срез 5, п. 3): у записей в одной категории он бывает разный.
+            kinds.putIfAbsent(key, e.getCategory().getPriority());
             BigDecimal[] sums = acc.computeIfAbsent(key, k -> new BigDecimal[]{BigDecimal.ZERO, BigDecimal.ZERO});
             sums[0] = sums[0].add(orZero(e.getPlannedAmount()));
             sums[1] = sums[1].add(orZero(e.getFactAmount()));
@@ -91,7 +109,8 @@ public class AnalyticsService {
             BigDecimal planned = entry.getValue()[0];
             BigDecimal fact = entry.getValue()[1];
             BigDecimal delta = fact.subtract(planned);
-            categories.add(new CategoryPlanFact(entry.getKey().name(), entry.getKey().type().name(), planned, fact, delta));
+            categories.add(new CategoryPlanFact(entry.getKey().name(), entry.getKey().type().name(), planned, fact, delta,
+                    kinds.get(entry.getKey())));
 
             if (entry.getKey().type() == EventType.INCOME) {
                 totalPlannedIncome = totalPlannedIncome.add(planned);
@@ -155,22 +174,30 @@ public class AnalyticsService {
      * Строит многомесячный отчёт план-факт по категориям.
      * Возвращает строки: итоговые (Доходы / Расходы / Переводы) + категории + «Доходы минус расходы».
      *
+     * <p>Месяцы — с месяца первой живой строки (срез 5, п. 4; ANO-127): пустые месяцы до начала записей не рисуются,
+     * а окно целиком раньше неё — пустой отчёт. Покупки «в кредит» — не в «Расходах» и не в клетках категорий, а
+     * строкой «Куплено в кредит», если они в окне есть (решение 67).
+     *
      * @param startDate начало периода
      * @param endDate   конец периода
      * @return {@link MultiMonthReportDto}
      */
     @Transactional(readOnly = true)
     public MultiMonthReportDto getMultiMonthReport(LocalDate startDate, LocalDate endDate) {
-        List<FinancialEvent> events = monthPlanEvents(startDate, endDate);
-
-        // Build sorted month list
+        LocalDate first = eventRepository.findFirstLiveRowDate();
         List<YearMonth> months = new ArrayList<>();
-        YearMonth current = YearMonth.from(startDate);
-        YearMonth last = YearMonth.from(endDate);
-        while (!current.isAfter(last)) {
-            months.add(current);
-            current = current.plusMonths(1);
+        if (first != null) {
+            YearMonth current = YearMonth.from(first.isAfter(startDate) ? first : startDate);
+            YearMonth last = YearMonth.from(endDate);
+            while (!current.isAfter(last)) {
+                months.add(current);
+                current = current.plusMonths(1);
+            }
         }
+        if (months.isEmpty()) return new MultiMonthReportDto(List.of(), List.of());
+
+        Map<Boolean, List<FinancialEvent>> byCredit = byCredit(monthPlanEvents(startDate, endDate));
+        List<FinancialEvent> events = byCredit.get(false);
         DateTimeFormatter ymFmt = DateTimeFormatter.ofPattern("yyyy-MM");
         List<String> monthLabels = months.stream().map(ym -> ym.format(ymFmt)).toList();
 
@@ -245,6 +272,14 @@ public class AnalyticsService {
         result.add(buildTotalRow(RowType.TOTAL_EXPENSE, "Расходы", null, monthLabels, totalExpensePlanned, totalExpenseActual));
         categoryRows.stream().filter(r -> r.categoryType() == CategoryType.EXPENSE).forEach(result::add);
         result.add(buildTotalRow(RowType.TOTAL_FUND_TRANSFER, "Накопление", null, monthLabels, totalFundTransferPlanned, totalFundTransferActual));
+        // Плана у строки нет: отметки «в кредит» у строки плана не бывает (срез 4).
+        List<FinancialEvent> credit = byCredit.get(true);
+        if (!credit.isEmpty()) {
+            Map<String, BigDecimal> creditActual = credit.stream().collect(Collectors.groupingBy(
+                    e -> YearMonth.from(e.getDate()).format(ymFmt),
+                    Collectors.reducing(BigDecimal.ZERO, e -> orZero(e.getFactAmount()), BigDecimal::add)));
+            result.add(buildTotalRow(RowType.TOTAL_CREDIT, "Куплено в кредит", null, monthLabels, Map.of(), creditActual));
+        }
 
         // Р4 (ANO-206): строка считает ровно то, что написано. «Баланс» в банке — остаток на счёте,
         // а перевод в свою копилку — не расход: переводы стоят своей строкой прямо над ней.

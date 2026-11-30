@@ -128,6 +128,23 @@ public interface FinancialEventRepository extends JpaRepository<FinancialEvent, 
     LocalDate findFirstSpendingDate();
 
     /**
+     * Дата самой ранней живой строки человека — плана или записи любого типа; {@code null}, если строк нет.
+     *
+     * <p>Срез 5, п. 4 (ANO-127): с её месяца начинаются «Итоги» и «По месяцам». Граница — та же, что у отчёта месяца:
+     * условие {@code FinancialEvent.outsideMonthPlan} перенесено в запрос. Хотелка вне плана ядра без денег в строке не
+     * считается, а со старым фактом в самой строке — считается: это деньги, которые были (ревью Codex на #252).
+     */
+    @Query("""
+        SELECT MIN(e.date) FROM FinancialEvent e
+        WHERE e.deleted = false
+          AND (e.factAmount IS NOT NULL
+               OR e.wishlistStatus IS NULL
+               OR (e.wishlistStatus = ru.selfin.backend.model.enums.WishlistStatus.FIXED
+                   AND e.convertedToEventId IS NULL AND e.convertedToFundId IS NULL))
+        """)
+    LocalDate findFirstLiveRowDate();
+
+    /**
      * Траты-расходы в диапазоне дат: всё, что несёт {@code factAmount}, любого вида события.
      *
      * <p>ANO-80. Отличается от {@link #findFactsByDateRange} предикатом: там «событие вида

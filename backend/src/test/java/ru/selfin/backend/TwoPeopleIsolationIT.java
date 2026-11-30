@@ -167,6 +167,10 @@ class TwoPeopleIsolationIT {
 
         softly.assertThat(first.owner).as("людей различает сервер").isNotEqualTo(second.owner)
                 .isNotEqualTo(OwnerService.SYNTHETIC_OWNER);
+        softly.assertThat(JsonPath.<String>read(firstAlone.get("GET /api/v1/analytics/report"), "$.firstRowDate"))
+                .as("первый месяц у каждого свой").isEqualTo(TODAY.minusMonths(1).toString());
+        softly.assertThat(JsonPath.<String>read(secondBefore.get("GET /api/v1/analytics/report"), "$.firstRowDate"))
+                .isEqualTo(TODAY.minusMonths(2).toString());
         unchanged(first, firstAlone);
         unchanged(second, secondBefore);
         noForeignIds(first, foreignToFirst);
@@ -222,6 +226,10 @@ class TwoPeopleIsolationIT {
         p.save("standaloneFact", ok(p, POST, "/api/v1/events/facts", """
                 {"date":"%s","categoryId":"%s","type":"EXPENSE","factAmount":%d}"""
                 .formatted(TODAY, p.id("category"), 1_500 * k), key("standalone")));
+        // Первая строка — k месяцев назад (срез 5, п. 4): у второго раньше, чем у первого, — чужая сдвинула бы первый месяц.
+        ok(p, POST, "/api/v1/events/facts", """
+                {"date":"%s","categoryId":"%s","type":"EXPENSE","factAmount":%d}"""
+                .formatted(TODAY.minusMonths(k), p.id("category"), 500 * k), key("first"));
         // Строка ожидания — после записи: запись встала бы к ней (срез 3 п. 1). По ней отвечает fact-preview.
         ok(p, POST, "/api/v1/events", """
                 {"date":"%s","categoryId":"%s","type":"EXPENSE","plannedAmount":%d,"priority":"MEDIUM"}"""
