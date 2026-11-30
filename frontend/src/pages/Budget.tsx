@@ -27,7 +27,7 @@ import JournalList from '../components/journal/JournalList';
 import MonthPicker from '../components/journal/MonthPicker';
 import WeekGrid from '../components/journal/WeekGrid';
 import { SearchChips, SearchField, SearchResults, useJournalSearch } from '../components/journal/JournalSearch';
-import { NO_SEARCH } from '../lib/journalSearch';
+import { linkCriteria, NO_SEARCH } from '../lib/journalSearch';
 import { IconButton } from '@/ds';
 import { cn } from '@/lib/utils';
 import { Search } from 'lucide-react';
@@ -92,8 +92,10 @@ export default function Budget({ refreshSignal }: { refreshSignal?: number }) {
     }, [refreshSignal]);
     // Поиск (п. 9, S3-S1, S3-W6): на телефоне открывается лупой, на 1440 — полем в строке месяца. Пока ищем, журнал
     // месяца спрятан, а не снят: крестик возвращает его с раскрытым и прокруткой, как были.
-    const [searching, setSearching] = useState(false);
-    const [criteria, setCriteria] = useState(NO_SEARCH);
+    // «Открыть в журнале» из листа категории «Итогов месяца» (срез 5, п. 14) — поиск по категории за месяц сразу открыт.
+    const [linked] = useState(() => linkCriteria(params));
+    const [searching, setSearching] = useState(linked != null);
+    const [criteria, setCriteria] = useState(linked ?? NO_SEARCH);
     const found = useJournalSearch(criteria, searching, today, refreshSignal);
     const searchRef = useRef<HTMLInputElement>(null);
     const scrollBefore = useRef(0);
@@ -110,7 +112,12 @@ export default function Budget({ refreshSignal }: { refreshSignal?: number }) {
         searchRef.current?.blur();
         requestAnimationFrame(() => window.scrollTo(0, scrollBefore.current));
     };
-    useEffect(() => { if (searching) searchRef.current?.focus(); }, [searching]);
+    // Поиск, открытый ссылкой, клавиатуру телефона не поднимает: искать уже есть что.
+    const fromLink = useRef(linked != null);
+    useEffect(() => {
+        if (searching && !fromLink.current) searchRef.current?.focus();
+        fromLink.current = false;
+    }, [searching]);
     // Подсказки первого журнала (ANO-59) — ключ и выключатель те же, что у «Сегодня».
     const [hints, setHints] = useState<HintsSettings | null>(null);
     useEffect(() => { loadHints().then(setHints).catch(() => setHints(null)); }, []);

@@ -352,10 +352,21 @@ export interface SandboxResponse {
 
 export interface CategoryPlanFact {
     categoryName: string;
-    type: 'INCOME' | 'EXPENSE';
+    /** Тип записей строки: перевод в копилку — своей строкой, в итоги расходов не входит (Р4). */
+    type: EventType;
     planned: number;
     fact: number;
     delta: number;
+    /** Вид категории — бронь, ожидание, хотелка (срез 5, п. 3): из категории, а не из записей. */
+    priority: Priority;
+}
+
+/** Покупка «в кредит» месяца (срез 5, п. 2; решение 67): в «Ушло» не входит, видна строкой «Куплено в кредит». */
+export interface CreditPurchase {
+    description: string | null;
+    categoryName: string;
+    amount: number;
+    date: string;
 }
 
 export interface PlanFactReport {
@@ -380,6 +391,10 @@ export interface PriorityBreakdown {
 export interface AnalyticsReport {
     planFact: PlanFactReport;
     priorityBreakdown: PriorityBreakdown;
+    /** Покупки «в кредит» месяца по дате (срез 5, п. 2). */
+    creditPurchases: CreditPurchase[];
+    /** Дата самой ранней живой строки человека — плана или записи; `null` — строк нет (срез 5, п. 4). */
+    firstRowDate: string | null;
 }
 
 // --- Multi-month Analytics ---
