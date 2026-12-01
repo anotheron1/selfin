@@ -286,9 +286,9 @@ describe('журнал по дням (срез 3, п. 6)', () => {
         expect(yesterday.records.map((r) => [r.name, r.sub])).toEqual([['Интернет', 'Связь и подписки · по брони']]);
     });
 
-    it('запись в кредит — «в кредит» в строке (срез 4, п. 18; S4-K2)', () => {
+    it('запись в кредит — «частями» в строке (срез 4, п. 18; S4-K2)', () => {
         const j = view([fact({ id: 'remont', date: '2026-11-12', description: 'Ремонт', categoryName: 'Жильё и быт', factAmount: 250000, onCredit: true })]);
-        expect(j.weeks[0].days[0].records.map((r) => [r.name, r.sub])).toEqual([['Ремонт', 'Жильё и быт · в кредит']]);
+        expect(j.weeks[0].days[0].records.map((r) => [r.name, r.sub])).toEqual([['Ремонт', 'Жильё и быт · частями']]);
     });
 
     it('план, закрытый старым путём — суммой в самом плане (ANO-25), — стоит записью', () => {

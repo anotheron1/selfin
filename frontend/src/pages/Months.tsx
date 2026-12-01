@@ -85,6 +85,12 @@ function BarsLegend() {
     );
 }
 
+/**
+ * «Куплено частями» (решение 72): подпись сервера — «Куплено в кредит»; его правка — вместе с сервером в PR 3 решения 73
+ * (владелец 01.12), тогда фронт вернётся к подписи сервера.
+ */
+const CREDIT_ROW = 'Куплено частями';
+
 /** Строка таблицы (п. 18): запись крупно, план мелко; доход — цветом дохода. */
 function MonthsRow({ row, months }: { row: MultiMonthRow; months: string[] }) {
     const total = row.type !== 'CATEGORY';
@@ -97,14 +103,14 @@ function MonthsRow({ row, months }: { row: MultiMonthRow; months: string[] }) {
         <tr className={cn('border-b border-sf-rule', total && 'bg-sf-plate')}>
             <th scope="row" className={cn('sticky left-0 z-10 whitespace-nowrap py-1.5 pl-4 pr-2.5 text-left text-sf-control lg:pl-3.5',
                 total ? 'bg-sf-plate font-semibold' : 'bg-sf-page font-normal')}>
-                {!total && <span className="mr-1 text-sf-muted">└</span>}{row.label}
+                {!total && <span className="mr-1 text-sf-muted">└</span>}{row.type === 'TOTAL_CREDIT' ? CREDIT_ROW : row.label}
             </th>
             {months.map(m => {
                 const v = values.get(m);
                 return (
                     <td key={m} className="whitespace-nowrap px-2.5 py-1.5 text-right align-top">
                         <span className={cn('block text-sf-control', actualColor)}>{v?.actual != null ? fmtNum(v.actual) : '—'}</span>
-                        {/* У «Куплено в кредит» плана нет: отметки «в кредит» у строки плана не бывает (срез 4). */}
+                        {/* У «Куплено частями» плана нет: отметки «частями» у строки плана не бывает (срез 4). */}
                         {v && row.type !== 'TOTAL_CREDIT' && <span className="block text-sf-caption text-sf-muted">{fmtNum(v.planned)}</span>}
                     </td>
                 );

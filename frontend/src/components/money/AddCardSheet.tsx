@@ -162,6 +162,7 @@ export function CardForm({ account, purpose: preset, categories, busy, error, on
                         <Field inputMode="decimal" value={floor} onChange={e => setFloor(e.target.value)} placeholder="не задано" suffix="₽" />
                     </Labeled>
                     <span className="px-1 text-sf-label text-sf-muted">{editing ? WORDS.floorNote : WORDS.floorAddNote}</span>
+                    <span className="px-1 text-sf-label text-sf-muted">{WORDS.creditRule}</span>
                     {debtLine && <span role="status" className="px-1 text-sf-note">{debtLine}</span>}
                 </>
             )}

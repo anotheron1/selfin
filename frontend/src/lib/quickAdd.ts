@@ -2,6 +2,7 @@ import type {
     Account, Category, FactPreview, FinancialEvent, Priority, RecurringConfig, RecurringFrequency, TargetFund,
 } from '../types/api';
 import { fmtDayShort, fmtRub } from './format';
+import { ruPlural } from './plural';
 import { PRIORITY_DOT_CONFIG } from './priority';
 
 /**
@@ -23,17 +24,22 @@ export function formButtons(date: string, today: string, repeat: boolean): FormA
     return ['plan', 'record'];
 }
 
-/** Повтор с числом из даты формы — берётся при отправке, поэтому смена даты меняет и число (ошибка Fab.tsx:51). */
-export function repeatOf(frequency: RecurringFrequency, date: string, endDate: string | null): RecurringConfig {
+/**
+ * Повтор с числом из даты формы — берётся при отправке, поэтому смена даты меняет и число (ошибка Fab.tsx:51).
+ *
+ * @param day число помесячного повтора, если оно не из даты: возвраты покупки 31-го с первым 28 февр. (решение 72)
+ */
+export function repeatOf(frequency: RecurringFrequency, date: string, endDate: string | null, day?: number): RecurringConfig {
     const [, m, d] = date.split('-').map(Number);
-    return { frequency, dayOfMonth: d, monthOfYear: frequency === 'YEARLY' ? m : null, endDate, startDate: date };
+    const dayOfMonth = frequency === 'MONTHLY' && day != null ? day : d;
+    return { frequency, dayOfMonth, monthOfYear: frequency === 'YEARLY' ? m : null, endDate, startDate: date };
 }
 
 /** «Каждый месяц, 19-го», «Каждый год, 19 нояб.» (S3-F8). */
-export function repeatLabel(frequency: RecurringFrequency, date: string): string {
+export function repeatLabel(frequency: RecurringFrequency, date: string, day?: number): string {
     return frequency === 'YEARLY'
         ? `Каждый год, ${fmtDayShort(date)}`
-        : `Каждый месяц, ${Number(date.split('-')[2])}-го`;
+        : `Каждый месяц, ${day ?? Number(date.split('-')[2])}-го`;
 }
 
 /** Сохранять можно с суммой (ошибка quickAdd.ts:38: расход без суммы становился планом с «—») и категорией, у
@@ -193,10 +199,10 @@ export function transferFundChoice(funds: TargetFund[], mainId: string | undefin
 /** Строка под списком копилок — почему копилки на основной в нём нет. */
 export const ON_MAIN_NOTE = 'Копилок на основной карте здесь нет: деньги в них и так на ней.';
 
-// ── «В кредит» (срез 4, пп. 17–18; доски S4-K1, S4-K2) ────────────────────────────────────────────────────────────
+/// ── «Частями» (срез 4, пп. 17–18, доски S4-K1, S4-K2; решение 72) ──────────────────────────────────────────────────
 
 /**
- * Галочка «В кредит» — у расхода без плана (п. 1): у новой записи — пока есть «Записать» (у плана отметки нет), у
+ * Галочка «Частями» — у расхода без плана (п. 1): у новой записи — пока есть «Записать» (у плана отметки нет), у
  * правки — у записи расхода, которая не встала к плану. Сервер в остальных случаях отвечает 400.
  */
 export function creditOffered(p: {
@@ -206,37 +212,45 @@ export function creditOffered(p: {
     return p.type === 'EXPENSE' && !p.transfer && p.buttons.includes('record');
 }
 
-/** Сумма больше, чем на картах (то же число, что в плитке «на картах»), а отметки нет — форма спрашивает. */
-export const creditAsks = (amount: number | null, cards: number | null, onCredit: boolean): boolean =>
-    !onCredit && amount != null && cards != null && amount > cards;
+/**
+ * Запись уводит «Свободно» ниже нуля, а до неё оно было не ниже (решение 72). Уже в минусе — нет: иначе вопрос стоял бы
+ * на каждой трате.
+ *
+ * @param free «Свободно» сейчас (`/pocket`); null — ещё не пришло
+ * @param delta сдвиг «Свободно» обычной записью (`freeEffect`); null — строки нет
+ */
+export const goesNegative = (free: number | null, delta: number | null): boolean =>
+    free != null && delta != null && free >= 0 && free + delta < 0;
+
+/** Запись уведёт «Свободно» в минус, а отметки нет — форма спрашивает «Частями?». */
+export const creditAsks = (free: number | null, delta: number | null, onCredit: boolean): boolean =>
+    !onCredit && goesNegative(free, delta);
 
 /**
- * «В кредит» в форме (п. 17): отметка действует, только если галочка предложена; вопрос — у новой записи с «Записать»,
- * когда сумма больше, чем на картах; пометка под суммой — у новой записи с отметкой и той же суммой.
- *
- * @param p.cards «на картах» — то же число, что в плитке шапки; null — ещё не пришло
+ * «Частями» в форме: отметка действует, только если галочка предложена; вопрос — у новой записи с «Записать», когда
+ * запись уведёт «Свободно» в минус; пометка под суммой — у новой записи с отметкой и той же суммой.
  */
 export function creditForm(p: {
-    offered: boolean; isNew: boolean; record: boolean; onCredit: boolean; amount: number | null; cards: number | null;
+    offered: boolean; isNew: boolean; record: boolean; onCredit: boolean; free: number | null; delta: number | null;
 }): { credit: boolean; asks: boolean; over: boolean } {
     const credit = p.offered && p.onCredit;
-    const more = p.amount != null && p.cards != null && p.amount > p.cards;
     return {
         credit,
-        asks: p.isNew && p.offered && p.record && creditAsks(p.amount, p.cards, p.onCredit),
-        over: p.isNew && credit && more,
+        asks: p.isNew && p.offered && p.record && creditAsks(p.free, p.delta, p.onCredit),
+        over: p.isNew && credit && goesNegative(p.free, p.delta),
     };
 }
 
 /**
- * Строка над кнопкой (S4-K1, S4-G4): в кредит — что будет; сумма больше, чем на картах, — вопрос; перевод в копилку на
- * своём счёте — что станет на картах и на счёте, потом «Свободно»; иначе — что со «Свободно». Правка — всегда о «Свободно».
+ * Строка над кнопкой (S4-K1, S4-G4): частями — что будет; запись уведёт «Свободно» в минус — вопрос; перевод в копилку
+ * на своём счёте — что станет на картах и на счёте, потом «Свободно»; иначе — что со «Свободно». Правка — всегда о
+ * «Свободно».
  */
 export function formLine(p: {
-    isNew: boolean; record: boolean; credit: boolean; asks: boolean; transfer: boolean;
+    isNew: boolean; record: boolean; credit: boolean; asks: boolean; transfer: boolean; returns?: ReturnsState;
     fund?: { name: string; account?: Pick<Account, 'name' | 'kind'> }; amount: number | null; effect: FreeEffect | null;
 }): string | null {
-    if (p.isNew && p.credit && p.record) return CREDIT_EFFECT;
+    if (p.isNew && p.credit && p.record) return RETURNS_LINE[p.returns ?? 'none'];
     if (p.asks) return CREDIT_ASK;
     if (p.isNew && p.transfer && p.fund?.account && p.amount != null && p.amount > 0) {
         return [accountFundLine(p.fund.name, p.fund.account, p.amount), afterLine(p.effect)].filter(Boolean).join(' ');
@@ -244,13 +258,101 @@ export function formLine(p: {
     return effectLine(p.effect);
 }
 
-export const CREDIT_EFFECT = 'В кредит: «Свободно» не изменится. Долг будет виден на кредитке, когда обновишь её остаток.';
-export const CREDIT_ASK = 'На картах столько нет. Это в кредит?';
-export const CREDIT_OVER_NOTE = 'Больше, чем на картах, — отметка стоит';
+export const CREDIT_EFFECT = 'Частями: «Свободно» не изменится. Выбери срок — возвраты встанут в план.';
+export const CREDIT_RETURNS_EFFECT = 'Частями: «Свободно» не изменится, его уменьшат возвраты.';
+export const CREDIT_RETURNS_INCOMPLETE = 'Частями: «Свободно» не изменится. Укажи, по сколько и до когда, — возвраты встанут в план.';
+export const CREDIT_RETURNS_PAST = 'Частями: «Свободно» не изменится. Возвраты этого срока уже в прошлом — в план они не встанут.';
 
-/** Строка после записи в кредит (S4-K2); рядом — «Обновить кредитку» и «Отменить». */
+/** Что с возвратами в форме: срока нет, план будет, «своё» не дописано, все возвраты срока в прошлом. */
+export type ReturnsState = 'none' | 'planned' | 'incomplete' | 'past';
+
+const RETURNS_LINE: Record<ReturnsState, string> = {
+    none: CREDIT_EFFECT, planned: CREDIT_RETURNS_EFFECT, incomplete: CREDIT_RETURNS_INCOMPLETE, past: CREDIT_RETURNS_PAST,
+};
+
+/**
+ * Срок выбран, а возвратов нет — строка говорит почему, а не «Выбери срок» (мелочь 3 ревью #262): у «своё» не хватает
+ * суммы или даты — incomplete; иначе все возвраты срока уже прошли (покупка задним числом) — past.
+ */
+export function returnsState(term: Term | null, returns: Returns | null, own: { per: number | null; end: string | null }): ReturnsState {
+    if (term == null) return 'none';
+    if (returns) return 'planned';
+    return term === 'own' && (own.per == null || own.per <= 0 || !own.end) ? 'incomplete' : 'past';
+}
+export const CREDIT_ASK = '«Свободно» уйдёт в минус. Вернёшь частями?';
+export const CREDIT_OVER_NOTE = '«Свободно» ушло бы в минус — отметка стоит';
+
+/** Строка после записи частями без возвратов (S4-K2); рядом — «Запланировать возвраты» и «Отменить». */
 export const creditWritten = (name: string, amount: number): string =>
-    `В кредит: ${name}, ${fmtRub(amount)}. «Свободно» не изменилось — обнови кредитку, чтобы видеть долг.`;
+    `Частями: ${name}, ${fmtRub(amount)}. «Свободно» не изменилось.`;
+
+/** Покупка записана, а план возвратов — нет: строка зовёт запланировать их, а не молчит. */
+export const returnsFailed = (name: string, amount: number): string =>
+    `Частями: ${name}, ${fmtRub(amount)}. Возвраты не записались — запланируй их.`;
+
+/** Сроки возвратов чипами (решение 72): «2 · 3 · 4 · 6 · 12 мес · своё». */
+export const TERMS = [2, 3, 4, 6, 12] as const;
+export type Term = number | 'own';
+
+/** Дата через n месяцев тем же числом; нет такого числа — последний день месяца (как `LocalDate.plusMonths`). */
+export function addMonths(iso: string, n: number): string {
+    const [y, m, d] = iso.split('-').map(Number);
+    const total = y * 12 + (m - 1) + n;
+    const ny = Math.floor(total / 12);
+    const nm = total % 12 + 1;
+    const day = Math.min(d, new Date(Date.UTC(ny, nm, 0)).getUTCDate());
+    return `${ny}-${String(nm).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+/** Номер первого возврата: через месяц тем же числом, но не раньше сегодня (`CreditPaymentService.firstPaymentFrom`). */
+function firstMonth(date: string, today: string): number {
+    let k = 1;
+    while (addMonths(date, k) < today) k++;
+    return k;
+}
+
+/** Первый возврат покупки — для «Запланировать возвраты». */
+export const firstReturn = (date: string, today: string): string => addMonths(date, firstMonth(date, today));
+
+/** План возвратов: по сколько, с какого дня, по какой, сколько раз; день — число покупки. */
+export interface Returns { per: number; first: string; last: string; count: number; dayOfMonth: number }
+
+/**
+ * Возвраты покупки частями (решение 72): срок — сумма на срок, вверх до рубля, первый — через месяц тем же числом;
+ * «своё» — «по … ₽, до …». Прошедшие месяцы не ставятся — как у кредита в «Примерить». Сказать нечего — null.
+ */
+export function returnsOf(p: {
+    amount: number | null; date: string; today: string; term: Term | null; own?: { per: number | null; end: string | null };
+}): Returns | null {
+    if (p.term == null || p.amount == null || p.amount <= 0) return null;
+    const k = firstMonth(p.date, p.today);
+    let per: number;
+    let n: number;
+    if (p.term === 'own') {
+        const end = p.own?.end;
+        if (p.own?.per == null || p.own.per <= 0 || !end) return null;
+        per = p.own.per;
+        // ponytail: перебор месяцев — конец «своё» вводят руками, 600 — потолок от опечатки в годе
+        n = k - 1;
+        while (n < 600 && addMonths(p.date, n + 1) <= end) n++;
+    } else {
+        per = Math.ceil(p.amount / p.term);
+        n = p.term;
+    }
+    if (n < k) return null;
+    return { per, first: addMonths(p.date, k), last: addMonths(p.date, n), count: n - k + 1, dayOfMonth: Number(p.date.slice(8)) };
+}
+
+/** Повтор плана возвратов: каждый месяц числом покупки, с первого по последний. */
+export const returnsRecurring = (r: Returns): RecurringConfig =>
+    ({ frequency: 'MONTHLY', dayOfMonth: r.dayOfMonth, monthOfYear: null, startDate: r.first, endDate: r.last });
+
+/** «В плане 6 возвратов по 41 667 ₽ с 1 янв.» */
+export function returnsLine(r: Returns): string {
+    const from = fmtDayShort(r.first);
+    const n = ruPlural(r.count, ['возврат', 'возврата', 'возвратов']);
+    return `В плане ${r.count} ${n} по ${fmtRub(r.per)} с ${from}${from.endsWith('.') ? '' : '.'}`;
+}
 
 /**
  * «Накопление» в копилку на своём счёте (п. 20, S4-G4): деньги уходят с основной на счёт копилки. На накопительном —

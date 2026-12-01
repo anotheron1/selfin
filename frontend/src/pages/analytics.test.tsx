@@ -77,8 +77,8 @@ describe('прошедший месяц (S5-B1, S5-X1)', () => {
     it('«Кроме этого» — только с данными', () => {
         expect(text(html)).not.toContain('Кроме этого');
         const credit = body('2026-10', { ...OCT, creditPurchases: [{ description: 'Ноутбук', categoryName: 'Продукты', amount: 64000, date: '2026-10-07' }] }, OCT_EVENTS);
-        expect(text(credit)).toContain('Кроме этого — в «Ушло» не входит Куплено в кредит 64 000 ₽ Ноутбук, «Продукты».');
-        expect(text(credit)).toContain('и 64 000 ₽ в кредит — ниже');
+        expect(text(credit)).toContain('Кроме этого — в «Ушло» не входит Куплено частями 64 000 ₽ Ноутбук, «Продукты».');
+        expect(text(credit)).toContain('и 64 000 ₽ частями — ниже');
     });
 });
 

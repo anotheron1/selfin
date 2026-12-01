@@ -169,7 +169,7 @@ export interface TotalsRow {
     plan: number;
     /** Записей нет — прочерк вместо суммы (п. 7). */
     dash: boolean;
-    /** Под строкой: план, разница или «к концу ~», записи, «впереди: …», «и … в кредит — ниже». */
+    /** Под строкой: план, разница или «к концу ~», записи, «впереди: …», «и … частями — ниже». */
     note: string;
     forecast: number | null;
     credit: number;
@@ -203,7 +203,7 @@ export function totalsRows(r: AnalyticsReport, events: FinancialEvent[], type: '
             forecast != null ? `к концу ~${fmtNum(forecast)}` : null,
             named || recordDates(records, today) || null,
             ahead ? `впереди: ${ahead}` : null,
-            credit > 0 ? `и ${fmtAmount(credit)} в кредит — ниже` : null,
+            credit > 0 ? `и ${fmtAmount(credit)} частями — ниже` : null,
         ].filter(Boolean).join(' · ');
         return {
             name: c.categoryName, type, priority: c.priority, fact: c.fact, plan: c.planned, dash: c.fact === 0, note, forecast, credit,
@@ -248,7 +248,7 @@ export function beyondSaved(events: FinancialEvent[]): { total: number; note: st
     };
 }
 
-/** «Куплено в кредит» (решение 67) — из списка отчёта; строки нет без покупок. */
+/** «Куплено частями» (решения 67, 72) — из списка отчёта; строки нет без покупок. */
 export function beyondCredit(list: CreditPurchase[]): { total: number; note: string } | null {
     if (list.length === 0) return null;
     const items = list.map(p => (p.description?.trim() ? `${p.description.trim()}, «${p.categoryName}»` : `«${p.categoryName}»`));
