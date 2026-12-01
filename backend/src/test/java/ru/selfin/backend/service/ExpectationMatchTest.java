@@ -12,7 +12,6 @@ import ru.selfin.backend.model.enums.Priority;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -33,11 +32,11 @@ class ExpectationMatchTest {
     }
 
     static Optional<FinancialEvent> pick(List<FinancialEvent> rows) {
-        return pick(rows, Map.of(), Priority.MEDIUM);
+        return pick(rows, Priority.MEDIUM);
     }
 
-    static Optional<FinancialEvent> pick(List<FinancialEvent> rows, Map<UUID, BigDecimal> settled, Priority priority) {
-        return ExpectationMatch.pick(REC, PRODUCTS.getId(), EventType.EXPENSE, priority, false, rows, settled);
+    static Optional<FinancialEvent> pick(List<FinancialEvent> rows, Priority priority) {
+        return ExpectationMatch.pick(REC, PRODUCTS.getId(), EventType.EXPENSE, priority, false, rows);
     }
 
     @Test
@@ -46,7 +45,7 @@ class ExpectationMatchTest {
         FinancialEvent own = row(REC.minusDays(1));
         assertThat(pick(List.of(own))).as("без отметки встаёт").contains(own);
         assertThat(ExpectationMatch.pick(REC, PRODUCTS.getId(), EventType.EXPENSE, Priority.MEDIUM, true,
-                List.of(own), Map.of())).isEmpty();
+                List.of(own))).isEmpty();
     }
 
     @Test
@@ -90,17 +89,17 @@ class ExpectationMatchTest {
     void oneOffAtMonthEnd_collectsEarlierRecords() {
         FinancialEvent oneOff = row(LocalDate.of(2026, 11, 30));
         assertThat(ExpectationMatch.pick(LocalDate.of(2026, 11, 2), PRODUCTS.getId(), EventType.EXPENSE,
-                Priority.MEDIUM, false, List.of(oneOff), Map.of())).contains(oneOff);
+                Priority.MEDIUM, false, List.of(oneOff))).contains(oneOff);
         assertThat(ExpectationMatch.pick(LocalDate.of(2026, 11, 30), PRODUCTS.getId(), EventType.EXPENSE,
-                Priority.MEDIUM, false, List.of(oneOff), Map.of())).contains(oneOff);
+                Priority.MEDIUM, false, List.of(oneOff))).contains(oneOff);
     }
 
     @Test
     @DisplayName("запись с характером «Бронь» или «Хотелка» не встаёт")
     void highOrLowRecord_none() {
         List<FinancialEvent> rows = List.of(row(REC));
-        assertThat(pick(rows, Map.of(), Priority.HIGH)).isEmpty();
-        assertThat(pick(rows, Map.of(), Priority.LOW)).isEmpty();
+        assertThat(pick(rows, Priority.HIGH)).isEmpty();
+        assertThat(pick(rows, Priority.LOW)).isEmpty();
     }
 
     @Test
@@ -114,15 +113,14 @@ class ExpectationMatchTest {
     }
 
     @Test
-    @DisplayName("погашенная целиком строка — не кандидат, запись идёт к следующей")
-    void fullySettledRow_notCandidate() {
-        FinancialEvent settled = row(REC.minusDays(1));
-        FinancialEvent next = row(REC.plusDays(5));
-        assertThat(pick(List.of(settled, next), Map.of(settled.getId(), new BigDecimal("6000")), Priority.MEDIUM))
-                .contains(next);
-        assertThat(pick(List.of(settled, next), Map.of(settled.getId(), new BigDecimal("5999")), Priority.MEDIUM))
-                .as("погашенная частью — ещё кандидат")
-                .contains(settled);
+    @DisplayName("замечание 9: воскресенье 8 нояб. — к строке 2 нояб., а не 9 нояб.; выбрана ли строка, правило не спрашивает")
+    void sundayRecord_ownWeekNotNextMonday() {
+        // Данные владельца 21.11: строка 2 нояб. набрала 8 031 из 8 000, и трата 8 нояб. ушла к строке 9 нояб.
+        // Погашение в правило больше не входит — его сторожит MoneyPathIT.settledOwnWeek_takesOverspend_freeDropsNow.
+        FinancialEvent nov2 = row(LocalDate.of(2026, 11, 2));
+        FinancialEvent nov9 = row(LocalDate.of(2026, 11, 9));
+        assertThat(ExpectationMatch.pick(LocalDate.of(2026, 11, 8), PRODUCTS.getId(), EventType.EXPENSE,
+                Priority.MEDIUM, false, List.of(nov2, nov9))).contains(nov2);
     }
 
     @Test
@@ -143,11 +141,23 @@ class ExpectationMatchTest {
     }
 
     @Test
+    @DisplayName("строка без суммы или с нулём — не кандидат: запись идёт к разовому ожиданию впереди")
+    void emptyRow_notCandidate() {
+        FinancialEvent noAmount = row(REC);
+        noAmount.setPlannedAmount(null);
+        FinancialEvent zero = row(REC.minusDays(1));
+        zero.setPlannedAmount(BigDecimal.ZERO);
+        FinancialEvent oneOff = row(LocalDate.of(2026, 11, 30));
+        assertThat(pick(List.of(noAmount, oneOff))).contains(oneOff);
+        assertThat(pick(List.of(zero, oneOff))).contains(oneOff);
+    }
+
+    @Test
     @DisplayName("доходная запись встаёт к доходному ожиданию")
     void incomeRecord_bindsIncomeRow() {
         FinancialEvent income = row(REC);
         income.setType(EventType.INCOME);
         assertThat(ExpectationMatch.pick(REC, PRODUCTS.getId(), EventType.INCOME, Priority.MEDIUM,
-                false, List.of(row(REC), income), Map.of())).contains(income);
+                false, List.of(row(REC), income))).contains(income);
     }
 }

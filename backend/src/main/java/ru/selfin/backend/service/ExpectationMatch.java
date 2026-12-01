@@ -5,12 +5,10 @@ import ru.selfin.backend.model.FinancialEvent;
 import ru.selfin.backend.model.enums.EventType;
 import ru.selfin.backend.model.enums.Priority;
 
-import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.Comparator;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -19,11 +17,14 @@ import java.util.UUID;
  * правила: им пользуются запись, её правка и подсказка формы о «Свободно».
  *
  * <p>Встав к строке, запись гасит её на свою сумму тем же путём, что факт к брони
- * ({@link PlanRemainder}), — и «Свободно» не меняется: трата уже была в плане.
+ * ({@link PlanRemainder}), — и «Свободно» не меняется: трата уже была в плане. Записано больше
+ * строки — лишнее уменьшает «Свободно» сразу, как у брони.
  *
  * <ul>
  *   <li>кандидаты — строки с характером «Ожидание», того же типа и той же категории, что запись,
- *       не удалённые и не погашенные целиком;</li>
+ *       не удалённые, с суммой больше нуля. Сколько к строке уже записано, не важно (замечание 9 с живого ввода, решение 73):
+ *       иначе трата после выбранной недели уходила к строке впереди, и перерасход недели прятался в
+ *       следующей до конца месяца;</li>
  *   <li>встаёт только запись с характером «Ожидание»: бронь гасит «Оплачено» или «своё», хотелке
  *       в ожидании не место;</li>
  *   <li>запись «в кредит» не встаёт (срез 4, п. 1): иначе строка погасилась бы деньгами с кредитки, и «Свободно»
@@ -42,16 +43,12 @@ public final class ExpectationMatch {
 
     private ExpectationMatch() {}
 
-    /**
-     * @param rows    строки-кандидаты; лишние отсеиваются здесь же
-     * @param settled сколько по каждой строке погашено всеми её живыми фактами
-     */
+    /** @param rows строки-кандидаты; лишние отсеиваются здесь же */
     public static Optional<FinancialEvent> pick(LocalDate date, UUID categoryId, EventType type, Priority priority,
-                                                boolean onCredit, List<FinancialEvent> rows,
-                                                Map<UUID, BigDecimal> settled) {
+                                                boolean onCredit, List<FinancialEvent> rows) {
         if (priority != Priority.MEDIUM || date == null || onCredit) return Optional.empty();
         List<FinancialEvent> open = rows.stream()
-                .filter(r -> isCandidate(r, categoryId, type, settled))
+                .filter(r -> isCandidate(r, categoryId, type))
                 .toList();
         Optional<FinancialEvent> ownWeek = open.stream()
                 .filter(r -> !r.getDate().isAfter(date) && !r.getDate().isBefore(date.minusDays(OWN_WEEK_DAYS_BACK)))
@@ -62,14 +59,13 @@ public final class ExpectationMatch {
                 .min(Comparator.comparing(FinancialEvent::getDate));
     }
 
-    private static boolean isCandidate(FinancialEvent r, UUID categoryId, EventType type,
-                                       Map<UUID, BigDecimal> settled) {
+    private static boolean isCandidate(FinancialEvent r, UUID categoryId, EventType type) {
         return !r.isDeleted()
                 && r.getEventKind() == EventKind.PLAN
                 && r.getPriority() == Priority.MEDIUM
                 && r.getType() == type
                 && r.getCategory() != null && r.getCategory().getId().equals(categoryId)
                 && r.getDate() != null
-                && PlanRemainder.of(r.getPlannedAmount(), settled.get(r.getId())).signum() > 0;
+                && r.getPlannedAmount() != null && r.getPlannedAmount().signum() > 0;
     }
 }

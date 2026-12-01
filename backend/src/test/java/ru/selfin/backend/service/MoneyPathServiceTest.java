@@ -195,15 +195,13 @@ class MoneyPathServiceTest {
     }
 
     @Test
-    @DisplayName("строка, погашенная целиком только этой записью, её не теряет")
+    @DisplayName("строка, погашенная целиком только этой записью, её не теряет — погашение правило не спрашивает")
     void rowSettledOnlyByThisFact_keepsIt() {
         FinancialEvent row = plan(products, TODAY.minusDays(2), Priority.MEDIUM);
         row.setPlannedAmount(new BigDecimal("1200"));
         row.setStatus(EventStatus.EXECUTED);
         FinancialEvent later = plan(products, TODAY.plusDays(5), Priority.MEDIUM);
         rows(products, row, later);
-        when(events.findFactAggregatesByPlanIds(List.of(row.getId(), later.getId())))
-                .thenReturn(List.of(agg(row.getId(), "1200")));
         FinancialEvent f = fact(products, TODAY, row);
 
         service.updateFact(f.getId(), edit(TODAY.minusDays(1), null, null));
@@ -259,7 +257,7 @@ class MoneyPathServiceTest {
         rows(products, row);
         when(categories.findById(products.getId())).thenReturn(Optional.of(products));
         when(events.findFactAggregatesByPlanIds(List.of(row.getId())))
-                .thenReturn(List.of(), List.of(agg(row.getId(), "6000")));   // до записи — ничего, после — 6 000
+                .thenReturn(List.of(agg(row.getId(), "6000")));   // после записи — 6 000
 
         service.createStandaloneFact(UUID.randomUUID(), new ru.selfin.backend.dto.StandaloneFactCreateDto(
                 TODAY, products.getId(), EventType.EXPENSE, new BigDecimal("6000"), null, Priority.MEDIUM, null));
