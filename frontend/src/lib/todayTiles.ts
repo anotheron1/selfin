@@ -35,6 +35,9 @@ export function buildTodayTiles(p: PocketResponse, alert: WatchdogAlert | null):
         key: 'cards', value: fmtRub(p.currentBalance),
         caption: p.checkpointDate ? fmtDayShort(p.checkpointDate) : 'сверки не было', sr: '',
     });
-    tiles.push({ key: 'low', value: fmtRub(p.minPoint.balance), caption: fmtDayShort(p.minPoint.date), sr: 'Самый низкий остаток:' });
+    // Без НЗ сумма самого низкого дня и есть «Свободно» — плитка несёт только дату (решение 73, п. 3).
+    tiles.push(p.buffer > 0
+        ? { key: 'low', value: fmtRub(p.minPoint.balance), caption: fmtDayShort(p.minPoint.date), sr: 'Самый низкий остаток:' }
+        : { key: 'low', value: fmtDayShort(p.minPoint.date), caption: 'самый низкий', sr: '' });
     return tiles;
 }

@@ -7,7 +7,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { CATEGORY_RULE } from './categoryRule';
+import { CATEGORY_CREDIT, CATEGORY_RULE, CATEGORY_STARTER } from './categoryRule';
 
 const SRC = fileURLToPath(new URL('..', import.meta.url));
 const source = readFileSync(new URL('./categoryRule.ts', import.meta.url), 'utf8');
@@ -39,5 +39,30 @@ describe('правило категории', () => {
         const section = readFileSync(new URL('../components/CategoriesSection.tsx', import.meta.url), 'utf8');
         expect(section).toContain('{CATEGORY_RULE}');
         expect(section).toContain('{CATEGORY_SPLIT_TITLE}');
+    });
+});
+
+describe('«Как делить категории»: стартовый набор и кредиты (решение 73, п. 14)', () => {
+    it('таблица — тот же набор расходов, что заводит регистрация, в том же составе', () => {
+        const java = readFileSync(new URL('../../../backend/src/main/java/ru/selfin/backend/service/Registration.java', import.meta.url), 'utf8');
+        const block = java.slice(java.indexOf('CORE = List.of('), java.indexOf('));', java.indexOf('CORE = List.of(')));
+        const core = [...block.matchAll(/new Seed\("([^"]+)", EXPENSE/g)].map(m => m[1]);
+        expect(core).toHaveLength(13);
+        expect(CATEGORY_STARTER.map(c => c.name).sort()).toEqual([...core].sort());
+        expect(CATEGORY_STARTER.every(c => c.what.length > 0)).toBe(true);
+    });
+
+    it('платёж по кредиту — «Обязательные платежи», кредит из «Примерить» — «Кредит»; погашение кредитки скопом не пишется', () => {
+        const text = CATEGORY_CREDIT.join(' ');
+        expect(text).toContain('Платёж по кредиту — в «Обязательные платежи»');
+        expect(text).toContain('заведённый в «Примерить», сам пишет свои платежи в «Кредит»');
+        expect(text).toContain('Гасишь кредитку скопом — погашение не записывай');
+    });
+
+    it('лист показывает таблицу и строки о кредитах', () => {
+        const section = readFileSync(new URL('../components/CategoriesSection.tsx', import.meta.url), 'utf8');
+        expect(section).toContain('{CATEGORY_STARTER.map(c => (');
+        expect(section).toContain('{CATEGORY_CREDIT.map(t => <p');
+        expect(section).toContain('{CATEGORY_STARTER_TITLE}');
     });
 });

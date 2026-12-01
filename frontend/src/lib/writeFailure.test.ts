@@ -40,7 +40,7 @@ describe('фраза отказа записи', () => {
         expect(read('../components/PlanFactSheet.tsx')).toContain(`'${WRITE_FAILED}'`);
         // Правка и корзина (срез 3 п. 16) — те же фразы из этого файла, а не свои копии.
         expect(read('../components/Fab.tsx')).toContain('setError(writeFailure(err))');
-        expect(read('../components/journal/EventCard.tsx')).toMatch(/import \{ DELETE_FAILED, writeFailure \} from '..\/..\/lib\/writeFailure'/);
+        expect(read('../components/journal/EventCard.tsx')).toMatch(/import \{ DELETE_FAILED, LOAD_FAILED, writeFailure \} from '..\/..\/lib\/writeFailure'/);
         expect(DELETE_FAILED).toBe('Не удалилось — попробуйте ещё раз');
     });
 });

@@ -39,7 +39,7 @@ function stand(over: Partial<PocketResponse> = {}): PocketResponse {
     } as unknown as PocketResponse;
 }
 
-const noop = { busy: () => false, onMark: () => {} };
+const noop = { busy: () => false, onMark: () => {}, onSkip: () => {} };
 const render = (p: PocketResponse, extra: Partial<Parameters<typeof WhyPlate>[0]> = {}) =>
     renderToStaticMarkup(<WhyPlate data={p} size="narrow" onNz={() => {}} onReanchor={() => {}} overdue={noop} {...extra} />)
         .replace(/\s/g, ' ');
@@ -100,11 +100,20 @@ describe('WhyPlate — «Из чего число»', () => {
         expect(list).toContain('>Обновить<');
     });
 
-    it('занятая бронь — кружок недоступен', () => {
-        const busyOne = { busy: (id: string) => id === 'e-2026-08-31-Стрижка', onMark: () => {} };
+    it('занятая бронь — кружок и «Не было» недоступны', () => {
+        const busyOne = { busy: (id: string) => id === 'e-2026-08-31-Стрижка', onMark: () => {}, onSkip: () => {} };
         const html = render(stand(), { initialOpen: true, initialOverdueOpen: true, overdue: busyOne });
-        expect(html).toMatch(/disabled="" aria-label="Отметить оплату: 2 000 ₽ · 31 авг\."|aria-label="Отметить оплату: 2 000 ₽ · 31 авг\." disabled=""/);
-        expect(html).not.toMatch(/aria-label="Отметить оплату: 4 000 ₽ · 1 окт\." disabled=""/);
+        for (const act of ['Отметить оплату', 'Не было']) {
+            expect(html).toMatch(new RegExp(`disabled="" aria-label="${act}: 2 000 ₽ · 31 авг\\."|aria-label="${act}: 2 000 ₽ · 31 авг\\." disabled=""`));
+            expect(html).not.toMatch(new RegExp(`aria-label="${act}: 4 000 ₽ · 1 окт\\." disabled=""`));
+        }
+    });
+
+    it('у каждой брони с прошедшей датой — «Не было» (решение 73, п. 6)', () => {
+        const html = render(stand(), { initialOpen: true, initialOverdueOpen: true });
+        expect([...html.matchAll(/aria-label="Не было: ([^"]+)"/g)].map(m => m[1])).toEqual([
+            '2 000 ₽ · 31 авг.', '4 000 ₽ · 1 окт.', '4 000 ₽ · 10 нояб.',
+        ]);
     });
 
     it('нехватка: итог «Не хватает», метка — цветом нехватки, куска «свободно» нет', () => {
@@ -129,10 +138,12 @@ describe('WhyPlate — пояснения из справки под строк�
         return html.slice(start, end < 0 ? undefined : end).replace(/<[^>]+>/g, ' ');
     };
 
-    it('бронь без оплаты держится — под строкой расходов, только когда такая бронь есть', () => {
+    it('бронь без оплаты держится — под строкой броней с прошедшей датой, не под «Ещё уйдёт» (решение 73, п. 4)', () => {
         const withOverdue = render(stand(), { initialOpen: true });
-        expect(noteOf(withOverdue, 'Ещё уйдёт до 24 ноября')).toContain('по плану: Аренда; бронь без оплаты держится');
-        expect(withOverdue.split('держится').length - 1, 'только под строкой расходов').toBe(1);
+        expect(noteOf(withOverdue, 'Брони с прошедшей датой'))
+            .toContain('3 строки с 31 авг. по 10 нояб. — оплата не отмечена; бронь без оплаты держится');
+        expect(noteOf(withOverdue, 'Ещё уйдёт до 24 ноября')).not.toContain('держится');
+        expect(withOverdue.split('держится').length - 1, 'только под строкой броней').toBe(1);
 
         const none = stand({
             breakdown: [line('STARTING_BALANCE', 48_800), line('PLANNED_EXPENSES', -21_800),

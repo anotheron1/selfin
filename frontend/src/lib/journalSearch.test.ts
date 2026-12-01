@@ -97,3 +97,23 @@ describe('«Открыть в журнале» из «Итогов месяца�
         expect(linkCriteria(new URLSearchParams('date=2026-10-04'))).toBeNull();
     });
 });
+
+describe('оплаченная бронь в найденном (решение 73, п. 12)', () => {
+    it('«20 окт. · бронь · оплачено 23 600»; с названием — и категория; неоплаченная бронь и запись — как были', () => {
+        const plan = (over: Partial<FinancialEvent>) => ev({
+            eventKind: 'PLAN', status: 'PLANNED', priority: 'HIGH', factAmount: null, plannedAmount: 23600, date: '2026-10-20', ...over,
+        });
+        const [m] = foundByMonth([
+            plan({ id: 'a', description: null, categoryName: 'Ипотека', linkedFactsAmount: 23600 }),
+            plan({ id: 'b', description: 'Аренда', categoryName: 'Жильё и быт', linkedFactsAmount: 23600 }),
+            plan({ id: 'c', description: null, categoryName: 'Ипотека' }),
+            ev({ id: 'd', date: '2026-10-20', priority: 'HIGH', parentEventId: 'a', factAmount: 23600 }),
+        ]);
+        expect(m.rows.map(r => r.sub.replace(/\s/g, ' '))).toEqual([
+            '20 окт. · бронь · оплачено 23 600',
+            '20 окт. · Жильё и быт · бронь · оплачено 23 600',
+            '20 окт.',
+            '20 окт. · Продукты',
+        ]);
+    });
+});

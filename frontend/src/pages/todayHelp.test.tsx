@@ -47,7 +47,7 @@ function fresh(over: Partial<PocketResponse> = {}): PocketResponse {
 }
 
 const why = (p: PocketResponse, size: 'narrow' | 'wide' = 'narrow') => renderToStaticMarkup(
-    <WhyPlate data={p} size={size} initialOpen onNz={() => {}} onReanchor={() => {}} overdue={{ busy: () => false, onMark: () => {} }} />,
+    <WhyPlate data={p} size={size} initialOpen onNz={() => {}} onReanchor={() => {}} overdue={{ busy: () => false, onMark: () => {}, onSkip: () => {} }} />,
 ).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
 const short = (balance: number) => fresh({ pocket: balance, minPoint: { date: '2026-11-24', balance, drivenBy: null } });
 const pocketCard = src('../components/PocketCard.tsx');
@@ -62,8 +62,14 @@ const PLACES: Record<string, () => void> = {
         expect(why(fresh())).toMatch(/На картах .*Ещё уйдёт до 24 ноября .*Свободно .* самый низкий остаток — 24 ноября/);
     },
     'Что это за число 3': () => {
-        expect(why(fresh())).toContain('по плану: Аренда, Связь; бронь без оплаты держится');
-        expect(why(fresh({ upcoming: [item('Аренда', '2026-11-18')] }))).not.toContain('держится');
+        // Решение 73, п. 4: приписка — у строки броней с прошедшей датой; п. 6 — «Не было» у каждой такой брони.
+        expect(why(fresh())).toContain('1 строка, 1 окт. — оплата не отмечена; бронь без оплаты держится');
+        expect(why(fresh())).not.toContain('Связь; бронь без оплаты');
+        const noOverdue = fresh({ upcoming: [item('Аренда', '2026-11-18')] });
+        noOverdue.breakdown = noOverdue.breakdown.filter(l => l.type !== 'OVERDUE_RESERVE');
+        expect(why(noOverdue)).not.toContain('держится');
+        expect(HELP.pocket.sections[0].paragraphs[2]).toContain('не отметишь «Не было»');
+        expect(src('../components/today/WhyPlate.tsx')).toContain('Не было');
         // Хотелки с датой — «Цели», срез 6: там справка пока целиком.
         expect(pocketCard).toContain('<HelpDialog topic="pocket"');
     },
@@ -89,7 +95,9 @@ const PLACES: Record<string, () => void> = {
     },
     'Когда денег не хватает 2': () => {
         const html = renderToStaticMarkup(<MovePlate gap={buildGapMode(short(-5_000))!} horizonEnd="2026-11-25" onReanchor={() => {}} />);
-        expect(html).toContain('Брони не двигаются — их дата известна заранее.');
+        expect(html).toContain('Брони — последними: их дата обычно известна заранее.');
+        expect(HELP.pocket.sections.find(s => s.heading === 'Когда денег не хватает')!.paragraphs[1])
+            .toContain('брони — последними');
     },
     'Когда денег не хватает 3': () => expect(buildGapMode(fresh({ buffer: 30_000 }))!.lead).toBe('24 ноября по плану придётся взять из НЗ'),
     'Срок, оговорки и остаток 1': () => {

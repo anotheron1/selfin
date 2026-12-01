@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { FinancialEvent } from '../types/api';
 import {
     categoryLocked, dayLabel, duplicateOf, editChips, eventName, endSeriesDto, factEditPatch, factNote, nextDates, planEditDto, seriesOf,
-    withCurrent,
+    opensPlan, paidNote, planWindow, withCurrent,
 } from './eventCard';
 
 const ev = (over: Partial<FinancialEvent>): FinancialEvent => ({
@@ -236,5 +236,31 @@ describe('dayLabel', () => {
         expect(dayLabel('2026-11-11', '2026-11-12')).toBe('вчера, 11 нояб.');
         expect(dayLabel('2026-11-01', '2026-11-12')).toBe('1 нояб.');
         expect(dayLabel('2025-12-31', '2026-01-01')).toBe('вчера, 31 дек. 2025');
+    });
+});
+
+/** Решение 73, пп. 11, 12: запись по брони ведёт в карточку брони; у брони — сколько к ней записано. */
+describe('opensPlan, paidNote', () => {
+    it('в карточку брони ведёт только запись по брони', () => {
+        expect(opensPlan(fact({ parentEventId: 'p', parentPlanPriority: 'HIGH' }))).toBe(true);
+        expect(opensPlan(fact({ parentEventId: 'p', parentPlanPriority: 'MEDIUM' }))).toBe(false);
+        expect(opensPlan(fact({ parentEventId: null, parentPlanPriority: 'HIGH' }))).toBe(false);
+        expect(opensPlan(ev({ parentEventId: 'p', parentPlanPriority: 'HIGH' }))).toBe(false);
+    });
+    it('«оплачено 23 600» — у брони с записями; доход — «получено»; без записей и не у брони — ничего', () => {
+        const sp = (s: string | null) => s?.replace(/\s/g, ' ');
+        expect(sp(paidNote(ev({ linkedFactsAmount: 23600 })))).toBe('оплачено 23 600');
+        expect(sp(paidNote(ev({ linkedFactsAmount: 80000, type: 'INCOME' })))).toBe('получено 80 000');
+        expect(paidNote(ev({ linkedFactsAmount: null }))).toBeNull();
+        expect(paidNote(ev({ linkedFactsAmount: 0 }))).toBeNull();
+        expect(paidNote(ev({ linkedFactsAmount: 900, priority: 'MEDIUM' }))).toBeNull();
+        expect(paidNote(fact({ priority: 'HIGH', linkedFactsAmount: 900 }))).toBeNull();
+    });
+});
+
+describe('planWindow (решение 73, п. 11)', () => {
+    it('год до записи и год после — через границы месяцев и года', () => {
+        expect(planWindow(fact({ date: '2026-11-02' }))).toEqual({ from: '2025-11-01', to: '2027-11-03' });
+        expect(planWindow(fact({ date: '2026-01-31' }))).toEqual({ from: '2025-01-30', to: '2027-02-01' });
     });
 });

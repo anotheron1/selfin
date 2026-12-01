@@ -44,3 +44,19 @@ describe('«Сегодня» — только то, что решено (реш�
         }
     });
 });
+
+describe('«Не было» у брони с прошедшей датой (решение 73, п. 6)', () => {
+    it('снимает только этот платёж — как «Пропустить» в карточке, с занятостью кружка', () => {
+        const skip = today.slice(today.indexOf('const skipOverdue'), today.indexOf('const profile'));
+        expect(skip).toContain("closeOverdue(id, () => deleteEvent(id, 'THIS'),");
+        const close = today.slice(today.indexOf('const closeOverdue'), today.indexOf('const markPaid'));
+        expect(close).toContain('if (!guard.begin(id)) return;');
+        expect(close).toMatch(/guard\.wrote\(id\);.*load\(\);/);
+        expect(today).toContain('onSkip: skipOverdue');
+    });
+
+    it('бронь, оплаченную частью, сервер не снимает (409) — экран говорит, что делать, а не «попробуй ещё раз»', () => {
+        const skip = today.slice(today.indexOf('const skipOverdue'), today.indexOf('const profile'));
+        expect(skip).toMatch(/err instanceof ApiError && err\.status === 409\s*\? 'К этой брони уже есть запись — поправь её сумму в журнале'/);
+    });
+});

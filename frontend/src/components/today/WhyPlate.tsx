@@ -3,7 +3,7 @@ import { ChevronDown, ChevronUp, Pencil } from 'lucide-react';
 import { Button, plateVariants } from '@/ds';
 import { cn } from '@/lib/utils';
 import {
-    BALANCE_ROW, buildBreakdownView, CONTRIB_ROW, CREDIT_ROW, OVERDUE_ROW, PLANNED_ROW, type BreakdownRow,
+    BALANCE_ROW, buildBreakdownView, CONTRIB_ROW, CREDIT_ROW, OVERDUE_ROW, type BreakdownRow,
 } from '../../lib/breakdownRows';
 import { fmtDayShort, fmtRub } from '../../lib/format';
 import { pocketResult, pocketState } from '../../lib/gapMode';
@@ -18,9 +18,10 @@ const RENAME: Record<string, string> = { [BALANCE_ROW]: 'На картах', [CR
  * Абзацы справки «Как считаются свободные деньги» — пояснениями под своими строками (спека среза 2, «Справка → подача»;
  * ANO-189). Только на «Сегодня»: «Цели» до среза 6 открывают справку целиком.
  */
-function noteOf(row: BreakdownRow, data: PocketResponse): string | null {
-    if (row.label.startsWith(PLANNED_ROW) && data.upcoming.some(u => u.overdue)) {
-        return `${row.note}; бронь без оплаты держится`;
+function noteOf(row: BreakdownRow, overdueItems: UpcomingItem[]): string | null {
+    // Решение 73, п. 4: приписка — у строки броней с прошедшей датой, а не под «Ещё уйдёт».
+    if (row.label === OVERDUE_ROW) {
+        return `${overdueItems.length > 0 ? overdueNote(overdueItems) : row.note}; бронь без оплаты держится`;
     }
     if (row.label === CONTRIB_ROW) return row.note ? `${row.note}; сначала взнос, остальное твоё` : 'сначала взнос, остальное твоё';
     return row.note;
@@ -75,12 +76,14 @@ export interface OverdueMarking {
     /** Кружок занят — эта бронь уже закрывается (`QuickCloseGuard.held`). */
     busy: (id: string) => boolean;
     onMark: (item: UpcomingItem, decision: QuickClose) => void;
+    /** «Не было» — снять этот платёж, как «Пропустить» или «Удалить этот платёж» в карточке брони (решение 73, п. 6). */
+    onSkip: (item: UpcomingItem) => void;
 }
 
 /**
  * «Из чего число» (спека среза 2, пп. 4, 5): плитка с полосой «уйдёт по плану | свободно», по нажатию — строки
  * `buildBreakdownView`, ниже «Кроме этого», последней — НЗ ✎. Строка броней с прошедшей датой раскрывается
- * списком по месяцам с кружком «Отметить оплату» (решение 49, S2-O-B). На 1440 раскрыто сразу, «Кроме этого» —
+ * списком по месяцам с кружком «Отметить оплату» (решение 49, S2-O-B) и «Не было» (решение 73, п. 6). На 1440 раскрыто сразу, «Кроме этого» —
  * своей колонкой справа (Zh2-1440-7t).
  */
 export function WhyPlate({ data, size, onNz, onReanchor, overdue, aside, initialOpen, initialOverdueOpen = false }: {
@@ -117,7 +120,7 @@ export function WhyPlate({ data, size, onNz, onReanchor, overdue, aside, initial
         const mark = markOf(row, ok);
         const isOverdue = row.label === OVERDUE_ROW && overdueItems.length > 0;
         const label = RENAME[row.label] ?? row.label;
-        const note = isOverdue ? overdueNote(overdueItems) : noteOf(row, data);
+        const note = noteOf(row, overdueItems);
         return (
             <div key={key} className={cn('flex gap-2', wide ? 'py-2' : 'py-[7px]')} data-row={label}>
                 <span aria-hidden="true" className="mt-[5px] h-2.5 w-2.5 shrink-0 rounded-[3px]"
@@ -142,12 +145,19 @@ export function WhyPlate({ data, size, onNz, onReanchor, overdue, aside, initial
                                         const decision = quickClose(asPlan(u), today, data.checkpointDate);
                                         const name = `${fmtRub(u.amount)} · ${fmtDayShort(u.date)}`;
                                         return (
-                                            <div key={u.id} className="flex min-h-[40px] items-center gap-2.5 border-b border-sf-rule">
-                                                <span className="w-[58px] shrink-0 text-sf-label text-sf-muted">{fmtDayShort(u.date)}</span>
-                                                <span className={cn('min-w-0 flex-1 truncate', text)}>
-                                                    {u.description?.trim() || u.categoryName}
+                                            <div key={u.id} className={cn('flex items-center gap-2.5 border-b border-sf-rule', wide ? 'min-h-[40px]' : 'min-h-[48px] py-1')}>
+                                                {/* На телефоне дата — под именем: место столбца даты отдано «Не было» (решение 73, п. 6). */}
+                                                {wide && <span className="w-[58px] shrink-0 text-sf-label text-sf-muted">{fmtDayShort(u.date)}</span>}
+                                                <span className="flex min-w-0 flex-1 flex-col">
+                                                    <span className={cn('truncate', text)}>{u.description?.trim() || u.categoryName}</span>
+                                                    {!wide && <span className="text-sf-label text-sf-muted">{fmtDayShort(u.date)}</span>}
                                                 </span>
                                                 <span className={cn('whitespace-nowrap tabular-nums', text)}>{fmtRub(u.amount)}</span>
+                                                <button type="button" aria-label={`Не было: ${name}`}
+                                                    disabled={overdue.busy(u.id!)} onClick={() => overdue.onSkip(u)}
+                                                    className="-my-1 flex h-11 shrink-0 items-center px-1 text-sf-label text-sf-muted underline-offset-2 hover:underline disabled:opacity-40">
+                                                    Не было
+                                                </button>
                                                 {decision.kind === 'tap' || decision.kind === 'askDate'
                                                     ? <button type="button" aria-label={`Отметить оплату: ${name}`}
                                                         disabled={overdue.busy(u.id!)} onClick={() => overdue.onMark(u, decision)}
