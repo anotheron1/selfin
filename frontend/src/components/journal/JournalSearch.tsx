@@ -182,7 +182,8 @@ export function SearchResults({ criteria, result, fresh, failed, onRetry, onRow 
                                         <KindMark kind={KIND[r.event.priority]} fact={fact} icon={<Icon strokeWidth={1.7} />} />
                                         <span className="min-w-0 flex-1">
                                             <span className="block truncate text-sf-body">{r.name}</span>
-                                            <span className="block truncate text-sf-label text-sf-muted">{r.sub}</span>
+                                            {/* «… · бронь · оплачено 23 600» на 390 в строку не встаёт — переносится (решение 73, п. 12). */}
+                                            <span className="line-clamp-2 text-sf-label text-sf-muted">{r.sub}</span>
                                         </span>
                                         <span className={cn('shrink-0 text-sf-body tabular-nums', fact && 'font-medium')}>{r.amount}</span>
                                     </button>

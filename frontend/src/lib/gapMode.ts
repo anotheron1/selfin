@@ -106,7 +106,8 @@ export function buildGapMode(p: PocketResponse): GapMode | null {
 
     const movable: MovableRow[] = p.upcoming
         .filter(u => isMovable(u, minPoint.date))
-        .sort((a, b) => b.amount - a.amount)
+        // Брони двигают редко (решение 73, п. 5) — они после ожиданий и хотелок.
+        .sort((a, b) => Number(a.priority === 'HIGH') - Number(b.priority === 'HIGH') || b.amount - a.amount)
         .slice(0, MOVABLE_LIMIT)
         .map(u => {
             const after = shortfallAfterMoving(p, u, level);
@@ -132,12 +133,12 @@ export function buildGapMode(p: PocketResponse): GapMode | null {
 }
 
 /**
- * Что можно сдвинуть: ожидания и хотелки не позже узкого дня.
+ * Что можно сдвинуть: траты не позже узкого дня — ожидания, хотелки и брони; брони в списке последние
+ * (решение 73, п. 5: «двигаются, просто редко»).
  *
  * Список «осталось потратить» уже несёт только непогашенные строки от сегодня до конца срока
- * и просрочку. Остаётся решить три вещи:
- * - бронь — сумма и дата известны заранее, двигать её продукт не предлагает; просрочку
- *   отсекает тот же характер: в её резерве только брони;
+ * и просрочку. Остаётся решить:
+ * - просрочка — бронь с прошедшей датой: её отмечают оплатой или «Не было», а не сдвигом;
  * - строка позже узкого дня его не поднимет;
  * - синтетику (взносы копилок, id нет) двигают через копилку, а не через строку плана;
  * - перевод в копилку — не ожидание, хоть форма и ставит ему «Ожидание» принудительно
@@ -145,8 +146,8 @@ export function buildGapMode(p: PocketResponse): GapMode | null {
  */
 function isMovable(u: UpcomingItem, gapDate: string): boolean {
     return u.id != null
+        && !u.overdue
         && u.type === 'EXPENSE'
-        && (u.priority === 'MEDIUM' || u.priority === 'LOW')
         && u.date <= gapDate;
 }
 

@@ -1,5 +1,6 @@
 import type { FinancialEvent, Priority, SearchResult } from '../types/api';
 import { fmtDayShort } from './format';
+import { paidNote } from './eventCard';
 import { ruPlural } from './plural';
 import { signedFact } from './factSign';
 
@@ -138,9 +139,11 @@ function foundRow(e: FinancialEvent): FoundRow {
     const category = transfer ? 'Накопление' : e.description ? e.categoryName : null;
     const value = e.factAmount ?? e.plannedAmount;
     const s = value == null ? null : signedFact(e.type, value);
+    // Оплаченная бронь рядом со своей записью той же суммы — «бронь · оплачено 23 600» (решение 73, п. 12).
+    const paid = paidNote(e);
     return {
         event: e, name,
-        sub: [fmtDayShort(e.date!), category].filter(Boolean).join(' · '),
+        sub: [fmtDayShort(e.date!), category, paid && 'бронь', paid].filter(Boolean).join(' · '),
         amount: s == null ? '—' : `${s.sign === '+' ? '+' : ''}${rub(s.amount)}`,
     };
 }

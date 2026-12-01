@@ -88,9 +88,9 @@ describe('поиск на экране', () => {
         expect(page).toMatch(/<div className=\{cn\(searching && 'hidden'\)\}>\s*\{loading/);
         expect(page).toMatch(/onRetry=\{found\.retry\} onRow=\{setCard\}/);
         expect(page).toMatch(/const inMonth = events\.find\(e => e\.id === card\.id\) \?\? after\.find\(e => e\.id === card\.id\);/);
-        expect(page).toMatch(/const live = inMonth \?\? found\.result\?\.rows\.find\(e => e\.id === card\.id\)/);
+        expect(page).toMatch(/const inFound = found\.result\?\.rows\.find\(e => e\.id === card\.id\);\s*const live = inMonth \?\? inFound \?\?/);
         // Ревью Codex #237: строка только из найденного занята, пока поиск не перечитан после записи.
-        expect(page).toMatch(/const held = guard\.held\(live\.id\) \|\| \(!inMonth && !found\.fresh\);/);
+        expect(page).toMatch(/const held = guard\.held\(live\.id\) \|\| \(!inMonth && !\(inFound && found\.fresh\)\);/);
         expect(page).toMatch(/<EventCard key=\{live\.id\} event=\{live\} today=\{allowedToday\} pay=\{pay\} held=\{held\}/);
         expect(page).toMatch(/const plan = events\.find[^;]*\?\? found\.result\?\.rows\.find\(e => e\.id === factSheet\.planId\)/);
         expect(page).toMatch(/if \(placed\.current && !searchingNow\.current\) saveJournalPosition/);

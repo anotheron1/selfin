@@ -237,7 +237,7 @@ describe('сторожа по исходнику: нажатия проверя�
         expect(fab).toContain("}), series ? scope : 'THIS');");
     });
     it('карточка — по перечитанной строке: оплата в другой вкладке видна, снятая строка закрывает', () => {
-        expect(page).toMatch(/const inMonth = events\.find\(e => e\.id === card\.id\) \?\? after\.find\(e => e\.id === card\.id\);\s*const live = inMonth \?\? found\.result\?\.rows\.find\(e => e\.id === card\.id\);/);
+        expect(page).toMatch(/const inMonth = events\.find\(e => e\.id === card\.id\) \?\? after\.find\(e => e\.id === card\.id\);\s*const inFound = found\.result\?\.rows\.find\(e => e\.id === card\.id\);\s*const live = inMonth \?\? inFound \?\? \(farPlan\?\.id === card\.id \? farPlan : undefined\);/);
         expect(page).toContain('if (!live) return null;');
         expect(page).toContain('quickClose(live, allowedToday, anchorDate)');
     });
@@ -247,5 +247,36 @@ describe('сторожа по исходнику: нажатия проверя�
     it('нажатие на строку журнала — карточка, не форма', () => {
         expect(page).toContain('onRow: setCard,');
         expect(page).not.toContain('EditEventSheet');
+    });
+    it('бронь из «По брони «…»» другого месяца не перечитывается — «Оплачено» у неё занято (решение 73, п. 11)', () => {
+        expect(page).toContain('const held = guard.held(live.id) || (!inMonth && !(inFound && found.fresh));');
+    });
+    it('«По брони «…»» ищет бронь в месяце и найденном, иначе — в журнале вокруг даты записи, не поиском', () => {
+        // Поиск не отдаёт брони, закрытые записями целиком (settledByFacts) — стенд 01.12: «Не удалось загрузить».
+        expect(page).toContain('const near = [...events, ...after, ...(found.result?.rows ?? [])].find(e => e.id === id);');
+        expect(page).toContain('const { from, to } = planWindow(f);');
+        expect(page).toContain('return fetchEvents(from, to).then(rows => {');
+        expect(page).toContain('const plan = rows.find(e => e.id === id);');
+        expect(page).toContain('setCard(c => (c?.id === f.id ? plan : c));');
+        expect(page).toContain('onOpenPlan={() => openPlan(live)}');
+    });
+});
+
+describe('«По брони «…»» открывает карточку брони (решение 73, п. 11)', () => {
+    const BY_BRON = { ...FACT, priority: 'HIGH' as const, parentPlanPriority: 'HIGH' as const, parentPlanDescription: 'Аренда' };
+    const withOpen = (e: FinancialEvent) => renderToStaticMarkup(
+        <EventCard event={e} today={TODAY} onClose={() => {}} onEdit={() => {}} onPaid={() => {}} onOwn={() => {}}
+            onWritten={() => {}} onOpenPlan={() => Promise.resolve(true)} />);
+    it('у записи по брони строка — кнопка со стрелкой; у записи к ожиданию — просто строка', () => {
+        expect(withOpen(BY_BRON)).toMatch(/<button[^>]*>По брони «Аренда»\.<svg/);
+        expect(withOpen(FACT)).not.toMatch(/<button[^>]*>Встала к ожиданию/);
+        expect(text(withOpen(FACT))).toContain('Встала к ожиданию «Продукты».');
+    });
+    it('карточка брони: дата, сумма, «оплачено» без разницы с планом, серия', () => {
+        const t = card({ ...SERIES, linkedFactsCount: 1, linkedFactsAmount: 23600 });
+        expect(t).toContain('план · бронь · сегодня, 12 нояб. · оплачено 23 600');
+        expect(t).toContain('25 000 ₽');
+        expect(t).toContain('Каждый месяц, 12-го');
+        expect(t).not.toMatch(/недоплат|переплат|осталось|разниц/i);
     });
 });

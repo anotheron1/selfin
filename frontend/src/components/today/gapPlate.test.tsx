@@ -44,10 +44,11 @@ describe('WatchdogPlate — Zh2-G7a', () => {
 });
 
 describe('MovePlate — Zh2-G7b', () => {
-    it('заголовок со сроком, брони не двигаются, у каждой строки «Сдвинуть», внизу «Обновить»', () => {
+    it('заголовок со сроком, брони — последними, у каждой строки «Сдвинуть», внизу «Обновить»', () => {
         const html = sp(renderToStaticMarkup(<MovePlate gap={gap} horizonEnd="2026-12-25" onReanchor={() => {}} />));
         expect(html).toContain('Можно сдвинуть на после 25 дек.');
-        expect(html).toContain('Брони не двигаются — их дата известна заранее.');
+        expect(html).toContain('Брони — последними: их дата обычно известна заранее.');
+        expect(html).not.toContain('не двигаются');
         expect(html).toContain('Ремонт <span class="text-sf-muted">· 5 дек. · 40 000 ₽</span>');
         expect(html).toContain('→ разрыва не будет');
         expect([...html.matchAll(/aria-label="Сдвинуть: ([^"]+)"/g)].map(m => m[1])).toEqual([

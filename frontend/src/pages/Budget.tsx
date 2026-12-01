@@ -12,7 +12,7 @@ import { anchorDateOf, quickClose, type QuickClose } from '../lib/quickClose';
 import { QuickCloseGuard } from '../lib/quickCloseGuard';
 import { latestAllowedIso, todayIso } from '../lib/factDate';
 import { PRIORITY_DOT_CONFIG } from '../lib/priority';
-import { eventName } from '../lib/eventCard';
+import { eventName, planWindow } from '../lib/eventCard';
 import { type JournalOpen, readJournalPosition, saveJournalPosition, sessionStore } from '../lib/screenSync';
 import PlanFactSheet from '../components/PlanFactSheet';
 import QuickAddModal from '../components/Fab';
@@ -70,6 +70,8 @@ export default function Budget({ refreshSignal }: { refreshSignal?: number }) {
     const failed = !fetching && failedKey === shownKey;
     // Нажатие на строку — карточка; «Изменить» и строка карточки — та же форма «+», заполненная (п. 16).
     const [card, setCard] = useState<FinancialEvent | null>(null);
+    // Бронь из «По брони «…»» другого месяца (решение 73, п. 11): прочитана один раз, ни месяц, ни поиск её не перечитывают.
+    const [farPlan, setFarPlan] = useState<FinancialEvent | null>(null);
     const [editing, setEditing] = useState<{ event: FinancialEvent; scope: ScopeEnum } | null>(null);
     // «Ещё раз сегодня» из карточки — строка снизу с «Отменить» (S3-F3).
     const [written, setWritten] = useState<Written | null>(null);
@@ -187,7 +189,7 @@ export default function Budget({ refreshSignal }: { refreshSignal?: number }) {
                 ?? document.querySelector<HTMLElement>(`[data-date="${target.iso}"]`)
                 ?? (target.iso > today ? document.querySelector<HTMLElement>('[data-ahead]') : week);
             if (el) {
-                // На телефоне строка месяца липкая: цель встаёт под ней, а не за ней.
+                // Строка месяца липкая: цель встаёт под ней, а не за ней.
                 const top = topRef.current;
                 const cover = top && getComputedStyle(top).position === 'sticky' ? top.offsetHeight : 0;
                 window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - cover);
@@ -270,8 +272,8 @@ export default function Budget({ refreshSignal }: { refreshSignal?: number }) {
                 {bubble('journal-plus', JOURNAL_PLUS_HINT, 'up', 'right-[84px]', 'hidden lg:block right-[calc(var(--sf-gutter)+20px)] -top-[118px] w-[270px]')}
                 <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_480px] lg:items-start lg:gap-12">
                 <div className="min-w-0">
-                    {/* Телефон: строка месяца и кружки ожиданий стоят, список листается под ними (ANO-227 п. 1). */}
-                    <div ref={topRef} className="sticky top-0 z-30 -mx-4 bg-sf-page px-4 pb-2 pt-3 lg:static">
+                    {/* Строка месяца и кружки ожиданий стоят, список листается под ними (ANO-227 п. 1); на 1440 — тоже (решение 73, п. 10). */}
+                    <div ref={topRef} className="sticky top-0 z-30 -mx-4 bg-sf-page px-4 pb-2 pt-3">
                         <div className="flex items-center gap-3">
                             <div className={cn(searching && 'hidden lg:block')}>
                                 <MonthPicker year={year} month={month} loadMonths={fetchEventMonths}
@@ -361,19 +363,36 @@ export default function Budget({ refreshSignal }: { refreshSignal?: number }) {
                 // закрывает (ревью Codex #236) — иначе «Оплачено» записало бы старый остаток второй раз.
                 // Из поиска — строка любого месяца: ищется и в найденном, которое тоже перечитывается.
                 const inMonth = events.find(e => e.id === card.id) ?? after.find(e => e.id === card.id);
-                const live = inMonth ?? found.result?.rows.find(e => e.id === card.id);
+                const inFound = found.result?.rows.find(e => e.id === card.id);
+                const live = inMonth ?? inFound ?? (farPlan?.id === card.id ? farPlan : undefined);
                 if (!live) return null;
                 const pay = quickClose(live, allowedToday, anchorDate);
                 // Строка только из найденного: месяц её не перечитывает, и бронь занята, пока поиск не перечитан после
                 // записи — иначе после «Оплачено» карточка снова показала бы старый остаток (ревью Codex #237).
-                const held = guard.held(live.id) || (!inMonth && !found.fresh);
+                // Бронь другого месяца из «По брони «…»» не перечитывается вовсе — занята всегда.
+                const held = guard.held(live.id) || (!inMonth && !(inFound && found.fresh));
+                // «По брони «…»» (п. 11): бронь — из месяца или найденного, иначе — журнал вокруг даты записи (planWindow).
+                // Не нашлась — false, карточка записи скажет сама.
+                const openPlan = (f: FinancialEvent) => {
+                    const id = f.parentEventId!;
+                    const near = [...events, ...after, ...(found.result?.rows ?? [])].find(e => e.id === id);
+                    if (near) { setCard(near); return Promise.resolve(true); }
+                    const { from, to } = planWindow(f);
+                    return fetchEvents(from, to).then(rows => {
+                        const plan = rows.find(e => e.id === id);
+                        // Ответ пришёл, когда карточку записи уже закрыли или сменили, — бронь поверх не открывать.
+                        if (plan) { setFarPlan(plan); setCard(c => (c?.id === f.id ? plan : c)); }
+                        return plan != null;
+                    });
+                };
                 return (
                     <EventCard key={live.id} event={live} today={allowedToday} pay={pay} held={held}
                         onClose={() => setCard(null)}
                         onEdit={(scope) => { setCard(null); setEditing({ event: live, scope }); }}
                         onPaid={() => { if (pay) onPaid(live, pay); }}
                         onOwn={() => setFactSheet({ planId: live.id })}
-                        onWritten={setWritten} />
+                        onWritten={setWritten}
+                        onOpenPlan={() => openPlan(live)} />
                 );
             })()}
             {editing && <QuickAddModal key={editing.event.id} edit={editing} onClose={() => setEditing(null)} onSuccess={() => {}} />}

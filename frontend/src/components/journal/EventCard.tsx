@@ -11,13 +11,13 @@ import DeleteRecurringDialog from '../DeleteRecurringDialog';
 import { transferEventId } from '../Fab';
 import { iconOf } from './JournalList';
 import { AttemptKeys } from '../../lib/attemptKey';
-import { dayLabel, duplicateOf, endSeriesDto, eventName, factNote, seriesOf } from '../../lib/eventCard';
+import { dayLabel, duplicateOf, endSeriesDto, eventName, factNote, opensPlan, paidNote, seriesOf } from '../../lib/eventCard';
 import { fmtDayShort, fmtRub } from '../../lib/format';
 import { fundMovementMessage } from '../../lib/fundMovement';
 import { PRIORITY_DOT_CONFIG } from '../../lib/priority';
 import { afterLine, creditWritten, freeEffect } from '../../lib/quickAdd';
 import type { QuickClose } from '../../lib/quickClose';
-import { DELETE_FAILED, writeFailure } from '../../lib/writeFailure';
+import { DELETE_FAILED, LOAD_FAILED, writeFailure } from '../../lib/writeFailure';
 
 const KIND = { HIGH: 'bron', MEDIUM: 'ozh', LOW: 'hot' } as const;
 
@@ -89,7 +89,7 @@ export function TrashButton({ event, label, disabled, onDeleted, onError }: {
  * если дата наступила, строки, серия целиком, «Удалить этот платёж», «Пропустить», «Изменить этот». Строка карточки и
  * «Изменить» открывают ту же форму «+», заполненную (S3-E1a, S3-E1b).
  */
-export default function EventCard({ event: e, today, pay, held, onClose, onEdit, onPaid, onOwn, onWritten }: {
+export default function EventCard({ event: e, today, pay, held, onClose, onEdit, onPaid, onOwn, onWritten, onOpenPlan }: {
     event: FinancialEvent;
     /** Сегодня по календарю сервера — дата дубля (ANO-235). */
     today: string;
@@ -104,6 +104,8 @@ export default function EventCard({ event: e, today, pay, held, onClose, onEdit,
     onOwn: () => void;
     /** Дубль записан — строка снизу с «Отменить». Журнал перечитывается сам — по selfin:changed. */
     onWritten: (w: Written) => void;
+    /** «По брони «…»» у записи — открыть карточку брони (решение 73, п. 11); false — бронь не нашлась. */
+    onOpenPlan?: () => Promise<boolean>;
 }) {
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -118,7 +120,8 @@ export default function EventCard({ event: e, today, pay, held, onClose, onEdit,
     const pays = pay?.kind === 'tap' || pay?.kind === 'askDate';
     const income = e.type === 'INCOME';
     const what = e.type === 'FUND_TRANSFER' ? (amount < 0 ? 'из копилки' : 'в копилку') : income ? 'доход' : 'трата';
-    const sub = fact ? `запись · ${what}` : `план · ${kind}${e.date ? ` · ${dayLabel(e.date, today)}` : ''}`;
+    const sub = fact ? `запись · ${what}`
+        : [`план · ${kind}`, e.date && dayLabel(e.date, today), paidNote(e)].filter(Boolean).join(' · ');
 
     const act = (run: () => Promise<unknown>, done: () => void, removes = false) => {
         setBusy(true);
@@ -170,7 +173,16 @@ export default function EventCard({ event: e, today, pay, held, onClose, onEdit,
                         ...(e.onCredit ? [line('В кредит', 'да')] : [])]
                     : [line('Дата', e.date ? dayLabel(e.date, today) : '—'), line('Категория', e.categoryName)]}
             </div>
-            {fact && factNote(e) && <span className="px-1 text-sf-label text-sf-muted">{factNote(e)}</span>}
+            {fact && factNote(e) && (opensPlan(e) && onOpenPlan
+                ? <button type="button" disabled={busy}
+                    onClick={() => {
+                        setError(null);
+                        onOpenPlan().then(ok => { if (!ok) setError(LOAD_FAILED); }, err => { console.error(err); setError(LOAD_FAILED); });
+                    }}
+                    className="-my-2 flex min-h-[44px] items-center gap-1 self-start px-1 text-left text-sf-label text-sf-muted">
+                    {factNote(e)}<ChevronRight size={14} strokeWidth={2} className="shrink-0" />
+                </button>
+                : <span className="px-1 text-sf-label text-sf-muted">{factNote(e)}</span>)}
             {series && (
                 <Plate className="flex flex-col gap-2 px-3.5 py-3">
                     <span className="flex items-center gap-2 text-sf-body font-semibold"><Repeat size={16} strokeWidth={1.8} />{series.title}</span>

@@ -16,14 +16,21 @@ const sp = (s: string) => s.replace(/\s/g, ' ');
 const forecastAlert = { kind: 'FORECAST', date: '2026-11-24', deficit: 1_100, drivenBy: null, beyondChart: false, forecastNote: null } as WatchdogAlert;
 
 describe('buildTodayTiles', () => {
-    it('обычно — три плитки: как обычно, на картах с датой сверки, самый низкий с датой', () => {
-        const t = buildTodayTiles(pocket(), null);
+    it('с НЗ — три плитки: как обычно, на картах с датой сверки, самый низкий суммой с датой', () => {
+        const t = buildTodayTiles(pocket({ pocket: 12_000, buffer: 5_000 }), null);
         expect(t.map(x => [x.key, sp(x.value), x.caption])).toEqual([
             ['usual', '15 900 ₽', 'как обычно'],
             ['cards', '48 800 ₽', '12 нояб.'],
             ['low', '17 000 ₽', '24 нояб.'],
         ]);
         expect(t[0].tight).toBe(false);
+        expect(t[2].sr).toBe('Самый низкий остаток:');
+    });
+
+    it('без НЗ сумма самого низкого — это «Свободно»: в плитке только дата (решение 73, п. 3)', () => {
+        const low = buildTodayTiles(pocket(), null).find(x => x.key === 'low')!;
+        expect(low).toMatchObject({ value: '24 нояб.', caption: 'самый низкий', sr: '' });
+        expect(sp(low.value)).not.toContain('17 000');
     });
 
     it('прогноза нет — плитки «как обычно» нет', () => {

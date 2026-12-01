@@ -133,6 +133,12 @@ describe('сторож: раскрытое и будущий день на ст�
         expect(page).toContain('window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - cover);');
         expect(page).toContain('<div ref={topRef} className="sticky top-0');
     });
+
+    it('строка месяца закреплена и на 1440 (решение 73, п. 10)', () => {
+        const top = page.match(/<div ref=\{topRef\} className="([^"]+)"/)![1];
+        expect(top).toContain('sticky top-0');
+        expect(top).not.toMatch(/lg:(static|relative)/);
+    });
 });
 
 describe('сторож: граница сверки — свежая (ревью Codex на #232)', () => {

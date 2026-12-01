@@ -99,7 +99,8 @@ describe('buildBreakdownView (ANO-77): число и пояснение', () => 
             ],
             result: { kind: 'result', label: 'Не хватает', amount: fmtC(1600), note: 'самый низкий остаток — сегодня, 25 сентября' },
             caveats: [
-                { kind: 'caveat', label: 'Сверка сняла с брони', amount: fmtC(13000), note: '29 августа: Страховка и ещё 1 платёж' },
+                { kind: 'caveat', label: 'Не держим: были до 29 авг.', amount: fmtC(13000),
+                    note: 'Страховка и ещё 1 платёж — оплата не отмечена, но остаток от 29 авг. их уже учёл' },
                 { kind: 'caveat', label: 'Погасить кредитки', amount: fmtC(-70680), note: 'столько внести на кредитки, чтобы доступное дошло до «возвращаю до» в карте на «Деньгах»' },
                 { kind: 'caveat', label: 'Хотелки', amount: fmtC(594048), note: 'не входят, пока не зафиксированы с датой' },
             ],
@@ -169,7 +170,15 @@ describe('buildBreakdownView (ANO-77): число и пояснение', () => 
     it('сверка без единого имени — просто сколько платежей', () => {
         const p = stand();
         p.breakdown[4] = line('OVERDUE_RELEASED', 13000, ['', '']);
-        expect(buildBreakdownView(p).caveats[0].note).toBe('29 августа: 2 платежа');
+        expect(buildBreakdownView(p).caveats[0].note).toBe('2 платежа — оплата не отмечена, но остаток от 29 авг. их уже учёл');
+    });
+
+    it('одна бронь — «её уже учёл» (решение 73, п. 7)', () => {
+        const p = stand();
+        p.breakdown[4] = line('OVERDUE_RELEASED', 4000, ['Страховка']);
+        expect(buildBreakdownView(p).caveats[0]).toMatchObject({
+            label: 'Не держим: были до 29 авг.', note: 'Страховка — оплата не отмечена, но остаток от 29 авг. её уже учёл',
+        });
     });
 
     // Р10-А (ANO-212): деньги копилок без счёта лежат на карте — «на счёте» их держит, свободные — нет.

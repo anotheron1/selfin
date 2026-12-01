@@ -3,8 +3,8 @@ import { useNavigate } from 'react-router-dom';
 import { ChevronRight, CreditCard, LayoutGrid, Mountain, RefreshCw, ShoppingBag } from 'lucide-react';
 import { Button, Choices, Money, Plate, Tile } from '@/ds';
 import { cn } from '@/lib/utils';
-import { createLinkedFact, fetchMe, fetchPocket } from '../api';
-import { CHANGED } from '../api/client';
+import { createLinkedFact, deleteEvent, fetchMe, fetchPocket } from '../api';
+import { ApiError, CHANGED } from '../api/client';
 import { openUpdateBalances, profileLink } from '../components/frame/AppFrame';
 import { Cells } from '../components/today/Cells';
 import { DaySheet } from '../components/today/DaySheet';
@@ -97,7 +97,7 @@ export default function Today({ refreshSignal }: { refreshSignal?: number }) {
     const [sheet, setSheet] = useState<'nz' | 'usual' | null>(null);
     const [guard] = useState(() => new QuickCloseGuard());
     const [, guardChanged] = useReducer((n: number) => n + 1, 0);
-    const [markFailed, setMarkFailed] = useState(false);
+    const [markFailed, setMarkFailed] = useState<string | null>(null);
     // Подсказки первого дня (п. 12): закрытые и выключатель — на сервере; не пришли — подсказок нет.
     const [hints, setHints] = useState<HintsSettings | null>(null);
     useEffect(() => { loadHints().then(setHints).catch(() => setHints(null)); }, []);
@@ -143,16 +143,31 @@ export default function Today({ refreshSignal }: { refreshSignal?: number }) {
     const choosePeriod = (v: string) => { setPeriod(v as Period); setManualView(null); setDay(null); setTightOpen(false); };
 
     // Кружок «Отметить оплату» у прошедших броней — правило и занятость журнала (quickClose, QuickCloseGuard).
+    // «Не было» (решение 73, п. 6) — та же занятость: бронь держится, пока число не перечитано.
+    const closeOverdue = (id: string, run: () => Promise<unknown>, failText: (err: unknown) => string) => {
+        if (!guard.begin(id)) return;
+        setMarkFailed(null);
+        guardChanged();
+        run().then(
+            () => { guard.wrote(id); guardChanged(); load(); },
+            err => { console.error(err); guard.failed(id); setMarkFailed(failText(err)); guardChanged(); },
+        );
+    };
     const markPaid = (u: UpcomingItem, d: QuickClose) => {
         if (d.kind === 'askDate') { navigate(`/budget?date=${u.date}`); return; }
-        if (d.kind !== 'tap' || u.id == null || !guard.begin(u.id)) return;
+        if (d.kind !== 'tap' || u.id == null) return;
         const id = u.id;
-        setMarkFailed(false);
-        guardChanged();
-        createLinkedFact(guard.attempts, id, { date: d.date, factAmount: d.amount }).then(
-            () => { guard.wrote(id); guardChanged(); load(); },
-            err => { console.error(err); guard.failed(id); setMarkFailed(true); guardChanged(); },
-        );
+        closeOverdue(id, () => createLinkedFact(guard.attempts, id, { date: d.date, factAmount: d.amount }),
+            () => 'Оплата не отметилась — попробуй ещё раз');
+    };
+    // То же, что «Пропустить» у серии и «Удалить этот платёж» в карточке брони: деньги освобождаются без сверки.
+    // Бронь, оплаченную частью, сервер не снимает (409): повтор не поможет — сказать, что делать.
+    const skipOverdue = (u: UpcomingItem) => {
+        if (u.id == null) return;
+        const id = u.id;
+        closeOverdue(id, () => deleteEvent(id, 'THIS'), err => err instanceof ApiError && err.status === 409
+            ? 'К этой брони уже есть запись — поправь её сумму в журнале'
+            : 'Платёж не снялся — попробуй ещё раз');
     };
 
     const profile = profileLink('plain', '-mr-2.5 lg:hidden');
@@ -202,7 +217,7 @@ export default function Today({ refreshSignal }: { refreshSignal?: number }) {
     );
     const why = (size: 'narrow' | 'wide') => (
         <WhyPlate data={data} size={size} onNz={() => setSheet('nz')} onReanchor={openUpdateBalances}
-            overdue={{ busy: id => guard.held(id), onMark: markPaid }} aside={size === 'wide' ? noUsualPlate : undefined} />
+            overdue={{ busy: id => guard.held(id), onMark: markPaid, onSkip: skipOverdue }} aside={size === 'wide' ? noUsualPlate : undefined} />
     );
 
     return (
@@ -297,7 +312,7 @@ export default function Today({ refreshSignal }: { refreshSignal?: number }) {
                         <div className="lg:hidden">{why('narrow')}</div>
                         <div className="hidden lg:block">{why('wide')}</div>
                     </div>
-                    {markFailed && <p role="alert" className="mt-2 text-sf-label text-sf-muted">Оплата не отметилась — попробуй ещё раз</p>}
+                    {markFailed && <p role="alert" className="mt-2 text-sf-label text-sf-muted">{markFailed}</p>}
                     {watchdogFailed && !watchdog && (
                         <p className="mt-3 text-center text-sf-label text-sf-muted">Не удалось проверить кассовый разрыв — обнови страницу</p>
                     )}

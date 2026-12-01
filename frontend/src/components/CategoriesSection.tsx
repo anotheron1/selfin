@@ -6,7 +6,10 @@ import { createCategory, cycleCategoryPriority, deleteCategory, updateCategory }
 import { ApiError } from '../api/client';
 import type { Category, CategoryType, ForecastReadiness } from '../types/api';
 import FormSheet from './FormSheet';
-import { CATEGORY_RULE, CATEGORY_SPLIT, CATEGORY_SPLIT_LEAD, CATEGORY_SPLIT_TAIL, CATEGORY_SPLIT_TITLE } from '../lib/categoryRule';
+import {
+    CATEGORY_CREDIT, CATEGORY_RULE, CATEGORY_SPLIT, CATEGORY_SPLIT_LEAD, CATEGORY_SPLIT_TAIL, CATEGORY_SPLIT_TITLE, CATEGORY_STARTER,
+    CATEGORY_STARTER_TITLE,
+} from '../lib/categoryRule';
 import { PRIORITY_DOT_CONFIG, priorityTitle } from '../lib/priority';
 import { DELETE_FAILED, WRITE_FAILED } from '../lib/writeFailure';
 
@@ -215,6 +218,19 @@ export default function CategoriesSection({ categories, readiness, onChanged, sh
                         ))}
                     </dl>
                     <p className="text-sf-note">{CATEGORY_SPLIT_TAIL}</p>
+                    <h3 className="mt-1 text-sf-body font-semibold">{CATEGORY_STARTER_TITLE}</h3>
+                    <table className="w-full border-collapse text-left">
+                        <thead className="sr-only"><tr><th>Категория</th><th>Что сюда</th></tr></thead>
+                        <tbody>
+                            {CATEGORY_STARTER.map(c => (
+                                <tr key={c.name} className="border-b border-sf-rule align-top">
+                                    <th scope="row" className="w-[42%] py-2 pr-3 text-sf-note font-semibold">{c.name}</th>
+                                    <td className="py-2 text-sf-note text-sf-muted">{c.what}</td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                    {CATEGORY_CREDIT.map(t => <p key={t} className="text-sf-note">{t}</p>)}
                 </FormSheet>
             )}
         </section>

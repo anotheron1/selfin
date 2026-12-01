@@ -168,3 +168,31 @@ export const endSeriesDto = (e: FinancialEvent): FinancialEventCreateDto => ({
         endDate: ruleDateOf(e) > e.date! ? ruleDateOf(e) : e.date,
     },
 });
+
+/** У записи по брони строка «По брони «…»» открывает карточку брони (решение 73, п. 11). */
+export const opensPlan = (e: FinancialEvent): boolean =>
+    e.eventKind === 'FACT' && e.parentEventId != null && e.parentPlanPriority === 'HIGH';
+
+/**
+ * «оплачено 23 600» у брони с записями (решение 73, пп. 11, 12): сколько к ней записано. Разницу с планом не считаем и
+ * не подсвечиваем — отчёт план-факт не в состоянии по умолчанию (запрет 2).
+ */
+export function paidNote(e: FinancialEvent): string | null {
+    if (e.eventKind !== 'PLAN' || e.priority !== 'HIGH' || !e.linkedFactsAmount) return null;
+    return `${e.type === 'INCOME' ? 'получено' : 'оплачено'} ${Math.round(Math.abs(e.linkedFactsAmount)).toLocaleString('ru-RU')}`;
+}
+
+const isoShift = (iso: string, days: number): string => {
+    const [y, m, d] = iso.split('-').map(Number);
+    const n = new Date(y, m - 1, d + days);
+    return `${n.getFullYear()}-${pad(n.getMonth() + 1)}-${pad(n.getDate())}`;
+};
+
+/**
+ * Где искать бронь записи, если её нет в открытом месяце (п. 11): год до записи и год после — бронь оплачивают и с
+ * опозданием, и заранее. Поиск журнала не годится — он не отдаёт брони, закрытые записями целиком (`settledByFacts`), а из
+ * записи открывают как раз их.
+ * ponytail: бронь дальше года от записи не найдётся — карточка записи скажет «Не удалось загрузить»; тогда — запрос брони по id.
+ */
+export const planWindow = (fact: FinancialEvent): { from: string; to: string } =>
+    ({ from: isoShift(fact.date!, -366), to: isoShift(fact.date!, 366) });
