@@ -24,17 +24,22 @@ export function formButtons(date: string, today: string, repeat: boolean): FormA
     return ['plan', 'record'];
 }
 
-/** Повтор с числом из даты формы — берётся при отправке, поэтому смена даты меняет и число (ошибка Fab.tsx:51). */
-export function repeatOf(frequency: RecurringFrequency, date: string, endDate: string | null): RecurringConfig {
+/**
+ * Повтор с числом из даты формы — берётся при отправке, поэтому смена даты меняет и число (ошибка Fab.tsx:51).
+ *
+ * @param day число помесячного повтора, если оно не из даты: возвраты покупки 31-го с первым 28 февр. (решение 72)
+ */
+export function repeatOf(frequency: RecurringFrequency, date: string, endDate: string | null, day?: number): RecurringConfig {
     const [, m, d] = date.split('-').map(Number);
-    return { frequency, dayOfMonth: d, monthOfYear: frequency === 'YEARLY' ? m : null, endDate, startDate: date };
+    const dayOfMonth = frequency === 'MONTHLY' && day != null ? day : d;
+    return { frequency, dayOfMonth, monthOfYear: frequency === 'YEARLY' ? m : null, endDate, startDate: date };
 }
 
 /** «Каждый месяц, 19-го», «Каждый год, 19 нояб.» (S3-F8). */
-export function repeatLabel(frequency: RecurringFrequency, date: string): string {
+export function repeatLabel(frequency: RecurringFrequency, date: string, day?: number): string {
     return frequency === 'YEARLY'
         ? `Каждый год, ${fmtDayShort(date)}`
-        : `Каждый месяц, ${Number(date.split('-')[2])}-го`;
+        : `Каждый месяц, ${day ?? Number(date.split('-')[2])}-го`;
 }
 
 /** Сохранять можно с суммой (ошибка quickAdd.ts:38: расход без суммы становился планом с «—») и категорией, у
@@ -242,10 +247,10 @@ export function creditForm(p: {
  * «Свободно».
  */
 export function formLine(p: {
-    isNew: boolean; record: boolean; credit: boolean; asks: boolean; transfer: boolean; returns?: boolean;
+    isNew: boolean; record: boolean; credit: boolean; asks: boolean; transfer: boolean; returns?: ReturnsState;
     fund?: { name: string; account?: Pick<Account, 'name' | 'kind'> }; amount: number | null; effect: FreeEffect | null;
 }): string | null {
-    if (p.isNew && p.credit && p.record) return p.returns ? CREDIT_RETURNS_EFFECT : CREDIT_EFFECT;
+    if (p.isNew && p.credit && p.record) return RETURNS_LINE[p.returns ?? 'none'];
     if (p.asks) return CREDIT_ASK;
     if (p.isNew && p.transfer && p.fund?.account && p.amount != null && p.amount > 0) {
         return [accountFundLine(p.fund.name, p.fund.account, p.amount), afterLine(p.effect)].filter(Boolean).join(' ');
@@ -255,6 +260,25 @@ export function formLine(p: {
 
 export const CREDIT_EFFECT = 'Частями: «Свободно» не изменится. Выбери срок — возвраты встанут в план.';
 export const CREDIT_RETURNS_EFFECT = 'Частями: «Свободно» не изменится, его уменьшат возвраты.';
+export const CREDIT_RETURNS_INCOMPLETE = 'Частями: «Свободно» не изменится. Укажи, по сколько и до когда, — возвраты встанут в план.';
+export const CREDIT_RETURNS_PAST = 'Частями: «Свободно» не изменится. Возвраты этого срока уже в прошлом — в план они не встанут.';
+
+/** Что с возвратами в форме: срока нет, план будет, «своё» не дописано, все возвраты срока в прошлом. */
+export type ReturnsState = 'none' | 'planned' | 'incomplete' | 'past';
+
+const RETURNS_LINE: Record<ReturnsState, string> = {
+    none: CREDIT_EFFECT, planned: CREDIT_RETURNS_EFFECT, incomplete: CREDIT_RETURNS_INCOMPLETE, past: CREDIT_RETURNS_PAST,
+};
+
+/**
+ * Срок выбран, а возвратов нет — строка говорит почему, а не «Выбери срок» (мелочь 3 ревью #262): у «своё» не хватает
+ * суммы или даты — incomplete; иначе все возвраты срока уже прошли (покупка задним числом) — past.
+ */
+export function returnsState(term: Term | null, returns: Returns | null, own: { per: number | null; end: string | null }): ReturnsState {
+    if (term == null) return 'none';
+    if (returns) return 'planned';
+    return term === 'own' && (own.per == null || own.per <= 0 || !own.end) ? 'incomplete' : 'past';
+}
 export const CREDIT_ASK = '«Свободно» уйдёт в минус. Вернёшь частями?';
 export const CREDIT_OVER_NOTE = '«Свободно» ушло бы в минус — отметка стоит';
 

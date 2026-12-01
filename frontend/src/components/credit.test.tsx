@@ -31,11 +31,12 @@ describe('форма «+»: галочка «Частями» (S4-K1, решен
         expect(FAB).toContain("{asks ? 'Частями?' : 'Частями'}");
         expect(FAB).toContain('note={overFree ? CREDIT_OVER_NOTE : undefined}');
         expect(FAB).toMatch(/<Flag ask=\{asks\} checked=\{onCredit\} onChange=\{\(e\) => setOnCredit\(e\.target\.checked\)\}>/);
-        expect(FAB).toContain("isNew: !ev, record: main === 'record', credit, asks, transfer, amount, effect, returns: returns != null,");
+        expect(FAB).toContain("isNew: !ev, record: main === 'record', credit, asks, transfer, amount, effect, returns: returnsState(term, returns, own),");
     });
     it('срок — у новой записи с отметкой и «Записать»; «своё» — по сколько и до когда', () => {
         expect(FAB).toContain("const returnsShown = !ev && credit && main === 'record';");
-        expect(FAB).toContain('? returnsOf({ amount, date, today, term, own: { per: amountValue(ownPer), end: ownEnd || null } }) : null;');
+        expect(FAB).toContain('const own = { per: amountValue(ownPer), end: ownEnd || null };');
+        expect(FAB).toContain('? returnsOf({ amount, date, today, term, own }) : null;');
         expect(FAB).toContain("options={[...TERMS.map(n => ({ value: String(n), label: n === 12 ? '12 мес' : String(n) })), { value: 'own', label: 'своё' }]}");
     });
     it('отметка уходит только с «Записать»; правка шлёт её, только если галочка предложена', () => {
@@ -55,7 +56,13 @@ describe('форма «+»: галочка «Частями» (S4-K1, решен
         expect(FAB).toContain('onRefresh={written.credit ? () => { openUpdateBalances(); onClose(); } : undefined}');
     });
     it('«Запланировать возвраты» — та же форма планом с повтором бронью, через месяц после покупки', () => {
-        expect(FAB).toContain('setDate(firstReturn(date, today));');
+        expect(FAB).toContain('const first = firstReturn(date, today);');
+        expect(FAB).toContain('setReturnDay({ date: first, day: Number(date.slice(8)) });');
+        // Число повтора — число покупки, пока дату первого возврата не тронули (мелочь 1 ревью #262).
+        expect(FAB).toContain('const repeatDay = returnDay?.date === date ? returnDay.day : undefined;');
+        expect(FAB).toContain('repeatOf(repeat!.frequency, date, repeat!.endDate, repeatDay)');
+        expect(FAB).toContain('repeatLabel(repeat!.frequency, date, repeatDay)');
+        expect(FAB).toContain("label: repeatLabel('MONTHLY', date, day)");
         expect(FAB).toContain("setKind('HIGH');");
         expect(FAB).toContain("setRepeat({ frequency: 'MONTHLY', endDate: null });");
     });

@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs';
 import {
     ON_MAIN_NOTE, SAVINGS_ID, afterLine, canSubmitQuickAdd, categoryChips, chipOf, effectLine, formButtons, freeEffect,
     fundReserved, kindOf, repeatLabel, repeatOf, transferFundChoice,
-    CREDIT_ASK, CREDIT_EFFECT, CREDIT_OVER_NOTE, CREDIT_RETURNS_EFFECT, accountFundLine, addMonths, creditAsks, creditForm,
+    CREDIT_ASK, CREDIT_EFFECT, CREDIT_OVER_NOTE, CREDIT_RETURNS_EFFECT, CREDIT_RETURNS_INCOMPLETE, CREDIT_RETURNS_PAST, returnsState,
+    accountFundLine, addMonths, creditAsks, creditForm,
     creditOffered, creditWritten, firstReturn, formLine, returnsFailed, returnsLine, returnsOf, returnsRecurring, type Term,
     type FreeEffect,
 } from './quickAdd';
@@ -46,6 +47,13 @@ describe('repeatOf', () => {
     it('подпись — с числом даты', () => {
         expect(repeatLabel('MONTHLY', '2026-11-19')).toBe('Каждый месяц, 19-го');
         expect(repeatLabel('YEARLY', '2026-11-19')).toBe('Каждый год, 19 нояб.');
+    });
+    it('возвраты покупки 31-го: первый — 28 февр., а число повтора — 31 (мелочь 1 ревью #262)', () => {
+        expect(repeatOf('MONTHLY', '2027-02-28', null, 31).dayOfMonth).toBe(31);
+        expect(repeatLabel('MONTHLY', '2027-02-28', 31)).toBe('Каждый месяц, 31-го');
+        // У года число — из даты: возвраты бывают только помесячно.
+        expect(repeatOf('YEARLY', '2027-02-28', null, 31).dayOfMonth).toBe(28);
+        expect(repeatLabel('YEARLY', '2027-02-28', 31)).toBe('Каждый год, 28 февр.');
     });
 });
 
@@ -426,6 +434,25 @@ describe('addMonths и firstReturn', () => {
     });
 });
 
+/** Мелочь 3 ревью #262: срок выбран, а возвратов нет — строка говорит почему, а не «Выбери срок». */
+describe('returnsState', () => {
+    const r = { per: 1, first: '2027-01-01', last: '2027-01-01', count: 1, dayOfMonth: 1 };
+    it('срок не выбран — none; возвраты есть — planned', () => {
+        expect(returnsState(null, null, { per: null, end: null })).toBe('none');
+        expect(returnsState(6, r, { per: null, end: null })).toBe('planned');
+        expect(returnsState('own', r, { per: 1, end: '2027-01-01' })).toBe('planned');
+    });
+    it('«своё» без суммы, с нулём или без даты — incomplete', () => {
+        expect(returnsState('own', null, { per: null, end: '2027-05-01' })).toBe('incomplete');
+        expect(returnsState('own', null, { per: 0, end: '2027-05-01' })).toBe('incomplete');
+        expect(returnsState('own', null, { per: 30_000, end: null })).toBe('incomplete');
+    });
+    it('срок или «своё» заданы, а все возвраты в прошлом — past', () => {
+        expect(returnsState(2, null, { per: null, end: null })).toBe('past');
+        expect(returnsState('own', null, { per: 30_000, end: '2026-12-31' })).toBe('past');
+    });
+});
+
 describe('returnsRecurring и returnsLine', () => {
     const r = { per: 41_667, first: '2027-01-01', last: '2027-06-01', count: 6, dayOfMonth: 1 };
     it('повтор — каждый месяц числом покупки, с первого по последний', () => {
@@ -494,7 +521,12 @@ describe('formLine', () => {
 
     it('частями у новой записи с «Записать» — что будет; со сроком — его уменьшат возвраты', () => {
         expect(formLine({ ...base, credit: true })).toBe(CREDIT_EFFECT);
-        expect(formLine({ ...base, credit: true, returns: true })).toBe(CREDIT_RETURNS_EFFECT);
+        expect(formLine({ ...base, credit: true, returns: 'none' })).toBe(CREDIT_EFFECT);
+        expect(formLine({ ...base, credit: true, returns: 'planned' })).toBe(CREDIT_RETURNS_EFFECT);
+        expect(formLine({ ...base, credit: true, returns: 'incomplete' })).toBe(CREDIT_RETURNS_INCOMPLETE);
+        expect(formLine({ ...base, credit: true, returns: 'past' })).toBe(CREDIT_RETURNS_PAST);
+        expect(CREDIT_RETURNS_INCOMPLETE).toBe('Частями: «Свободно» не изменится. Укажи, по сколько и до когда, — возвраты встанут в план.');
+        expect(CREDIT_RETURNS_PAST).toBe('Частями: «Свободно» не изменится. Возвраты этого срока уже в прошлом — в план они не встанут.');
     });
     it('частями у правки и у «Запланировать» — о «Свободно»', () => {
         expect(formLine({ ...base, credit: true, isNew: false })).toBe(effectLine(effect));

@@ -22,7 +22,7 @@ import { TrashButton, writeDuplicate } from './journal/EventCard';
 import {
     CREDIT_OVER_NOTE, ON_MAIN_NOTE, SAVINGS_ID, TERMS, addMonths, afterLine, canSubmitQuickAdd, categoryChips, chipOf, creditForm,
     creditOffered, creditWritten, firstReturn, formButtons, formLine, freeEffect, fundReserved, kindOf, repeatLabel, repeatOf,
-    returnsFailed, returnsLine, returnsOf, returnsRecurring, transferFundChoice, type FormAction, type Term,
+    returnsFailed, returnsLine, returnsOf, returnsRecurring, returnsState, transferFundChoice, type FormAction, type Term,
 } from '../lib/quickAdd';
 import { writeFailure } from '../lib/writeFailure';
 import { AttemptKeys } from '../lib/attemptKey';
@@ -96,6 +96,9 @@ export default function QuickAddModal({ onClose, onSuccess, preset, edit }: {
     const [term, setTerm] = useState<Term | null>(null);
     const [ownPer, setOwnPer] = useState('');
     const [ownEnd, setOwnEnd] = useState('');
+    // «Запланировать возвраты»: число повтора — число покупки, пока дата первого возврата не тронута (мелочь 1 ревью #262).
+    const [returnDay, setReturnDay] = useState<{ date: string; day: number } | null>(null);
+    const repeatDay = returnDay?.date === date ? returnDay.day : undefined;
     const [line, setLine] = useState<{ key: string; value: FactPreview | null } | null>(null);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -171,8 +174,9 @@ export default function QuickAddModal({ onClose, onSuccess, preset, edit }: {
         offered: creditShown, isNew: !ev, record: main === 'record', onCredit, free: pocket?.free ?? null, delta: effect?.delta ?? null,
     });
     const returnsShown = !ev && credit && main === 'record';
+    const own = { per: amountValue(ownPer), end: ownEnd || null };
     const returns = returnsShown
-        ? returnsOf({ amount, date, today, term, own: { per: amountValue(ownPer), end: ownEnd || null } }) : null;
+        ? returnsOf({ amount, date, today, term, own }) : null;
     // «Обновить кредитку» — только у кого она есть (решение 72).
     useEffect(() => { if (credit) fetchAccounts().then(setAccounts).catch(() => {}); }, [credit]);
 
@@ -236,7 +240,7 @@ export default function QuickAddModal({ onClose, onSuccess, preset, edit }: {
                     : {
                         date, categoryId: chosen!.id, type, plannedAmount: amount, priority: kind,
                         description: description || undefined, rawInput,
-                        recurring: repeatOn ? repeatOf(repeat!.frequency, date, repeat!.endDate) : null,
+                        recurring: repeatOn ? repeatOf(repeat!.frequency, date, repeat!.endDate, repeatDay) : null,
                     });
                 undo = () => deleteEvent(plan.id, repeatOn ? 'ALL' : 'THIS');
             }
@@ -301,7 +305,9 @@ export default function QuickAddModal({ onClose, onSuccess, preset, edit }: {
     // числом; по сколько и до когда — человек.
     const planReturns = () => {
         setDescription(`${description || chosen?.name || ''} — возврат`);
-        setDate(firstReturn(date, today));
+        const first = firstReturn(date, today);
+        setDate(first);
+        setReturnDay({ date: first, day: Number(date.slice(8)) });
         setKind('HIGH');
         setAmountRaw('');
         setOnCredit(false);
@@ -320,7 +326,7 @@ export default function QuickAddModal({ onClose, onSuccess, preset, edit }: {
     const kinds = PRIORITY_ORDER.map(p => ({ value: p, label: PRIORITY_DOT_CONFIG[p].name }));
     const shownChips = moreOpen ? all : chosen && !chips.top.includes(chosen) ? [...chips.top, chosen] : chips.top;
     const lineText = formLine({
-        isNew: !ev, record: main === 'record', credit, asks, transfer, amount, effect, returns: returns != null,
+        isNew: !ev, record: main === 'record', credit, asks, transfer, amount, effect, returns: returnsState(term, returns, own),
         fund: fund && { name: fund.name, account: fundAccount },
     });
 
@@ -410,12 +416,12 @@ export default function QuickAddModal({ onClose, onSuccess, preset, edit }: {
                     <Chip variant="outline" aria-label={repeatOn ? undefined : 'Повторять: нет'} aria-expanded={repeatOpen}
                         onClick={() => setRepeatOpen(o => !o)} className={repeatOn ? undefined : 'w-11 px-0'}>
                         <Repeat size={16} strokeWidth={1.8} />
-                        {repeatOn && <>{ev && date === ev.date ? seriesOf(ev)!.title : repeatLabel(repeat!.frequency, date)}<ChevronDown size={13} strokeWidth={2} /></>}
+                        {repeatOn && <>{ev && date === ev.date ? seriesOf(ev)!.title : repeatLabel(repeat!.frequency, date, repeatDay)}<ChevronDown size={13} strokeWidth={2} /></>}
                     </Chip>
                 )}
             </DateChips>
             {repeatOpen && (ev ? repeatOn : !transfer && date >= today) && (
-                <RepeatMenu date={date} value={repeat} onChange={setRepeat} onClose={() => setRepeatOpen(false)} fixed={ev != null} />
+                <RepeatMenu date={date} value={repeat} onChange={setRepeat} onClose={() => setRepeatOpen(false)} fixed={ev != null} day={repeatDay} />
             )}
             {/* Вид у перевода-плана правится, как раньше в листе правки; у строки с экрана «Хотелки» — нет (ANO-183). */}
             {(!transfer || (ev && !fact)) && (
@@ -477,13 +483,15 @@ export async function transferEventId(fundId: string, amount: number, date: stri
 }
 
 /** Меню повтора (S3-F8): не повторять, каждый месяц или год — число из даты; когда закончить. */
-function RepeatMenu({ date, value, onChange, onClose, fixed }: {
+function RepeatMenu({ date, value, onChange, onClose, fixed, day }: {
     date: string;
     value: { frequency: RecurringFrequency; endDate: string | null } | null;
     onChange: (v: { frequency: RecurringFrequency; endDate: string | null } | null) => void;
     onClose: () => void;
     /** Правка серии: частоту и «не повторять» сервер не меняет (applyDtoToRule) — на выбор только конец. */
     fixed?: boolean;
+    /** Число помесячного повтора не из даты — у возвратов покупки (repeatOf). */
+    day?: number;
 }) {
     const yearLater = `${Number(date.slice(0, 4)) + 1}${date.slice(4)}`;
     const endLabel = (iso: string) => `${fmtDayShort(iso)} ${iso.slice(0, 4)}`;
@@ -496,7 +504,7 @@ function RepeatMenu({ date, value, onChange, onClose, fixed }: {
             <Choices name="repeat" label="Повторять" look="chip" value={value?.frequency ?? 'none'} className="flex-col items-stretch"
                 options={[
                     { value: 'none', label: 'Не повторять' },
-                    { value: 'MONTHLY', label: repeatLabel('MONTHLY', date) },
+                    { value: 'MONTHLY', label: repeatLabel('MONTHLY', date, day) },
                     { value: 'YEARLY', label: repeatLabel('YEARLY', date) },
                 ].filter(o => !fixed || o.value === value?.frequency)} onChange={pick} />
             {value && (
