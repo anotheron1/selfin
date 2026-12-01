@@ -264,8 +264,8 @@ public class FinancialEventService {
 
         Priority priority = dto.priority() != null ? dto.priority() : category.getPriority();
         // Срез 3 п. 1: трата встаёт к строке ожидания сама и гасит её, как факт к брони, —
-        // «Свободно» не меняется: трата уже была в плане.
-        FinancialEvent expectation = expectationFor(dto.date(), category, dto.type(), priority, onCredit, null)
+        // «Свободно» не меняется: трата уже была в плане. Записано больше строки — лишнее уменьшает «Свободно» сразу.
+        FinancialEvent expectation = expectationFor(dto.date(), category, dto.type(), priority, onCredit)
                 .orElse(null);
         FinancialEvent fact = FinancialEvent.builder()
                 .idempotencyKey(idempotencyKey)
@@ -305,7 +305,7 @@ public class FinancialEventService {
     public Optional<FactPreviewDto> factPreview(UUID categoryId, LocalDate date, EventType type, Priority priority) {
         Category category = categoryRepository.findById(categoryId).filter(c -> !c.isDeleted()).orElse(null);
         if (category == null) return Optional.empty();
-        return expectationFor(date, category, type, priority, false, null)
+        return expectationFor(date, category, type, priority, false)
                 .map(line -> new FactPreviewDto(line.getId(),
                         line.getDescription() != null && !line.getDescription().isBlank() ? line.getDescription() : category.getName(),
                         line.getDate(), line.getPlannedAmount(),
@@ -313,24 +313,12 @@ public class FinancialEventService {
                                 .getOrDefault(line.getId(), BigDecimal.ZERO)));
     }
 
-    /**
-     * Строка ожидания, к которой встаёт запись без брони (срез 3 п. 1); правило — в {@link ExpectationMatch}.
-     *
-     * @param fact уже записанная запись при правке, иначе {@code null}. Её собственная сумма из погашения
-     *             прежней строки вычитается: строка, погашенная целиком только ею, иначе выпала бы из
-     *             кандидатов, и запись уходила бы от своей строки при любой правке
-     */
+    /** Строка ожидания, к которой встаёт запись без брони (срез 3 п. 1); правило — в {@link ExpectationMatch}. */
     private Optional<FinancialEvent> expectationFor(LocalDate date, Category category, EventType type,
-                                                    Priority priority, boolean onCredit, FinancialEvent fact) {
+                                                    Priority priority, boolean onCredit) {
         List<FinancialEvent> rows = eventRepository.findPlanRowsOfCategory(category.getId(), type,
                 date.minusDays(ExpectationMatch.OWN_WEEK_DAYS_BACK), date.withDayOfMonth(date.lengthOfMonth()));
-        if (rows.isEmpty()) return Optional.empty();
-        Map<UUID, BigDecimal> settled = new HashMap<>(PlanRemainder.settledByAggregates(
-                eventRepository.findFactAggregatesByPlanIds(rows.stream().map(FinancialEvent::getId).toList())));
-        if (fact != null && fact.getParentEventId() != null && fact.getFactAmount() != null) {
-            settled.computeIfPresent(fact.getParentEventId(), (id, sum) -> sum.subtract(fact.getFactAmount()));
-        }
-        return ExpectationMatch.pick(date, category.getId(), type, priority, onCredit, rows, settled);
+        return ExpectationMatch.pick(date, category.getId(), type, priority, onCredit, rows);
     }
 
     /**
@@ -702,10 +690,9 @@ public class FinancialEventService {
         boolean moved = !Objects.equals(date, event.getDate()) || category != event.getCategory()
                 || priority != event.getPriority() || onCredit != event.isOnCredit();
         // Правило п. 1 заново — только у правленой записи: старые записи не перепривязываются.
-        // Зовётся до смены суммы: собственный вклад записи вычитается из погашения её строки.
         UUID parentId = event.getParentEventId();
         if (moved && !heldByPlan && event.getType() != EventType.FUND_TRANSFER) {
-            parentId = expectationFor(date, category, event.getType(), priority, onCredit, event)
+            parentId = expectationFor(date, category, event.getType(), priority, onCredit)
                     .map(FinancialEvent::getId).orElse(null);
         }
         event.setDate(date);
