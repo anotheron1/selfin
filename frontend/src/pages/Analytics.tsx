@@ -317,7 +317,7 @@ function TotalsView({ month, today, data, hints, onHints, onGo, category, onCate
                         <div className="flex flex-col rounded-sf-plate border border-sf-rule px-4 py-3.5 lg:px-[18px]">
                             <Title>Кроме этого — в «Ушло» не входит</Title>
                             {saved && <Line name="Отложено в копилки" amount={fmtAmount(saved.total)} note={saved.note} />}
-                            {credit && <Line name="Куплено в кредит" amount={fmtAmount(credit.total)} note={credit.note} />}
+                            {credit && <Line name="Куплено частями" amount={fmtAmount(credit.total)} note={credit.note} />}
                         </div>
                     )}
                     <Plate className="hidden flex-col gap-2.5 lg:flex lg:px-[18px]">

@@ -3,7 +3,7 @@ import { ChevronRight, Repeat, SkipForward, Trash2 } from 'lucide-react';
 import { Button, IconButton, KindMark, Plate, buttonVariants } from '@/ds';
 import { cn } from '@/lib/utils';
 import {
-    createStandaloneFact, deleteEvent, fetchFactPreview, fetchPocket, transferToFund, updateEvent,
+    createStandaloneFact, deleteEvent, fetchAccounts, fetchFactPreview, fetchPocket, transferToFund, updateEvent,
 } from '../../api';
 import type { FinancialEvent, ScopeEnum } from '../../types/api';
 import FormSheet from '../FormSheet';
@@ -21,7 +21,7 @@ import { DELETE_FAILED, writeFailure } from '../../lib/writeFailure';
 
 const KIND = { HIGH: 'bron', MEDIUM: 'ozh', LOW: 'hot' } as const;
 
-/** Что записано — для строки снизу и «Отменить» (S3-F3); в кредит — ещё «Обновить кредитку» (S4-K2). */
+/** Что записано — для строки снизу и «Отменить» (S3-F3); частями — ещё «Обновить кредитку», если она есть (S4-K2). */
 export interface Written { text: string; undo: () => Promise<unknown>; credit?: boolean }
 
 /**
@@ -38,10 +38,12 @@ export async function writeDuplicate(e: FinancialEvent, today: string, attempts:
         return { text: head, undo: () => (id ? deleteEvent(id) : Promise.reject(new Error('перевод не найден'))) };
     }
     const dto = duplicateOf(e, today);
-    // В кредит (срез 4, п. 17): «Свободно» не меняется — строка S4-K2, без строки ожидания.
+    // Частями (срез 4, п. 17; решение 72): «Свободно» не меняется — строка S4-K2, без строки ожидания; возвраты копия не
+    // повторяет. «Обновить кредитку» — только у кого она есть.
     if (dto.onCredit) {
         const fact = await createStandaloneFact(attempts, dto);
-        return { text: creditWritten(eventName(e), amount), undo: () => deleteEvent(fact.id), credit: true };
+        const card = await fetchAccounts().then(a => a.some(x => x.kind === 'CREDIT'), () => false);
+        return { text: creditWritten(eventName(e), amount), undo: () => deleteEvent(fact.id), credit: card };
     }
     // undefined — строка ожидания не пришла: строки о «Свободно» нет, как у формы.
     const [pocket, line] = await Promise.all([
@@ -167,7 +169,7 @@ export default function EventCard({ event: e, today, pay, held, onClose, onEdit,
                     ? [line('Категория', e.categoryName), line('Дата', e.date ? dayLabel(e.date, today) : '—'),
                         line('Название', e.description || '—'), line('Вид', kind),
                         // Срез 4, п. 18: отметка правится в той же форме, что строка.
-                        ...(e.onCredit ? [line('В кредит', 'да')] : [])]
+                        ...(e.onCredit ? [line('Частями', 'да')] : [])]
                     : [line('Дата', e.date ? dayLabel(e.date, today) : '—'), line('Категория', e.categoryName)]}
             </div>
             {fact && factNote(e) && <span className="px-1 text-sf-label text-sf-muted">{factNote(e)}</span>}

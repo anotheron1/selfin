@@ -13,7 +13,7 @@ vi.mock('../FormSheet', () => ({ default: ({ children }: { children: ReactNode }
 // Запросы «Ещё раз сегодня» — подменены: что уходит на сервер и что пишет строка снизу.
 const api = vi.hoisted(() => ({
     fetchPocket: vi.fn(), fetchFactPreview: vi.fn(), createStandaloneFact: vi.fn(), deleteEvent: vi.fn(), transferToFund: vi.fn(),
-    fetchEvents: vi.fn(),
+    fetchEvents: vi.fn(), fetchAccounts: vi.fn(),
 }));
 vi.mock('../../api', async (orig) => ({ ...(await orig<object>()), ...api }));
 const { default: EventCard, writeDuplicate } = await import('./EventCard');
@@ -41,18 +41,18 @@ const card = (e: FinancialEvent, pay?: QuickClose) => text(renderToStaticMarkup(
 const form = (e: FinancialEvent, scope: ScopeEnum = 'FOLLOWING') => renderToStaticMarkup(
     <QuickAddModal edit={{ event: e, scope }} onClose={() => {}} onSuccess={() => {}} />);
 
-describe('«В кредит» в карточке и правке (срез 4, п. 18)', () => {
+describe('«Частями» в карточке и правке (срез 4, п. 18)', () => {
     const OWN = { ...FACT, parentEventId: null, parentPlanPriority: null, parentPlanDescription: null };
-    it('отмеченная запись — строка «В кредит»; без отметки строки нет', () => {
-        expect(card({ ...OWN, onCredit: true })).toContain('В кредит да');
-        expect(card(OWN)).not.toContain('В кредит');
+    it('отмеченная запись — строка «Частями»; без отметки строки нет', () => {
+        expect(card({ ...OWN, onCredit: true })).toContain('Частями да');
+        expect(card(OWN)).not.toContain('Частями');
     });
     it('правка расхода без плана — галочка с отметкой записи; у записи к плану и у дохода галочки нет', () => {
-        expect(form({ ...OWN, onCredit: true })).toMatch(new RegExp('type="checkbox"[^>]*checked=""[^>]*/>.*В кредит'));
+        expect(form({ ...OWN, onCredit: true })).toMatch(new RegExp('type="checkbox"[^>]*checked=""[^>]*/>.*Частями'));
         expect(form(OWN)).not.toMatch(new RegExp('type="checkbox"[^>]*checked=""'));
-        expect(form(OWN)).toContain('В кредит');
-        expect(form(FACT)).not.toContain('В кредит');
-        expect(form({ ...OWN, type: 'INCOME' })).not.toContain('В кредит');
+        expect(form(OWN)).toContain('Частями');
+        expect(form(FACT)).not.toContain('Частями');
+        expect(form({ ...OWN, type: 'INCOME' })).not.toContain('Частями');
     });
 });
 
@@ -198,7 +198,8 @@ describe('writeDuplicate', () => {
         await w.undo();
         expect(api.deleteEvent).toHaveBeenCalledWith('new');
     });
-    it('«в кредит» — копия с отметкой, строка S4-K2 с «Обновить кредитку», «Отменить» снимает её', async () => {
+    it('«частями» — копия с отметкой, строка S4-K2, «Обновить кредитку» — если она есть, «Отменить» снимает её', async () => {
+        api.fetchAccounts.mockResolvedValue([{ kind: 'DEBIT' }, { kind: 'CREDIT' }]);
         api.createStandaloneFact.mockClear();
         api.fetchFactPreview.mockClear();
         api.createStandaloneFact.mockResolvedValue({ id: 'credit' });
@@ -208,9 +209,17 @@ describe('writeDuplicate', () => {
         expect(api.createStandaloneFact.mock.calls[0][1]).toMatchObject({ date: TODAY, factAmount: 250000, onCredit: true });
         expect(api.fetchFactPreview).not.toHaveBeenCalled();
         expect(w.credit).toBe(true);
-        expect(w.text).toBe(`В кредит: Ремонт, ${fmtRub(250000)}. «Свободно» не изменилось — обнови кредитку, чтобы видеть долг.`);
+        expect(w.text).toBe(`Частями: Ремонт, ${fmtRub(250000)}. «Свободно» не изменилось.`);
         await w.undo();
         expect(api.deleteEvent).toHaveBeenCalledWith('credit');
+    });
+    it('«частями» без кредитки или без ответа о картах — «Обновить кредитку» нет', async () => {
+        api.createStandaloneFact.mockResolvedValue({ id: 'credit' });
+        const dup = () => writeDuplicate({ ...FACT, parentEventId: null, onCredit: true, factAmount: 250000 }, TODAY, new AttemptKeys());
+        api.fetchAccounts.mockResolvedValue([{ kind: 'DEBIT' }]);
+        expect((await dup()).credit).toBe(false);
+        api.fetchAccounts.mockRejectedValue(new Error('сеть'));
+        expect((await dup()).credit).toBe(false);
     });
     it('строка ожидания не пришла — про «Свободно» молчит', async () => {
         api.fetchPocket.mockResolvedValue(POCKET);

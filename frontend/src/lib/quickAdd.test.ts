@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs';
 import {
     ON_MAIN_NOTE, SAVINGS_ID, afterLine, canSubmitQuickAdd, categoryChips, chipOf, effectLine, formButtons, freeEffect,
     fundReserved, kindOf, repeatLabel, repeatOf, transferFundChoice,
-    CREDIT_ASK, CREDIT_EFFECT, CREDIT_OVER_NOTE, accountFundLine, creditAsks, creditForm, creditOffered, creditWritten, formLine,
+    CREDIT_ASK, CREDIT_EFFECT, CREDIT_OVER_NOTE, CREDIT_RETURNS_EFFECT, accountFundLine, addMonths, creditAsks, creditForm,
+    creditOffered, creditWritten, firstReturn, formLine, returnsFailed, returnsLine, returnsOf, returnsRecurring, type Term,
     type FreeEffect,
 } from './quickAdd';
 import { fmtRub } from './format';
@@ -316,7 +317,7 @@ describe('форма «+» (срез 3 п. 12)', () => {
     });
 });
 
-/** Срез 4, п. 17 (S4-K1): «В кредит» — у расхода без плана; вопрос — при сумме больше, чем на картах. */
+/** Срез 4, п. 17 (S4-K1): «Частями» — у расхода без плана. */
 describe('creditOffered', () => {
     const fact = (over: Partial<FinancialEvent> = {}) =>
         ({ eventKind: 'FACT', type: 'EXPENSE', parentEventId: null, ...over }) as FinancialEvent;
@@ -338,29 +339,102 @@ describe('creditOffered', () => {
     });
 });
 
+/** Решение 72: «Частями» — вопрос по «Свободно», а не по «на картах». */
 describe('creditAsks', () => {
-    it('больше, чем на картах, и отметки нет — спрашивает; ровно столько, меньше, с отметкой или без числа — нет', () => {
-        expect(creditAsks(250_000, 48_800, false)).toBe(true);
-        expect(creditAsks(48_800, 48_800, false)).toBe(false);
-        expect(creditAsks(1_000, 48_800, false)).toBe(false);
-        expect(creditAsks(250_000, 48_800, true)).toBe(false);
-        expect(creditAsks(null, 48_800, false)).toBe(false);
-        expect(creditAsks(250_000, null, false)).toBe(false);
+    it('запись уводит «Свободно» ниже нуля, отметки нет — спрашивает', () => {
+        expect(creditAsks(48_800, -250_000, false)).toBe(true);
+        expect(creditAsks(0, -1, false)).toBe(true);
     });
-    it('на картах минус — любая трата больше: вопрос', () => {
-        expect(creditAsks(1, -5_000, false)).toBe(true);
+    it('«Свободно» остаётся не ниже нуля — «забыл дебетовую» — нет', () => {
+        expect(creditAsks(48_800, -48_800, false)).toBe(false);
+        expect(creditAsks(48_800, -1_000, false)).toBe(false);
+    });
+    it('«Свободно» уже в минусе — не спрашивает: иначе вопрос на каждой трате', () => {
+        expect(creditAsks(-5_000, -1, false)).toBe(false);
+    });
+    it('с отметкой или без числа — нет', () => {
+        expect(creditAsks(48_800, -250_000, true)).toBe(false);
+        expect(creditAsks(null, -250_000, false)).toBe(false);
+        expect(creditAsks(48_800, null, false)).toBe(false);
     });
 });
 
-describe('слова «В кредит»', () => {
-    it('строка над кнопкой, вопрос и подпись под суммой — слова S4-K1', () => {
-        expect(CREDIT_EFFECT).toBe('В кредит: «Свободно» не изменится. Долг будет виден на кредитке, когда обновишь её остаток.');
-        expect(CREDIT_ASK).toBe('На картах столько нет. Это в кредит?');
-        expect(CREDIT_OVER_NOTE).toBe('Больше, чем на картах, — отметка стоит');
+describe('слова «Частями»', () => {
+    it('строка над кнопкой, вопрос и подпись под суммой', () => {
+        expect(CREDIT_EFFECT).toBe('Частями: «Свободно» не изменится. Выбери срок — возвраты встанут в план.');
+        expect(CREDIT_RETURNS_EFFECT).toBe('Частями: «Свободно» не изменится, его уменьшат возвраты.');
+        expect(CREDIT_ASK).toBe('«Свободно» уйдёт в минус. Вернёшь частями?');
+        expect(CREDIT_OVER_NOTE).toBe('«Свободно» ушло бы в минус — отметка стоит');
     });
-    it('строка после записи — S4-K2', () => {
-        expect(creditWritten('Ремонт', 250_000))
-            .toBe(`В кредит: Ремонт, ${fmtRub(250_000)}. «Свободно» не изменилось — обнови кредитку, чтобы видеть долг.`);
+    it('строка после записи без возвратов и когда возвраты не записались', () => {
+        expect(creditWritten('Ремонт', 250_000)).toBe(`Частями: Ремонт, ${fmtRub(250_000)}. «Свободно» не изменилось.`);
+        expect(returnsFailed('Ремонт', 250_000)).toBe(`Частями: Ремонт, ${fmtRub(250_000)}. Возвраты не записались — запланируй их.`);
+    });
+});
+
+/** Решение 72: срок чипами — возврат = сумма на срок, первый через месяц тем же числом. */
+describe('returnsOf', () => {
+    const base = { amount: 250_000, date: '2026-12-01', today: '2026-12-01', term: 6 as Term };
+
+    it('6 мес: по 41 667 (вверх до рубля), с 1 янв. по 1 июня, шесть раз, числом покупки', () => {
+        expect(returnsOf(base)).toEqual({ per: 41_667, first: '2027-01-01', last: '2027-06-01', count: 6, dayOfMonth: 1 });
+    });
+    it('ровно делится — без округления; иначе — вверх: возвраты покрывают покупку', () => {
+        expect(returnsOf({ ...base, amount: 12_000, term: 3 })?.per).toBe(4_000);
+        expect(returnsOf({ ...base, amount: 10_000, term: 3 })?.per).toBe(3_334);
+    });
+    it('срок не выбран, суммы нет — плана нет', () => {
+        expect(returnsOf({ ...base, term: null })).toBeNull();
+        expect(returnsOf({ ...base, amount: null })).toBeNull();
+        expect(returnsOf({ ...base, amount: 0 })).toBeNull();
+    });
+    it('31-е: в коротком месяце — последний день, день повтора — 31', () => {
+        const r = returnsOf({ ...base, date: '2027-01-31', today: '2027-01-31', term: 2 })!;
+        expect(r.first).toBe('2027-02-28');
+        expect(r.last).toBe('2027-03-31');
+        expect(r.dayOfMonth).toBe(31);
+    });
+    it('покупка записана задним числом — прошедшие месяцы не ставятся, как у кредита в «Примерить»', () => {
+        const r = returnsOf({ ...base, date: '2026-10-15', today: '2026-12-01', term: 6 })!;
+        expect(r).toEqual({ per: 41_667, first: '2026-12-15', last: '2027-04-15', count: 5, dayOfMonth: 15 });
+        expect(returnsOf({ ...base, date: '2026-09-15', today: '2026-12-01', term: 2 })).toBeNull();
+    });
+    it('первый возврат сегодня — ставится: сервер берёт начало повтора с сегодня', () => {
+        expect(returnsOf({ ...base, date: '2026-11-01', today: '2026-12-01', term: 2 })?.first).toBe('2026-12-01');
+    });
+    it('«своё»: по 30 000 до 1 мая — пять раз; по сколько и до когда — обязательны', () => {
+        const own = (per: number | null, end: string | null) => returnsOf({ ...base, term: 'own', own: { per, end } });
+        expect(own(30_000, '2027-05-01')).toEqual({ per: 30_000, first: '2027-01-01', last: '2027-05-01', count: 5, dayOfMonth: 1 });
+        expect(own(30_000, '2027-04-30')?.count).toBe(4);
+        expect(own(null, '2027-05-01')).toBeNull();
+        expect(own(0, '2027-05-01')).toBeNull();
+        expect(own(30_000, null)).toBeNull();
+        expect(own(30_000, '2026-12-31')).toBeNull();
+    });
+});
+
+describe('addMonths и firstReturn', () => {
+    it('тем же числом, через год, назад в конец месяца', () => {
+        expect(addMonths('2026-12-01', 1)).toBe('2027-01-01');
+        expect(addMonths('2026-11-30', 3)).toBe('2027-02-28');
+        expect(addMonths('2028-01-31', 1)).toBe('2028-02-29');
+        expect(addMonths('2026-05-15', 12)).toBe('2027-05-15');
+    });
+    it('первый возврат — через месяц, но не раньше сегодня', () => {
+        expect(firstReturn('2026-12-01', '2026-12-01')).toBe('2027-01-01');
+        expect(firstReturn('2026-09-10', '2026-12-01')).toBe('2026-12-10');
+    });
+});
+
+describe('returnsRecurring и returnsLine', () => {
+    const r = { per: 41_667, first: '2027-01-01', last: '2027-06-01', count: 6, dayOfMonth: 1 };
+    it('повтор — каждый месяц числом покупки, с первого по последний', () => {
+        expect(returnsRecurring(r)).toEqual({ frequency: 'MONTHLY', dayOfMonth: 1, monthOfYear: null, startDate: '2027-01-01', endDate: '2027-06-01' });
+    });
+    it('«В плане 6 возвратов по 41 667 ₽ с 1 янв.» — точка сокращения не удваивается, число — по-русски', () => {
+        expect(returnsLine(r)).toBe(`В плане 6 возвратов по ${fmtRub(41_667)} с 1 янв.`);
+        expect(returnsLine({ ...r, count: 2, first: '2027-05-01' })).toBe(`В плане 2 возврата по ${fmtRub(41_667)} с 1 мая.`);
+        expect(returnsLine({ ...r, count: 1 })).toContain('1 возврат по');
     });
 });
 
@@ -377,11 +451,11 @@ describe('accountFundLine', () => {
     });
 });
 
-/** Срез 4, п. 17 (S4-K1): «В кредит» в форме — когда отметка действует, когда вопрос, когда пометка под суммой. */
+/** «Частями» в форме — когда отметка действует, когда вопрос, когда пометка под суммой. */
 describe('creditForm', () => {
-    const base = { offered: true, isNew: true, record: true, onCredit: false, amount: 250_000, cards: 17_000 };
+    const base = { offered: true, isNew: true, record: true, onCredit: false, free: 17_000, delta: -250_000 };
 
-    it('больше, чем на картах, без отметки — вопрос', () => {
+    it('запись уводит «Свободно» в минус, отметки нет — вопрос', () => {
         expect(creditForm(base)).toEqual({ credit: false, asks: true, over: false });
     });
     it('отметка стоит — вопроса нет, пометка под суммой', () => {
@@ -398,15 +472,17 @@ describe('creditForm', () => {
     it('не «Записать» — вопроса нет', () => {
         expect(creditForm({ ...base, record: false }).asks).toBe(false);
     });
-    it('не больше, чем на картах, — ни вопроса, ни пометки', () => {
-        expect(creditForm({ ...base, amount: 17_000 }).asks).toBe(false);
-        expect(creditForm({ ...base, amount: 17_000, onCredit: true }).over).toBe(false);
+    it('«Свободно» не уходит в минус — ни вопроса, ни пометки', () => {
+        expect(creditForm({ ...base, delta: -17_000 }).asks).toBe(false);
+        expect(creditForm({ ...base, delta: -17_000, onCredit: true }).over).toBe(false);
     });
-    it('«на картах» ещё не пришло или суммы нет — молчит, даже когда на картах минус', () => {
-        expect(creditForm({ ...base, cards: null })).toEqual({ credit: false, asks: false, over: false });
-        expect(creditForm({ ...base, cards: null, onCredit: true }).over).toBe(false);
-        expect(creditAsks(null, -5, false)).toBe(false);
-        expect(creditForm({ ...base, amount: null, cards: -5, onCredit: true }).over).toBe(false);
+    it('«Свободно» уже в минусе — ни вопроса, ни пометки', () => {
+        expect(creditForm({ ...base, free: -1 }).asks).toBe(false);
+        expect(creditForm({ ...base, free: -1, onCredit: true }).over).toBe(false);
+    });
+    it('«Свободно» или строка ещё не пришли — молчит', () => {
+        expect(creditForm({ ...base, free: null })).toEqual({ credit: false, asks: false, over: false });
+        expect(creditForm({ ...base, delta: null, onCredit: true }).over).toBe(false);
     });
 });
 
@@ -416,14 +492,15 @@ describe('formLine', () => {
     const savings = { name: 'Отпуск', account: { name: 'Т-Вклад', kind: 'DEPOSIT' as const } };
     const base = { isNew: true, record: true, credit: false, asks: false, transfer: false, amount: 8_000, effect };
 
-    it('в кредит у новой записи с «Записать» — что будет', () => {
+    it('частями у новой записи с «Записать» — что будет; со сроком — его уменьшат возвраты', () => {
         expect(formLine({ ...base, credit: true })).toBe(CREDIT_EFFECT);
+        expect(formLine({ ...base, credit: true, returns: true })).toBe(CREDIT_RETURNS_EFFECT);
     });
-    it('в кредит у правки и у «Запланировать» — о «Свободно»', () => {
+    it('частями у правки и у «Запланировать» — о «Свободно»', () => {
         expect(formLine({ ...base, credit: true, isNew: false })).toBe(effectLine(effect));
         expect(formLine({ ...base, credit: true, record: false })).toBe(effectLine(effect));
     });
-    it('сумма больше, чем на картах, — вопрос', () => {
+    it('«Свободно» уходит в минус — вопрос', () => {
         expect(formLine({ ...base, asks: true })).toBe(CREDIT_ASK);
     });
     it('перевод в копилку на своём счёте — что станет на картах и на счёте, потом «Свободно»', () => {

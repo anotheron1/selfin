@@ -160,8 +160,8 @@ describe('строки категорий (пп. 5, 7)', () => {
         expect(plain(rows[2].note)).toBe('план 15 000 · +2 300 · Пятёрочка · ВкусВилл · Перекрёсток · Лавка · Магнит · и ещё 1');
     });
 
-    it('покупка в кредит — не в записях строки, пометкой «и … в кредит — ниже»', () => {
-        expect(plain(rows[1].note)).toBe('план 21 600 · +5 750 · Ozon · и 64 000 ₽ в кредит — ниже');
+    it('покупка в кредит — не в записях строки, пометкой «и … частями — ниже»', () => {
+        expect(plain(rows[1].note)).toBe('план 21 600 · +5 750 · Ozon · и 64 000 ₽ частями — ниже');
         expect(plain(rows[1].credit)).toBe(64000);
     });
 
@@ -171,7 +171,7 @@ describe('строки категорий (пп. 5, 7)', () => {
         const all = totalsRows({ ...OCT, creditPurchases: onlyCredit }, withCredit, 'EXPENSE', 'past', '2026-11-12', []);
         expect(plain(all.map(r => r.name))).toEqual(['Жильё и быт', 'Прочее', 'Продукты', 'Покупки']);
         expect(plain(all[3])).toEqual({ name: 'Покупки', type: 'EXPENSE', priority: 'LOW', fact: 0, plan: 0, dash: true,
-            note: 'без плана · и 30 000 ₽ в кредит — ниже', forecast: null, credit: 30000 });
+            note: 'без плана · и 30 000 ₽ частями — ниже', forecast: null, credit: 30000 });
         // Доходов это не касается.
         expect(plain(totalsRows({ ...OCT, creditPurchases: onlyCredit }, withCredit, 'INCOME', 'past', '2026-11-12', []).map(r => r.name)))
             .not.toContain('Покупки');

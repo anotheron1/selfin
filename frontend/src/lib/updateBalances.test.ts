@@ -94,8 +94,8 @@ describe('запрос — только заполненные поля', () => 
 });
 
 describe('под кредитками и «Свободно станет…»', () => {
-    it('«в кредит записано» — под последней кредиткой', () => {
-        expect(onCreditLine({ since: '2026-11-12', amount: 4_500 }, TODAY)).toBe('с 12 нояб. в кредит записано 4 500 ₽');
+    it('«частями записано» — под последней кредиткой', () => {
+        expect(onCreditLine({ since: '2026-11-12', amount: 4_500 }, TODAY)).toBe('с 12 нояб. частями записано 4 500 ₽');
         expect(lastCreditId([card(), credit, { ...credit, accountId: 'cr2' }, savings])).toBe('cr2');
         expect(lastCreditId([card(), savings])).toBeNull();
     });

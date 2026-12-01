@@ -44,7 +44,10 @@ const STANDALONE: Record<string, () => React.ReactElement> = {
 
 function Screens() {
   const [refreshKey, setRefreshKey] = useState(0);
-  const [adding, setAdding] = useState(false);
+  // Номер открытой формы «+»; 0 — закрыта. «+» во время строки после записи открывает новую форму сменой ключа:
+  // строка уходит, запись остаётся (п. 17 решения 73). Закрывает только своя форма — иначе поздний «Отменить» старой
+  // закрыл бы новую.
+  const [adding, setAdding] = useState(0);
   const handleSuccess = () => setRefreshKey(k => k + 1);
 
   // Вернулся на вкладку или в приложение после минуты и дольше — экраны перечитываются (срез 3, п. 8, ANO-256):
@@ -65,7 +68,7 @@ function Screens() {
 
   return (
     <>
-      <AppFrame onAdd={() => setAdding(true)} onChanged={handleSuccess} refreshSignal={refreshKey}>
+      <AppFrame onAdd={() => setAdding(n => n + 1)} onChanged={handleSuccess} refreshSignal={refreshKey}>
         <Main>
           <Routes>
             <Route path="/" element={<Today refreshSignal={refreshKey} />} />
@@ -80,7 +83,7 @@ function Screens() {
           </Routes>
         </Main>
       </AppFrame>
-      {adding && <QuickAddModal onClose={() => setAdding(false)} onSuccess={handleSuccess} />}
+      {adding > 0 && <QuickAddModal key={adding} onClose={() => setAdding(n => (n === adding ? 0 : n))} onSuccess={handleSuccess} />}
       <UpdateBanner />
     </>
   );

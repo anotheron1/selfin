@@ -20,15 +20,21 @@ import { PRIORITY_DOT_CONFIG, PRIORITY_ORDER, WISHLIST_CHARACTER_NOTE, character
 import { dayLabel, editChips, factEditPatch, planEditDto, seriesOf, withCurrent } from '../lib/eventCard';
 import { TrashButton, writeDuplicate } from './journal/EventCard';
 import {
-    CREDIT_OVER_NOTE, ON_MAIN_NOTE, SAVINGS_ID, afterLine, canSubmitQuickAdd, categoryChips, chipOf, creditForm, creditOffered,
-    creditWritten, formButtons, formLine, freeEffect, fundReserved, kindOf, repeatLabel, repeatOf, transferFundChoice,
-    type FormAction,
+    CREDIT_OVER_NOTE, ON_MAIN_NOTE, SAVINGS_ID, TERMS, addMonths, afterLine, canSubmitQuickAdd, categoryChips, chipOf, creditForm,
+    creditOffered, creditWritten, firstReturn, formButtons, formLine, freeEffect, fundReserved, kindOf, repeatLabel, repeatOf,
+    returnsFailed, returnsLine, returnsOf, returnsRecurring, transferFundChoice, type FormAction, type Term,
 } from '../lib/quickAdd';
 import { writeFailure } from '../lib/writeFailure';
 import { AttemptKeys } from '../lib/attemptKey';
 
-/** Что записано — для строки снизу и «Отменить» (S3-F3); в кредит — ещё «Обновить кредитку» (S4-K2). */
-interface Written { text: string; undo: () => Promise<unknown>; credit?: boolean }
+/**
+ * Что записано — для строки снизу и «Отменить» (S3-F3); частями — «Обновить кредитку», если она есть (S4-K2), и
+ * «Запланировать возвраты», если их нет (решение 72).
+ */
+interface Written { text: string; undo: () => Promise<unknown>; credit?: boolean; replan?: boolean }
+
+/** 404 — запись уже снята: повтор после потерянного ответа — тоже отмена (ревью Codex #235). */
+const gone = (p: Promise<unknown>) => p.catch(e => { if (!(e instanceof ApiError && e.status === 404)) throw e; });
 
 const SCOPES = [
     { value: 'THIS', label: 'Только этот' }, { value: 'FOLLOWING', label: 'Этот и дальше' }, { value: 'ALL', label: 'Всю серию' },
@@ -81,11 +87,15 @@ export default function QuickAddModal({ onClose, onSuccess, preset, edit }: {
     const [accounts, setAccounts] = useState<Account[]>([]);
     const [pocket, setPocket] = useState<{
         checkpointDate: string | null; horizon: { endDate: string; label: string }; trajectory: { date: string; balance: number }[];
-        /** «На картах» — то же число, что в плитке шапки: больше него — вопрос «Это в кредит?» (п. 17). */
-        currentBalance: number;
+        /** «Свободно» сейчас: запись уводит его ниже нуля — вопрос «Частями?» (решение 72). */
+        free: number;
     } | null>(null);
-    // «В кредит» (срез 4, п. 17): у правки — отметка записи.
+    // «Частями» (срез 4, п. 17; решение 72): у правки — отметка записи.
     const [onCredit, setOnCredit] = useState(ev?.onCredit ?? false);
+    // Срок возвратов чипами; «своё» — «по … ₽, до …».
+    const [term, setTerm] = useState<Term | null>(null);
+    const [ownPer, setOwnPer] = useState('');
+    const [ownEnd, setOwnEnd] = useState('');
     const [line, setLine] = useState<{ key: string; value: FactPreview | null } | null>(null);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -97,7 +107,7 @@ export default function QuickAddModal({ onClose, onSuccess, preset, edit }: {
     // Для строки о «Свободно»: дата сверки и до какого дня оно считается. Не пришло — строки нет.
     useEffect(() => {
         fetchPocket().then(p => setPocket({
-            checkpointDate: p.checkpointDate, horizon: p.horizon, trajectory: p.trajectory, currentBalance: Number(p.currentBalance),
+            checkpointDate: p.checkpointDate, horizon: p.horizon, trajectory: p.trajectory, free: Number(p.pocket),
         })).catch(() => {});
     }, []);
 
@@ -126,11 +136,8 @@ export default function QuickAddModal({ onClose, onSuccess, preset, edit }: {
     const repeatOn = ev ? series && scope !== 'THIS' : repeat != null && !transfer && date >= today;
     const buttons = formButtons(date, today, repeatOn);
     const main: FormAction = buttons[buttons.length - 1];
-    // «В кредит» — у расхода без плана; у новой записи действует только на «Записать» (п. 17).
+    // «Частями» — у расхода без плана; у новой записи действует только на «Записать» (п. 17).
     const creditShown = creditOffered({ type, transfer, buttons, edit: ev });
-    const { credit, asks, over: overCards } = creditForm({
-        offered: creditShown, isNew: !ev, record: main === 'record', onCredit, amount, cards: pocket?.currentBalance ?? null,
-    });
 
     // Строка ожидания, к которой встанет запись, — у сервера (правило п. 1 на клиенте не повторяется).
     const previewKey = main === 'record' && !transfer && category ? `${category.id}|${date}|${type}|${kind}` : null;
@@ -159,6 +166,15 @@ export default function QuickAddModal({ onClose, onSuccess, preset, edit }: {
         })
         : null;
     const effect = effectOf(main);
+    // Вопрос — по сдвигу «Свободно» обычной записью (решение 72): строка выше считает его без отметки.
+    const { credit, asks, over: overFree } = creditForm({
+        offered: creditShown, isNew: !ev, record: main === 'record', onCredit, free: pocket?.free ?? null, delta: effect?.delta ?? null,
+    });
+    const returnsShown = !ev && credit && main === 'record';
+    const returns = returnsShown
+        ? returnsOf({ amount, date, today, term, own: { per: amountValue(ownPer), end: ownEnd || null } }) : null;
+    // «Обновить кредитку» — только у кого она есть (решение 72).
+    useEffect(() => { if (credit) fetchAccounts().then(setAccounts).catch(() => {}); }, [credit]);
 
     const pickCategory = (id: string) => {
         setCategoryId(id);
@@ -190,9 +206,26 @@ export default function QuickAddModal({ onClose, onSuccess, preset, edit }: {
                     priority: kind, rawInput, onCredit: credit || undefined,
                 });
                 undo = () => deleteEvent(made.id);
-                // S4-K2: «Свободно» не изменилось, «Обновить кредитку», «Отменить».
+                // Частями (решение 72): со сроком — ещё план возвратов бронью в той же категории; «Отменить» снимает обе
+                // записи. Без срока или возвраты не записались — строка зовёт «Запланировать возвраты», а не молчит.
                 if (credit) {
-                    setWritten({ text: creditWritten(name, amount), undo, credit: true });
+                    const card = accounts.some(a => a.kind === 'CREDIT');
+                    if (!returns) setWritten({ text: creditWritten(name, amount), undo, credit: card, replan: true });
+                    else {
+                        try {
+                            const plan = await createPlanWithFact(attempts, {
+                                date: returns.first, categoryId: chosen!.id, type: 'EXPENSE', plannedAmount: returns.per,
+                                priority: 'HIGH', description: `${name} — возврат`, recurring: returnsRecurring(returns),
+                            });
+                            setWritten({
+                                text: `Частями: ${name}, ${fmtRub(amount)}. ${returnsLine(returns)}`, credit: card,
+                                undo: async () => { await gone(deleteEvent(plan.id, 'ALL')); await deleteEvent(made.id); },
+                            });
+                        } catch (err) {
+                            console.error('Возвраты не записались:', err);
+                            setWritten({ text: returnsFailed(name, amount), undo, credit: card, replan: true });
+                        }
+                    }
                     onSuccess();
                     return;
                 }
@@ -264,10 +297,22 @@ export default function QuickAddModal({ onClose, onSuccess, preset, edit }: {
         }
     };
 
+    // «Запланировать возвраты» (решение 72): та же форма — план с повтором бронью в категории покупки, через месяц тем же
+    // числом; по сколько и до когда — человек.
+    const planReturns = () => {
+        setDescription(`${description || chosen?.name || ''} — возврат`);
+        setDate(firstReturn(date, today));
+        setKind('HIGH');
+        setAmountRaw('');
+        setOnCredit(false);
+        setRepeat({ frequency: 'MONTHLY', endDate: null });
+        setRepeatOpen(true);
+        setWritten(null);
+    };
+
     if (written) {
-        // 404 — запись уже снята: повтор после потерянного ответа — тоже отмена (ревью Codex #235).
-        const undo = () => written.undo().catch(e => { if (!(e instanceof ApiError && e.status === 404)) throw e; });
-        return <UndoToast text={written.text} onUndo={() => undo().then(onSuccess)} onDone={onClose}
+        return <UndoToast text={written.text} onUndo={() => gone(written.undo()).then(onSuccess)} onDone={onClose}
+            onPlan={written.replan ? planReturns : undefined}
             onRefresh={written.credit ? () => { openUpdateBalances(); onClose(); } : undefined} />;
     }
 
@@ -275,7 +320,7 @@ export default function QuickAddModal({ onClose, onSuccess, preset, edit }: {
     const kinds = PRIORITY_ORDER.map(p => ({ value: p, label: PRIORITY_DOT_CONFIG[p].name }));
     const shownChips = moreOpen ? all : chosen && !chips.top.includes(chosen) ? [...chips.top, chosen] : chips.top;
     const lineText = formLine({
-        isNew: !ev, record: main === 'record', credit, asks, transfer, amount, effect,
+        isNew: !ev, record: main === 'record', credit, asks, transfer, amount, effect, returns: returns != null,
         fund: fund && { name: fund.name, account: fundAccount },
     });
 
@@ -294,15 +339,40 @@ export default function QuickAddModal({ onClose, onSuccess, preset, edit }: {
                             options={[{ value: 'EXPENSE', label: 'Расход' }, { value: 'INCOME', label: 'Доход' }]}
                             onChange={(v) => { setType(v as 'EXPENSE' | 'INCOME'); setCategoryId(undefined); if (!ev) setKind('MEDIUM'); }} />
                     )}
-                    {/* «В кредит» (S4-K1) — справа от «Расход | Доход»; сумма больше, чем на картах, — вопрос, одно касание. */}
+                    {/* «Частями» (S4-K1, решение 72) — справа от «Расход | Доход»; «Свободно» уходит в минус — вопрос,
+                        одно касание. */}
                     {creditShown && (
                         <Flag ask={asks} checked={onCredit} onChange={(e) => setOnCredit(e.target.checked)}>
-                            {asks ? 'В кредит?' : 'В кредит'}
+                            {asks ? 'Частями?' : 'Частями'}
                         </Flag>
                     )}
                 </div>
             )}
-            <AmountField value={amountRaw} onChange={setAmountRaw} autoFocus note={overCards ? CREDIT_OVER_NOTE : undefined} />
+            <AmountField value={amountRaw} onChange={setAmountRaw} autoFocus note={overFree ? CREDIT_OVER_NOTE : undefined} />
+            {/* Срок возвратов (решение 72): не выбран — покупка с отметкой, возвраты можно запланировать после. */}
+            {returnsShown && (
+                <>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="px-1 text-sf-note text-sf-muted">вернёшь за</span>
+                        <Choices name="term" label="Срок возвратов" look="chip" className="contents" value={term == null ? '' : String(term)}
+                            options={[...TERMS.map(n => ({ value: String(n), label: n === 12 ? '12 мес' : String(n) })), { value: 'own', label: 'своё' }]}
+                            onChange={(v) => {
+                                setTerm(v === 'own' ? 'own' : Number(v));
+                                if (v === 'own' && !ownEnd) setOwnEnd(addMonths(date, 12));
+                            }} />
+                    </div>
+                    {term === 'own' && (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="px-1 text-sf-note text-sf-muted">по</span>
+                            <Field aria-label="По сколько в месяц" inputMode="decimal" placeholder="0" suffix="₽" className="w-36"
+                                value={ownPer} onChange={(e) => setOwnPer(e.target.value)} />
+                            <span className="text-sf-note text-sf-muted">до</span>
+                            <input type="date" aria-label="До какого дня" min={addMonths(date, 1)} value={ownEnd}
+                                onChange={(e) => setOwnEnd(e.target.value)} className="h-sf-chip rounded-sf-pill bg-sf-chip px-3 text-sf-note" />
+                        </div>
+                    )}
+                </>
+            )}
             <div className="flex flex-wrap gap-1.5">
                 {categories == null
                     ? <span className="px-1 text-sf-note text-sf-muted">Загрузка…</span>
