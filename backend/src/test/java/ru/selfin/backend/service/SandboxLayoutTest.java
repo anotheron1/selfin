@@ -239,6 +239,37 @@ class SandboxLayoutTest {
     }
 
     @Test
+    @DisplayName("взносы цели: два дохода в месяц — день первого дохода месяца, как у шага 2а; "
+            + "с какого дня ни считать — тот же")
+    void goal_twoIncomes_firstOfMonthAndStable() {
+        List<LocalDate> incomes = List.of(LocalDate.of(2026, 12, 15), LocalDate.of(2026, 12, 28),
+                LocalDate.of(2027, 1, 15), LocalDate.of(2027, 1, 28), LocalDate.of(2027, 2, 15));
+
+        SandboxLayout.GoalContributions fromStart = SandboxLayout.goalContributions(
+                new BigDecimal("3000.00"), LocalDate.of(2027, 2, 20), LocalDate.of(2026, 12, 2), incomes);
+        SandboxLayout.GoalContributions afterFirst = SandboxLayout.goalContributions(
+                new BigDecimal("2000.00"), LocalDate.of(2027, 2, 20), LocalDate.of(2026, 12, 16), incomes);
+
+        assertThat(fromStart.day()).isEqualTo(15);
+        assertThat(fromStart.first()).isEqualTo(LocalDate.of(2026, 12, 15));
+        assertThat(afterFirst.day()).as("не 28-е: следующий доход после начала — не день взноса").isEqualTo(15);
+        assertThat(afterFirst.first()).isEqualTo(LocalDate.of(2027, 1, 15));
+        assertThat(afterFirst.count()).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("взносы цели: срок в этом месяце, дохода следующего нет — день ближайшего дохода не раньше начала")
+    void goal_noIncomeNextMonth_nearestFromStart() {
+        SandboxLayout.GoalContributions c = SandboxLayout.goalContributions(
+                new BigDecimal("2000.00"), LocalDate.of(2026, 12, 31), LocalDate.of(2026, 12, 2),
+                List.of(LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 20)));
+
+        assertThat(c.day()).isEqualTo(20);
+        assertThat(c.first()).isEqualTo(LocalDate.of(2026, 12, 20));
+        assertThat(c.count()).isEqualTo(1);
+    }
+
+    @Test
     @DisplayName("взносы цели: дохода в плане нет — 1-го числа, не «в день зарплаты»")
     void goal_noIncome_firstOfMonth() {
         SandboxLayout.GoalContributions c = SandboxLayout.goalContributions(

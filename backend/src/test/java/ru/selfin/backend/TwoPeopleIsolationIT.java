@@ -297,6 +297,8 @@ class TwoPeopleIsolationIT {
                 "/api/v1/events/indefinite-plan-rules",
                 // Лист «Обновить остатки» (срез 4, п. 3): чужих карт в нём нет.
                 "/api/v1/balance-checkpoints/sheet",
+                // Строка листа новой цели (срез 6, п. 1): по своим доходам.
+                "/api/v1/funds/contributions/preview?amount=64000&targetDate=" + TODAY.plusMonths(6),
                 "/api/v1/events/fact-preview?categoryId=" + p.id("category") + "&date=" + TODAY + "&type=EXPENSE&priority=MEDIUM")) {
             answers.put("GET " + uri, readOk(p, GET, uri, null));
         }
@@ -425,6 +427,10 @@ class TwoPeopleIsolationIT {
                         {"targetAmount":1}"""),
                 new Hit(PATCH, "/api/v1/funds/%s/wishlist-status", "credit", """
                         {"status":"DISMISSED"}"""),
+                // Срез 6, п. 2: взносы и строка листа чужой цели — как неизвестной.
+                new Hit(POST, "/api/v1/funds/%s/contributions", "fund", null),
+                new Hit(GET, "/api/v1/funds/contributions/preview?amount=1&targetDate=" + TODAY.plusMonths(6) + "&fundId=%s",
+                        "fund", null),
                 // Своя запись со ссылкой на чужую строку (ANO-147). Пять ссылок сервис ищет через findById — 404;
                 // targetFundId он не ищет, его держит составной ключ схемы — 409.
                 new Hit(POST, "/api/v1/events", "category", """

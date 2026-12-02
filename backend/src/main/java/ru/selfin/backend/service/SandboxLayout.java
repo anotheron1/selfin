@@ -78,8 +78,8 @@ public final class SandboxLayout {
      * Взносы цели планом (срез 6, п. 1, решение 79): остаток — поровну на взносы в день основного дохода
      * с {@code from} до срока включительно. Деление и добор копеек — те же, что у {@link #layoutSavings}.
      *
-     * @param day         число месяца взноса: число ближайшего дохода не раньше {@code from}; дохода нет — 1-е.
-     *                    В коротком месяце — его последний день, как у повтора
+     * @param day         число месяца взноса: первый доход месяца после {@code from}; в нём дохода нет — ближайший не
+     *                    раньше {@code from}; дохода нет вовсе — 1-е. В коротком месяце — его последний день, как у повтора
      * @param onIncomeDay взнос — в день дохода («в день зарплаты»), а не 1-го за неимением дохода
      * @param count       число взносов; 0 — копить нечего или до срока ни одного дня взноса
      * @param lastAmount  последний взнос — с остатком копеек: сумма взносов равна остатку
@@ -93,7 +93,12 @@ public final class SandboxLayout {
      */
     public static GoalContributions goalContributions(BigDecimal remaining, LocalDate target,
             LocalDate from, List<LocalDate> incomeDates) {
-        LocalDate income = incomeDates.stream().filter(d -> !d.isBefore(from)).findFirst().orElse(null);
+        // День — первый доход месяца, как у layoutSavings: первый доход месяца после начала, а без него — ближайший.
+        // Ближайший сам по себе не годится: у двух доходов в месяц день прыгал бы при каждом пересчёте.
+        YearMonth next = YearMonth.from(from).plusMonths(1);
+        LocalDate income = incomeDates.stream().filter(d -> YearMonth.from(d).equals(next)).findFirst()
+                .or(() -> incomeDates.stream().filter(d -> !d.isBefore(from)).findFirst())
+                .orElse(null);
         int day = income != null ? income.getDayOfMonth() : 1;
         LocalDate first = null;
         LocalDate last = null;
