@@ -58,15 +58,13 @@ public final class SandboxLayout {
             LocalDate target, int n, LocalDate asOf, List<LocalDate> incomeDates,
             SyntheticKind kind) {
         if (n < 1) return List.of();
-        BigDecimal monthly = amount.divide(BigDecimal.valueOf(n), 2, RoundingMode.HALF_UP);
+        BigDecimal monthly = share(amount, n);
         YearMonth targetMonth = YearMonth.from(target);
 
         List<EventSnapshot> out = new ArrayList<>(n);
-        BigDecimal paid = BigDecimal.ZERO;
         YearMonth month = YearMonth.from(asOf).plusMonths(1);
         for (int i = 0; i < n; i++, month = month.plusMonths(1)) {
-            BigDecimal chunk = (i == n - 1) ? amount.subtract(paid) : monthly; // добор копеек
-            paid = paid.add(chunk);
+            BigDecimal chunk = (i == n - 1) ? lastShare(amount, n) : monthly; // добор копеек
             LocalDate day = contributionDay(month, incomeDates);
             if (month.equals(targetMonth) && day.isAfter(target)) {
                 day = target; // взнос не позже покупки (§5)
@@ -74,6 +72,45 @@ public final class SandboxLayout {
             out.add(synthetic(description, chunk, day, kind));
         }
         return out;
+    }
+
+    /**
+     * Взносы цели планом (срез 6, п. 1, решение 79): остаток — поровну на взносы в день основного дохода
+     * с {@code from} до срока включительно. Деление и добор копеек — те же, что у {@link #layoutSavings}.
+     *
+     * @param day         число месяца взноса: число ближайшего дохода не раньше {@code from}; дохода нет — 1-е.
+     *                    В коротком месяце — его последний день, как у повтора
+     * @param onIncomeDay взнос — в день дохода («в день зарплаты»), а не 1-го за неимением дохода
+     * @param count       число взносов; 0 — копить нечего или до срока ни одного дня взноса
+     * @param lastAmount  последний взнос — с остатком копеек: сумма взносов равна остатку
+     */
+    public record GoalContributions(BigDecimal monthly, int day, boolean onIncomeDay, int count,
+                                    LocalDate first, LocalDate last, BigDecimal lastAmount) {}
+
+    /**
+     * @param remaining   сколько осталось накопить
+     * @param incomeDates отсортированные даты плановых доходов — та же выборка, что у шага 2а
+     */
+    public static GoalContributions goalContributions(BigDecimal remaining, LocalDate target,
+            LocalDate from, List<LocalDate> incomeDates) {
+        LocalDate income = incomeDates.stream().filter(d -> !d.isBefore(from)).findFirst().orElse(null);
+        int day = income != null ? income.getDayOfMonth() : 1;
+        LocalDate first = null;
+        LocalDate last = null;
+        int count = 0;
+        for (YearMonth m = YearMonth.from(from); ; m = m.plusMonths(1)) {
+            LocalDate d = m.atDay(Math.min(day, m.lengthOfMonth()));
+            if (d.isAfter(target)) break;
+            if (d.isBefore(from)) continue;
+            if (first == null) first = d;
+            last = d;
+            count++;
+        }
+        if (remaining.signum() <= 0 || count == 0) {
+            return new GoalContributions(BigDecimal.ZERO, day, income != null, 0, null, null, BigDecimal.ZERO);
+        }
+        return new GoalContributions(share(remaining, count), day, income != null, count, first, last,
+                lastShare(remaining, count));
     }
 
     /** Разовая примерочная трата: один расход в дату. */
@@ -119,6 +156,16 @@ public final class SandboxLayout {
     }
 
     // ── внутреннее ──────────────────────────────────────────────────────────
+
+    /** Равный взнос: amount/n, HALF_UP до копеек. */
+    private static BigDecimal share(BigDecimal amount, int n) {
+        return amount.divide(BigDecimal.valueOf(n), 2, RoundingMode.HALF_UP);
+    }
+
+    /** Последний взнос добирает остаток копеек: n−1 равных и он вместе дают ровно amount. */
+    private static BigDecimal lastShare(BigDecimal amount, int n) {
+        return amount.subtract(share(amount, n).multiply(BigDecimal.valueOf(n - 1)));
+    }
 
     /** Первый плановый доход месяца; нет дохода → 1-е число (консервативно). */
     private static LocalDate contributionDay(YearMonth month, List<LocalDate> incomeDates) {

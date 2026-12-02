@@ -151,6 +151,23 @@ class PocketInputAssemblerTest {
     }
 
     @Test
+    @DisplayName("Срез 6, п. 3 (ANO-207): у цели плановые переводы вперёд — шаг 2а своих взносов не добавляет; "
+            + "у цели без них — как раньше")
+    void fundWithPlannedTransfers_notReservedTwice() {
+        TargetFund planned = fund("Отпуск", 64_000, 0, LocalDate.of(2026, 8, 10), FundPurchaseType.SAVINGS);
+        TargetFund old = fund("Египет", 80_000, 20_000, LocalDate.of(2026, 8, 10), FundPurchaseType.SAVINGS);
+        fixedFunds(planned, old);
+        when(eventRepository.findFundIdsWithPlannedTransfersFrom(TODAY)).thenReturn(java.util.Set.of(planned.getId()));
+
+        PocketInputAssembler.Assembled a = assembler.build(MONTHS_6, TODAY);
+
+        assertThat(contributions(a)).hasSize(5)
+                .allSatisfy(e -> assertThat(e.description()).isEqualTo("Египет"));
+        assertThat(a.baselineRefs()).doesNotContainKey(SandboxRef.fund(planned.getId()));
+        assertThat(a.plannedFunds()).contains(planned.getId(), old.getId());
+    }
+
+    @Test
     @DisplayName("Края §6: накоплено, протухшая цель, без даты, CREDIT, конвертирована — не резервируются")
     void edges_notReserved() {
         TargetFund saved = fund("Накоплено", 50_000, 50_000, LocalDate.of(2026, 8, 10), FundPurchaseType.SAVINGS);

@@ -201,7 +201,11 @@ public class PocketInputAssembler {
         List<LocalDate> allIncomes = eventRepository.findPlannedIncomeDates(
                 asOfDate, PocketEngine.trajectoryEnd(asOfDate, horizonEnd),
                 onlyPrimary, Pageable.unpaged());
+        // Срез 6, п. 3 (ловушка ANO-207): у цели стоят плановые переводы вперёд — взносы уже в плане, ядро держит
+        // их строками; своих поверх — «Свободно» уменьшилось бы дважды. Старые решённые без переводов — как раньше.
+        Set<UUID> plannedByTransfers = eventRepository.findFundIdsWithPlannedTransfersFrom(asOfDate);
         for (TargetFund f : reservable) {
+            if (plannedByTransfers.contains(f.getId())) continue;
             // fundBalanceAt, а не getCurrentBalance(): у копилки со счётом накопленное лежит
             // на счёте, и её собственное поле навсегда осталось бы нулём (§3.3) — резервировали
             // бы взносы на всю цель поверх уже отложенных денег.

@@ -99,6 +99,11 @@ public class RecurringRuleService {
                 ? locked.getEndDate()
                 : LocalDate.now(clock).plusMonths(36);
 
+        // Срез 6, п. 1: цель перевода помнят строки серии, не правило. Генератор её не ставит — без неё перевод
+        // взносов после правки серии в журнале вёл бы в никуда, а «Оплачено» отвечало бы 400.
+        java.util.UUID fundId = locked.getEventType() == EventType.FUND_TRANSFER
+                ? eventRepo.findTargetFundIdsByRule(locked.getId()).stream().findFirst().orElse(null)
+                : null;
         eventRepo.softDeletePlanEventsByRuleFromDate(locked.getId(), from);
         java.util.Set<LocalDate> executed = eventRepo.findExecutedDatesByRule(locked.getId());
 
@@ -112,6 +117,7 @@ public class RecurringRuleService {
         List<FinancialEvent> fresh = generator.generate(attached, from, horizonEnd).stream()
                 .filter(e -> !executed.contains(e.getDate()))
                 .toList();
+        fresh.forEach(e -> e.setTargetFundId(fundId));
         eventRepo.saveAll(fresh);
     }
 

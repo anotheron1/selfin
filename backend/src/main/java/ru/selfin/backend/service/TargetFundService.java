@@ -69,6 +69,8 @@ public class TargetFundService {
     private final WishlistArtifactService wishlistArtifactService;
     /** Р2-Б: отказ от кредита — возврат в обсуждение, отложение, удаление — снимает его будущие платежи. */
     private final CreditPaymentService creditPayments;
+    /** Срез 6, пп. 1, 8: цель с суммой и сроком ставит взносы планом; правка их пересчитывает, удаление снимает. */
+    private final GoalContributionService contributions;
     /** ANO-88: вопрос «отложить всё равно?» задаётся по кармашку после перевода. */
     private final PocketService pocketService;
     /** ANO-39: «сегодня» приходит извне — иначе календарную логику не проверить детерминированно. */
@@ -86,6 +88,13 @@ public class TargetFundService {
                 .map(this::toDto)
                 .toList();
         return new FundsOverviewDto(fundDtos);
+    }
+
+    /** Живая цель или 404. */
+    public TargetFund goal(UUID id) {
+        return fundRepository.findById(id)
+                .filter(f -> !f.isDeleted())
+                .orElseThrow(() -> new ResourceNotFoundException("TargetFund", id));
     }
 
     /**
@@ -109,6 +118,10 @@ public class TargetFundService {
                 .build();
         TargetFund saved = fundRepository.save(fund);
         recordAccountLink(saved.getId(), null, saved.getAccountId());
+        // Срез 6, п. 1: цель с суммой и сроком сама ставит взносы; без срока их нет — строка листа это и говорит.
+        if (Boolean.TRUE.equals(dto.contributions()) && GoalContributionService.schedulable(saved)) {
+            contributions.schedule(saved);
+        }
         return toDto(saved);
     }
 
@@ -174,7 +187,23 @@ public class TargetFundService {
         }
         TargetFundDto saved = toDto(fundRepository.save(fund));
         rescheduleIfTermsChanged(fund, before);
+        applyContributions(fund, before, dto.contributions());
         return saved;
+    }
+
+    /**
+     * «Ставить взносы в план» в правке (срез 6, п. 8): выключили — взносы вперёд сняты; включили — поставлены по сумме
+     * и сроку; не прислали — стоящие пересчитываются, когда сменились сумма или срок. Оплаченные и прошедшие остаются.
+     * Посчитать нельзя (сняли срок) — сняты: взносы к прежнему сроку врали бы.
+     */
+    private void applyContributions(TargetFund fund, CreditTerms before, Boolean wanted) {
+        boolean on = wanted != null ? wanted : before.goalChangedIn(fund) && contributions.active(fund.getId());
+        if (wanted == null && !on) return;
+        if (on && GoalContributionService.schedulable(fund)) {
+            contributions.schedule(fund);
+        } else {
+            contributions.unschedule(fund.getId());
+        }
     }
 
     /**
@@ -318,6 +347,8 @@ public class TargetFundService {
         }
         // Р2-Б: удалённая копилка-кредит не держит будущих платежей; прошедшие — история.
         creditPayments.unschedule(id);
+        // Срез 6: и удалённая цель — взносов: перевод в удалённую цель держал бы «Свободно» и вёл в никуда.
+        contributions.unschedule(id);
 
         // У копилки СО СЧЁТОМ собственных денег нет: её баланс — это остаток счёта, и он
         // остаётся на месте. Удаляется только цель поверх чужих денег, спрашивать не о чем
@@ -423,7 +454,10 @@ public class TargetFundService {
         }
         // Р2-Б (ANO-40): платежи кредита держатся, пока он зафиксирован. «Вернуть в обсуждение» и
         // «Отложить» снимают будущие — иначе «Свободно» держало бы платежи кредита, от которого отказались.
-        if (status != WishlistStatus.FIXED) creditPayments.unschedule(id);
+        if (status != WishlistStatus.FIXED) {
+            creditPayments.unschedule(id);
+            contributions.unschedule(id); // срез 6: цель в обсуждении — вне плана, взносов не держит
+        }
         f.setWishlistStatus(status);
         fundRepository.save(f);
     }
@@ -454,6 +488,7 @@ public class TargetFundService {
         }
         fundRepository.save(fund);
         rescheduleIfTermsChanged(fund, before);
+        applyContributions(fund, before, null);
     }
 
     /**
@@ -895,6 +930,11 @@ public class TargetFundService {
         static CreditTerms of(TargetFund fund) {
             return new CreditTerms(fund.getTargetAmount(), fund.getTargetDate(),
                     fund.getCreditRate(), fund.getCreditTermMonths());
+        }
+
+        /** Цель или срок — то, из чего считаются взносы цели. */
+        boolean goalChangedIn(TargetFund fund) {
+            return differ(amount, fund.getTargetAmount()) || !Objects.equals(purchase, fund.getTargetDate());
         }
 
         boolean changedIn(TargetFund fund) {
