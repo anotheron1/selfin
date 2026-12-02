@@ -18,6 +18,8 @@ import static java.util.stream.Collectors.groupingBy;
 import static java.util.stream.Collectors.toList;
 import static ru.selfin.mcp.SelfinClient.PlanEvent;
 
+import static ru.selfin.mcp.McpText.*;
+
 final class ExpenseAnalytics {
     private static final int ENTRY_LIMIT = 200;
     private static final String EXPENSE = "EXPENSE";
@@ -31,13 +33,13 @@ final class ExpenseAnalytics {
 
     Map<String, Object> search(Query query) throws IOException, InterruptedException {
         if ((query.from() == null) != (query.to() == null)) {
-            throw new IllegalArgumentException("Укажи обе даты периода расходов.");
+            throw new IllegalArgumentException(BOTH_SEARCH_DATES);
         }
         LocalDate today = selfin.today();
         LocalDate from = query.from() == null ? YearMonth.from(today).atDay(1) : query.from();
         LocalDate to = query.to() == null || query.to().isAfter(today) ? today : query.to();
         if (to.isBefore(from)) {
-            throw new IllegalArgumentException("Выбери период до сегодняшней даты Selfin включительно.");
+            throw new IllegalArgumentException(SEARCH_PERIOD);
         }
 
         String text = query.text() == null || query.text().isBlank() ? "" : PlanTools.nameOf(query.text());
@@ -79,11 +81,11 @@ final class ExpenseAnalytics {
     Map<String, Object> planFact(PlanFactQuery query) throws IOException, InterruptedException {
         YearMonth month = query.month();
         if (month == null) {
-            throw new IllegalArgumentException("Укажи месяц для сравнения плана и записанного.");
+            throw new IllegalArgumentException(PLAN_FACT_MONTH);
         }
         String type = query.type();
         if (type != null && !INCOME.equals(type) && !EXPENSE.equals(type)) {
-            throw new IllegalArgumentException("В отчёте можно сравнить расходы, доходы или оба направления.");
+            throw new IllegalArgumentException(PLAN_FACT_DIRECTION);
         }
         LocalDate today = selfin.today();
         var report = selfin.planFact(month.atDay(1));

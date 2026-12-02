@@ -71,7 +71,7 @@ class FactToolsTest {
         var prepared = tools.prepare(lunch(false));
         var declined = tools.save(draftId(prepared), line -> {
             assertEquals(prepared.get("line"), line);
-            assertEquals("Обед · расход · 420.00 ₽ · 2026-11-24 · Кафе · ожидание · самостоятельная трата", line);
+            assertEquals("Обед · расход · 420.00 ₽ · 24 нояб. · Кафе · Ожидание · В плане этого не было", line);
             assertTrue(attempts.isEmpty());
             return false;
         });
@@ -94,7 +94,7 @@ class FactToolsTest {
     void detectsChangedExpectationBeforeWritingAndReportsActualRelationIfItChangesAfterCheck() throws Exception {
         showExpectation();
         var first = tools.prepare(lunch(false));
-        assertTrue(first.get("line").toString().contains("по ожиданию «Обеды», плановая дата 2026-11-30"));
+        assertTrue(first.get("line").toString().contains("Трата встанет к ожиданию «Обеды», плановая дата 30 нояб."));
         assertEquals("stale", tools.save(draftId(first), line -> {
             preview = null;
             return true;
@@ -139,7 +139,7 @@ class FactToolsTest {
         var request = payment(NOVEMBER_RENT, PLAN_DATE);
         var prepared = tools.prepare(request);
         assertTrue(prepared.get("line").toString().contains(
-                "2500.00 ₽ · 2026-11-25 · Жильё · бронь · по плану «Аренда», плановая дата 2026-11-26"));
+                "2500.00 ₽ · 25 нояб. · Жильё · Бронь · по плану «Аренда», плановая дата 26 нояб."));
         actualParent = NOVEMBER_RENT;
         var receipt = tools.save(draftId(prepared), line -> true);
         assertEquals("saved", receipt.get("status"));

@@ -12,6 +12,8 @@ import java.util.Objects;
 import static ru.selfin.mcp.SelfinClient.SandboxDay;
 import static ru.selfin.mcp.SelfinClient.SandboxPocket;
 
+import static ru.selfin.mcp.McpText.*;
+
 final class ExpensePreview {
     private final SelfinClient selfin;
 
@@ -25,14 +27,14 @@ final class ExpensePreview {
         LocalDate date = purchaseDate(request.date(), today);
         LocalDate explicitEnd = request.horizonEndDate();
         if (explicitEnd != null && Boolean.TRUE.equals(request.keepHorizon())) {
-            throw new IllegalArgumentException("Выбери один конец периода: ближайший доход или конкретную дату.");
+            throw new IllegalArgumentException(ONE_PERIOD_END);
         }
         LocalDate maxEnd = YearMonth.from(today).plusMonths(36).atEndOfMonth();
         if (date.isAfter(maxEnd) || (explicitEnd != null && explicitEnd.isAfter(maxEnd))) {
-            throw new IllegalArgumentException("Selfin считает до " + maxEnd + ". Выбери дату в пределах этого периода.");
+            throw new IllegalArgumentException(PREVIEW_MAX_DATE + maxEnd + PREVIEW_MAX_DATE_PROMPT);
         }
         if (explicitEnd != null && !explicitEnd.isAfter(today)) {
-            throw new IllegalArgumentException("Конец периода примерки должен быть после сегодняшней даты Selfin.");
+            throw new IllegalArgumentException(PREVIEW_END);
         }
 
         var initial = compare(today, date, amount, explicitEnd);
@@ -110,7 +112,7 @@ final class ExpensePreview {
 
     private static LocalDate purchaseDate(String value, LocalDate today) {
         if (value == null) {
-            throw new IllegalArgumentException("Укажи день покупки.");
+            throw new IllegalArgumentException(PREVIEW_DAY);
         }
         try {
             LocalDate date = switch (value) {
@@ -119,12 +121,12 @@ final class ExpensePreview {
                 default -> LocalDate.parse(value);
             };
             if (!date.isAfter(today)) {
-                throw new IllegalArgumentException("Примерка доступна начиная с " + today.plusDays(1)
-                        + ". Укажи будущий день покупки.");
+                throw new IllegalArgumentException(PREVIEW_FROM + today.plusDays(1)
+                        + PREVIEW_FUTURE_DAY);
             }
             return date;
         } catch (DateTimeParseException error) {
-            throw new IllegalArgumentException("Укажи дату покупки в формате ГГГГ-ММ-ДД.");
+            throw new IllegalArgumentException(PREVIEW_DATE_FORMAT);
         }
     }
 

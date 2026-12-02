@@ -17,6 +17,8 @@ import static java.util.stream.Collectors.groupingBy;
 import static java.util.stream.Collectors.toList;
 import static ru.selfin.mcp.SelfinClient.PlanEvent;
 
+import static ru.selfin.mcp.McpText.*;
+
 final class MonthPlanContext {
     private static final Comparator<PlanEvent> LARGEST_EXPENSE_FIRST = Comparator
             .comparing(PlanEvent::factAmount).reversed()
@@ -30,14 +32,14 @@ final class MonthPlanContext {
 
     Map<String, Object> read(Query query, Consumer<PlanEvent> rememberFact) throws IOException, InterruptedException {
         if (query.month() == null) {
-            throw new IllegalArgumentException("Укажи целевой месяц.");
+            throw new IllegalArgumentException(TARGET_MONTH);
         }
         String view = query.view() == null ? "both" : query.view();
         if (!Set.of("both", "plan", "history").contains(view)) {
-            throw new IllegalArgumentException("Выбери план, историю или оба источника.");
+            throw new IllegalArgumentException(HISTORY_VIEW);
         }
         if (view.equals("plan") && (query.historyFrom() != null || query.historyTo() != null)) {
-            throw new IllegalArgumentException("Даты истории подходят для просмотра истории или обоих источников.");
+            throw new IllegalArgumentException(HISTORY_WITHOUT_PLAN);
         }
         LocalDate today = selfin.today();
         Map<String, Object> result = new LinkedHashMap<>();
@@ -101,7 +103,7 @@ final class MonthPlanContext {
                 ? event.linkedFactsAmount() != null && event.linkedFactsAmount().compareTo(event.plannedAmount()) >= 0
                 : event.factAmount() != null || "EXECUTED".equals(event.status());
         view.put("settled", settled);
-        view.put("character", event.priority());
+        view.put("character", CHARACTERS.get(event.priority()));
         view.put("linkedFactsCount", event.linkedFactsCount());
         if (event.linkedFactsAmount() != null) {
             view.put("linkedFactsAmount", event.linkedFactsAmount().toPlainString());
@@ -116,12 +118,12 @@ final class MonthPlanContext {
             return new DateRange(cutoff.minusMonths(12).atDay(1), cutoff.atDay(1).minusDays(1));
         }
         if (query.historyFrom() == null || query.historyTo() == null) {
-            throw new IllegalArgumentException("Укажи обе даты истории.");
+            throw new IllegalArgumentException(BOTH_HISTORY_DATES);
         }
         var from = query.historyFrom();
         var to = query.historyTo().isAfter(today) ? today : query.historyTo();
         if (to.isBefore(from) || !to.isBefore(from.plusYears(1))) {
-            throw new IllegalArgumentException("Выбери прошедший период истории длительностью до года.");
+            throw new IllegalArgumentException(HISTORY_PERIOD);
         }
         return new DateRange(from, to);
     }

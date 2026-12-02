@@ -14,7 +14,6 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.LocalDate;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -56,24 +55,7 @@ final class SelfinClient {
             throw new IOException("Empty forecast");
         }
 
-        Map<String, Object> summary = new LinkedHashMap<>();
-        summary.put("available", pocket.pocket().toPlainString());
-        summary.put("currency", "RUB");
-        var horizon = pocket.horizon();
-        summary.put("horizon", Map.of(
-                "endDate", horizon.endDate().toString(),
-                "label", horizon.label(),
-                "fallback", horizon.fallback()));
-        if (pocket.checkpointDate() != null) {
-            summary.put("checkpointDate", pocket.checkpointDate().toString());
-        }
-        summary.put("planHasExpectations", pocket.planHasExpectations());
-        summary.put("breakdown", pocket.breakdown().stream()
-                .takeWhile(line -> !line.type().equals("POCKET"))
-                .map(line -> Map.of("type", line.type(), "label", line.label(),
-                        "amount", line.amount().toPlainString()))
-                .toList());
-        return summary;
+        return PocketView.of(pocket);
     }
 
     LocalDate today() throws IOException, InterruptedException {
@@ -246,15 +228,23 @@ final class SelfinClient {
 
     private record PocketCalendar(List<TrajectoryDate> trajectory) {}
 
-    private record TrajectoryDate(LocalDate date) {}
+    record TrajectoryDate(LocalDate date) {}
 
-    private record Pocket(BigDecimal pocket, LocalDate checkpointDate, Horizon horizon,
-                          Boolean planHasExpectations, List<BreakdownLine> breakdown) {
-        private Pocket {
+    record Pocket(BigDecimal pocket, BigDecimal buffer, LocalDate checkpointDate, Horizon horizon,
+                  Boolean planHasExpectations, Minimum minPoint, Minimum minPointWithForecast,
+                  BigDecimal pocketWithForecast, List<BreakdownLine> breakdown, List<TrajectoryDate> trajectory,
+                  List<Upcoming> upcoming) {
+        Pocket {
             Objects.requireNonNull(pocket);
+            Objects.requireNonNull(buffer);
             Objects.requireNonNull(horizon);
             Objects.requireNonNull(planHasExpectations);
+            Objects.requireNonNull(minPoint);
+            Objects.requireNonNull(minPoint.date());
+            Objects.requireNonNull(minPoint.balance());
             breakdown = List.copyOf(breakdown);
+            trajectory = List.copyOf(trajectory);
+            upcoming = List.copyOf(upcoming);
         }
     }
 
@@ -266,11 +256,13 @@ final class SelfinClient {
         }
     }
 
-    private record BreakdownLine(String type, String label, BigDecimal amount) {
-        private BreakdownLine {
+    record Upcoming(UUID id, LocalDate date, boolean overdue, String description, String categoryName) {}
+
+    record BreakdownLine(String type, BigDecimal amount, List<String> details) {
+        BreakdownLine {
             Objects.requireNonNull(type);
-            Objects.requireNonNull(label);
             Objects.requireNonNull(amount);
+            details = List.copyOf(details);
         }
     }
 

@@ -20,6 +20,8 @@ import static ru.selfin.mcp.SelfinClient.FactInput;
 import static ru.selfin.mcp.SelfinClient.FactPreview;
 import static ru.selfin.mcp.SelfinClient.PlanEvent;
 
+import static ru.selfin.mcp.McpText.*;
+
 final class FactTools {
     private static final String EXPENSE = "EXPENSE";
 
@@ -33,10 +35,11 @@ final class FactTools {
 
     Map<String, Object> prepare(Request request) throws IOException, InterruptedException {
         if ((request.planId() == null) != (request.planDate() == null)) {
-            throw new IllegalArgumentException("Для оплаты по плану выбери конкретную строку и её плановую дату.");
+            throw new IllegalArgumentException(PLAN_FOR_PAYMENT);
         }
         BigDecimal amount = PlanTools.amountOf(request.amount());
-        LocalDate date = factDate(request.date(), selfin.today());
+        LocalDate today = selfin.today();
+        LocalDate date = factDate(request.date(), today);
         var state = readState(request, date, amount);
         if (!Boolean.TRUE.equals(request.separatePurchase()) && !state.similar().isEmpty()) {
             return Map.of("status", "clarify", "existing", state.similar().stream()
@@ -45,7 +48,7 @@ final class FactTools {
                     .toList());
         }
         UUID draftId = UUID.randomUUID();
-        var draft = new Draft(request, state, confirmationLine(state, request.planId() != null));
+        var draft = new Draft(request, state, confirmationLine(state, request.planId() != null, today));
         drafts.put(draftId, draft);
         return Map.of("status", "prepared", "draftId", draftId, "line", draft.line);
     }
@@ -53,7 +56,7 @@ final class FactTools {
     Map<String, Object> save(UUID draftId, Predicate<String> confirmation) throws IOException, InterruptedException {
         Draft draft = draftId == null ? null : drafts.get(draftId);
         if (draft == null) {
-            throw new IllegalArgumentException("Черновик недоступен. Сверь журнал, прежде чем готовить новую запись.");
+            throw new IllegalArgumentException(FACT_DRAFT_UNAVAILABLE);
         }
         synchronized (draft) {
             boolean retry = draft.result != null && "unknown".equals(draft.result.get("status"));
@@ -69,7 +72,7 @@ final class FactTools {
             }
             synchronized (writes) {
                 if (!retry && !stillCurrent(draft)) {
-                    draft.result = outcome("stale", "Данные Selfin изменились. Подготовь запись для нового подтверждения.");
+                    draft.result = outcome("stale", FACT_STALE);
                 } else {
                     draft.result = write(draft, retry);
                 }
@@ -96,11 +99,11 @@ final class FactTools {
             category = selfin.categories().stream()
                     .filter(PlanTools::planCategory)
                     .filter(c -> EXPENSE.equals(c.type()) && c.id().equals(request.categoryId()))
-                    .findFirst().orElseThrow(() -> new IllegalArgumentException("Выбери действующую расходную категорию."));
+                    .findFirst().orElseThrow(() -> new IllegalArgumentException(FACT_CATEGORY));
         } else {
             category = new Category(plan.categoryId(), plan.categoryName(), plan.type(), plan.priority(), null);
             if (request.categoryId() != null && !request.categoryId().equals(category.id())) {
-                throw new IllegalArgumentException("Для записи по плану используется его категория.");
+                throw new IllegalArgumentException(PLAN_CATEGORY);
             }
         }
 
@@ -108,8 +111,8 @@ final class FactTools {
                 ? plan.description() : category.name();
         String description = request.name() == null ? PlanTools.oneLine(planName) : request.name();
         String priority = request.character() == null ? category.priority() : request.character();
-        if (priority == null || !PlanTools.CHARACTERS.containsKey(priority)) {
-            throw new IllegalArgumentException("Выбери характер: бронь, ожидание или хотелка.");
+        if (priority == null || !CHARACTERS.containsKey(priority)) {
+            throw new IllegalArgumentException(CHARACTER_REQUIRED);
         }
         var fact = new FactInput(date, category.id(), EXPENSE, amount, priority, PlanTools.nameOf(description));
         var link = plan == null ? selfin.factPreview(fact) : new FactPreview(plan.id(),
@@ -132,7 +135,7 @@ final class FactTools {
                 .filter(e -> request.planId().equals(e.id()) && planDate.equals(e.date()))
                 .filter(e -> PlanTools.currentPlan(e, EXPENSE) && e.plannedAmount() != null)
                 .findFirst().orElseThrow(() ->
-                        new IllegalArgumentException("Выбери конкретную плановую строку расхода в журнале Selfin."));
+                        new IllegalArgumentException(CHOOSE_PLAN));
     }
 
     private Map<String, Object> write(Draft draft, boolean retry) {
@@ -141,7 +144,7 @@ final class FactTools {
             UUID requestedPlan = draft.request.planId();
             FactEvent saved = selfin.createFact(draft.key, fact, requestedPlan);
             if (!matches(fact, requestedPlan, saved)) {
-                return outcome("unknown", "Selfin вернул запись с другими реквизитами. Проверь исход той же попытки.");
+                return outcome("unknown", RECEIPT_MISMATCH);
             }
             Map<String, Object> receipt = new LinkedHashMap<>();
             receipt.put("status", "saved");
@@ -163,19 +166,19 @@ final class FactTools {
                 }
             }
             if (changed) {
-                receipt.put("message", "Связь с ожиданием изменилась при записи. Здесь указан фактический результат.");
+                receipt.put("message", FACT_LINK_CHANGED);
             }
             return receipt;
         } catch (SelfinClient.ApiException error) {
             boolean denied = Set.of(400, 401, 403, 404, 422).contains(error.status());
-            String message = error.accessDenied() ? "Selfin не предоставил доступ."
-                    : (denied ? "Selfin отклонил запись" : "Исход записи пока неясен") + " (HTTP " + error.status() + ").";
+            String message = error.accessDenied() ? FACT_ACCESS_DENIED
+                    : (denied ? FACT_REJECTED : WRITE_UNKNOWN) + WRITE_HTTP_SUFFIX + error.status() + ").";
             return outcome(denied && !retry ? "rejected" : "unknown", message);
         } catch (IOException error) {
-            return outcome("unknown", "Ответ Selfin потерялся. Проверь исход той же попытки.");
+            return outcome("unknown", WRITE_RESPONSE_LOST);
         } catch (InterruptedException error) {
             Thread.currentThread().interrupt();
-            return outcome("unknown", "Запрос прервался. Проверь исход той же попытки.");
+            return outcome("unknown", WRITE_INTERRUPTED);
         }
     }
 
@@ -188,16 +191,17 @@ final class FactTools {
                 && (requestedPlan == null || requestedPlan.equals(saved.parentEventId()));
     }
 
-    private static String confirmationLine(Snapshot state, boolean linked) {
+    private static String confirmationLine(Snapshot state, boolean linked, LocalDate today) {
         FactInput fact = state.fact();
         var link = state.link();
-        String relation = link == null ? "самостоятельная трата"
-                : "%s «%s», плановая дата %s, записано %s ₽ из %s ₽".formatted(
-                        linked ? "по плану" : "по ожиданию", PlanTools.oneLine(link.name()), link.date(),
+        String relation = link == null ? FACT_OUTSIDE_PLAN
+                : FACT_LINK_LINE.formatted(
+                        linked ? FACT_LINK_PLAN : FACT_LINK_EXPECTATION, PlanTools.oneLine(link.name()),
+                        formDate(link.date(), today),
                         link.recorded().toPlainString(), link.plannedAmount().toPlainString());
-        return "%s · расход · %s ₽ · %s · %s · %s · %s".formatted(fact.description(),
-                fact.factAmount().toPlainString(), fact.date(), PlanTools.oneLine(state.category().name()),
-                PlanTools.CHARACTERS.get(fact.priority()), relation);
+        return FACT_LINE.formatted(fact.description(),
+                fact.factAmount().toPlainString(), formDate(fact.date(), today), PlanTools.oneLine(state.category().name()),
+                CHARACTERS.get(fact.priority()), relation);
     }
 
     private static LocalDate factDate(String value, LocalDate today) {
@@ -208,11 +212,11 @@ final class FactTools {
                 default -> LocalDate.parse(value);
             };
             if (date.isAfter(today)) {
-                throw new IllegalArgumentException("Запись возможна на сегодня или прошедшую дату. Для будущей даты есть план.");
+                throw new IllegalArgumentException(FACT_FUTURE);
             }
             return date;
         } catch (DateTimeParseException error) {
-            throw new IllegalArgumentException("Укажи фактическую дату траты.");
+            throw new IllegalArgumentException(FACT_DATE);
         }
     }
 

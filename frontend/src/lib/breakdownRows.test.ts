@@ -2,7 +2,21 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fmtRub as fmtC } from './format';
 import { ENVELOPE_ROW, buildBreakdownView } from './breakdownRows';
+import { noExpectationsNote } from './noExpectationsNote';
 import type { PocketResponse, UpcomingItem } from '../types/api';
+
+// The MCP tests run these same /pocket replies through tools/call.
+const mcpFixtures: {
+    name: string;
+    response: PocketResponse;
+    view: ReturnType<typeof buildBreakdownView>;
+    noExpectationsNote: string | null;
+}[] = JSON.parse(readFileSync(new URL('../../../mcp/src/test/resources/pocket-views.json', import.meta.url), 'utf8'));
+
+it.each(mcpFixtures)('matches the shared MCP fixture: $name', (fixture) => {
+    expect(buildBreakdownView(fixture.response)).toEqual(fixture.view);
+    expect(noExpectationsNote(fixture.response)).toEqual(fixture.noExpectationsNote);
+});
 
 type Line = PocketResponse['breakdown'][number];
 const line = (type: string, amount: number, details: string[] = [], label = 'подпись бэка'): Line =>
