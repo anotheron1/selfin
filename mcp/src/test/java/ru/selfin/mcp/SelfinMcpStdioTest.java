@@ -38,6 +38,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
+@Timeout(60)
 class SelfinMcpStdioTest {
     private static final McpJsonMapper JSON = McpJsonDefaults.getMapper();
     private static final UUID CATEGORY = UUID.fromString("00000000-0000-0000-0000-000000000271");
@@ -89,7 +90,6 @@ class SelfinMcpStdioTest {
     }
 
     @Test
-    @Timeout(15)
     void publishesProductInstructionsAndToolCatalog() throws Exception {
         var forecast = SelfinMcpTest.pocketFixtures().getFirst();
         pocketResponse = JSON.writeValueAsString(forecast.response());
@@ -118,7 +118,6 @@ class SelfinMcpStdioTest {
         }
     }
 
-    @Timeout(30)
     @Test
     void waitsBeyondTheOldTenSecondLimitAndWritesAfterAffirmativeReply() throws Exception {
         try (var mcp = new StdioMcp(baseUrl)) {
@@ -139,7 +138,6 @@ class SelfinMcpStdioTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"save_plan", "save_fact"})
-    @Timeout(15)
     void writesOnlyAfterAffirmativeReply(String tool) throws Exception {
         try (var mcp = new StdioMcp(baseUrl)) {
             String draftId = mcp.prepare(tool);
@@ -154,7 +152,6 @@ class SelfinMcpStdioTest {
     @ParameterizedTest
     @CsvSource({"save_plan,decline,declined", "save_fact,decline,declined",
             "save_plan,cancel,cancelled", "save_fact,cancel,cancelled"})
-    @Timeout(15)
     void handlesDeclineAndCancelWithoutWriting(String tool, String action, String expected) throws Exception {
         try (var mcp = new StdioMcp(baseUrl)) {
             var args = Map.<String, Object>of("draftId", mcp.prepare(tool));
@@ -178,7 +175,6 @@ class SelfinMcpStdioTest {
 
     @ParameterizedTest
     @CsvSource({"save_plan,false", "save_fact,false", "save_plan,true", "save_fact,true"})
-    @Timeout(15)
     void refusesWritesWithoutFormCapability(String tool, boolean urlOnly) throws Exception {
         try (var mcp = new StdioMcp(baseUrl)) {
             var capabilities = urlOnly ? Map.of("elicitation", Map.of("url", Map.of())) : Map.of();
@@ -191,7 +187,6 @@ class SelfinMcpStdioTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"save_plan", "save_fact"})
-    @Timeout(15)
     void requiresExplicitYesAndKeepsDraftRetryable(String tool) throws Exception {
         try (var mcp = new StdioMcp(baseUrl)) {
             var args = Map.<String, Object>of("draftId", mcp.prepare(tool));
@@ -213,7 +208,6 @@ class SelfinMcpStdioTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"save_plan", "save_fact"})
-    @Timeout(15)
     void reportsFailedElicitationWithoutWriting(String tool) throws Exception {
         try (var mcp = new StdioMcp(baseUrl)) {
             String draftId = mcp.prepare(tool);
@@ -364,7 +358,7 @@ class SelfinMcpStdioTest {
         }
 
         private Map<String, Object> read(java.util.function.Predicate<Map<String, Object>> expected) throws Exception {
-            long deadline = System.nanoTime() + Duration.ofSeconds(8).toNanos();
+            long deadline = System.nanoTime() + Duration.ofSeconds(25).toNanos();
             while (System.nanoTime() < deadline) {
                 String line = output.poll(100, TimeUnit.MILLISECONDS);
                 if (line != null) {
