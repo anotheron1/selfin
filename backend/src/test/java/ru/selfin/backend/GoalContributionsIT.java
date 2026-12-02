@@ -164,6 +164,31 @@ class GoalContributionsIT {
     }
 
     @Test
+    @DisplayName("доход сегодня — ближайший: взнос в его число, первый — сегодня, а не в число следующего дохода")
+    void incomeToday_isTheNearest() throws Exception {
+        String salary = jdbc.queryForObject(
+                "SELECT id::text FROM categories WHERE user_id = ? AND name = 'Зарплата' AND NOT is_deleted", String.class, me);
+        int otherDay = today.getDayOfMonth() == 15 ? 16 : 15;
+        for (String body : List.of(
+                """
+                {"date":"%s","categoryId":"%s","type":"INCOME","plannedAmount":20000,"description":"Аванс"}"""
+                        .formatted(today, salary),
+                """
+                {"date":"%s","categoryId":"%s","type":"INCOME","plannedAmount":100000,"description":"Зарплата",
+                 "recurring":{"frequency":"MONTHLY","dayOfMonth":%d,"startDate":"%s"}}"""
+                        .formatted(today.plusDays(1), salary, otherDay, today.plusDays(1)))) {
+            mvc.perform(post("/api/v1/events").header("Idempotency-Key", UUID.randomUUID())
+                    .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isOk());
+        }
+
+        JsonNode preview = json(mvc.perform(get("/api/v1/funds/contributions/preview")
+                .param("amount", "64000").param("targetDate", target.toString())).andExpect(status().isOk()));
+
+        assertThat(preview.get("day").asInt()).isEqualTo(today.getDayOfMonth());
+        assertThat(preview.get("first").asText()).isEqualTo(today.toString());
+    }
+
+    @Test
     @DisplayName("строка листа новой цели на счёте: накопленное на счёте — в счёт цели")
     void preview_onAccount_countsAccountBalance() throws Exception {
         salaryOn25th();
