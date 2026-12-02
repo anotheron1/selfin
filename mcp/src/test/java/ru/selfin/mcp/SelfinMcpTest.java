@@ -1,20 +1,29 @@
 package ru.selfin.mcp;
 
 import com.sun.net.httpserver.HttpServer;
+import io.modelcontextprotocol.json.McpJsonDefaults;
+import io.modelcontextprotocol.json.McpJsonMapper;
+import io.modelcontextprotocol.json.TypeRef;
 import io.modelcontextprotocol.spec.McpSchema;
 import io.modelcontextprotocol.server.McpServer;
 import io.modelcontextprotocol.server.McpSyncServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -22,25 +31,13 @@ import static org.junit.jupiter.api.Assertions.*;
 class SelfinMcpTest {
 
     private static final String TOKEN = "synthetic-credential";
-    private static final String POCKET = """
-            {
-              "pocket": -1234.56,
-              "checkpointDate": null,
-              "horizon": {"type":"NEXT_INCOME","endDate":"2026-12-24","label":"До 24 декабря","fallback":true},
-              "planHasExpectations": false,
-              "breakdown": [{"type":"PLANNED_EXPENSES","label":"Плановые расходы","amount":-5000.01,
-                             "details":["Синтетическая личная заметка"]},
-                            {"type":"POCKET","label":"Свободно","amount":-1234.56},
-                            {"type":"UNPLANNED_FORECAST","label":"С обычными тратами","amount":-777.77}],
-              "trajectory": [{"date":"2026-12-01"}]
-            }
-            """;
+    private static final McpJsonMapper JSON = McpJsonDefaults.getMapper();
 
     private final AtomicReference<String> upstreamRequest = new AtomicReference<>();
     private HttpServer http;
     private URI base;
     private volatile int status = 200;
-    private volatile String body = POCKET;
+    private volatile String body = "{}";
 
     @BeforeEach
     void start() throws IOException {
@@ -64,39 +61,82 @@ class SelfinMcpTest {
         http.stop(0);
     }
 
-    @Test
-    void returnsEngineAmountHorizonAndAggregateBreakdownWithoutJournalDetails() {
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("pocketFixtures")
+    void matchesTheAppBreakdown(SyntheticPocket fixture) throws IOException {
+        body = JSON.writeValueAsString(fixture.response());
         var result = call(Map.of());
 
-        assertEquals(Boolean.FALSE, result.isError());
+        assertEquals(Boolean.FALSE, result.isError(), () -> result.content().toString());
         assertEquals("GET /api/v1/pocket Bearer " + TOKEN, upstreamRequest.get());
-        assertEquals(
-                Map.of(
-                        "available", "-1234.56",
-                        "currency", "RUB",
-                        "horizon", Map.of("endDate", "2026-12-24", "label", "До 24 декабря", "fallback", true),
-                        "planHasExpectations", false,
-                        "breakdown", List.of(Map.of("type", "PLANNED_EXPENSES", "label", "Плановые расходы", "amount", "-5000.01"))
-                ),
-                result.structuredContent()
-        );
         String text = ((McpSchema.TextContent) result.content().getFirst()).text();
+        Map<String, Object> output = JSON.readValue(text, new TypeRef<>() {});
+        var total = (Map<?, ?>) output.get("result");
+
+        assertAppRow(fixture.view().get("result"), total);
+        assertAppRows(fixture.view().get("calc"), output.get("breakdown"));
+        assertAppRows(fixture.view().get("caveats"), output.get("caveats"));
+        assertEquals(total.get("label") + " " + total.get("displayAmount"), output.get("free_text"));
+        assertTrue(new BigDecimal((String) total.get("amount")).signum() >= 0);
+        assertFalse(total.get("displayAmount").toString().matches("^[-−].*"));
+        assertFalse(output.containsKey("available"));
+        assertEquals(fixture.noExpectationsNote(), output.get("noExpectationsNote"));
+        assertEquals(fixture.response().get("checkpointDate"), output.get("checkpointDate"));
+        var horizon = (Map<?, ?>) fixture.response().get("horizon");
+        assertEquals(Map.of("endDate", horizon.get("endDate"), "label", horizon.get("label"),
+                "fallback", horizon.get("fallback")), output.get("horizon"));
+        assertEquals(fixture.response().get("planHasExpectations"), output.get("planHasExpectations"));
         assertFalse(text.contains("Синтетическая личная заметка"));
+        assertFalse(text.contains("TRAJECTORY_MIN"));
+        assertFalse(text.contains("чекпоинт"));
         assertFalse(text.contains("trajectory"));
         assertFalse(text.contains(TOKEN));
     }
 
-    @Test
-    void forwardsActualCheckpointDateAndPreservesZero() {
-        body = POCKET.replace("\"checkpointDate\": null", "\"checkpointDate\": \"2026-11-24\"")
-                .replace("\"pocket\": -1234.56", "\"pocket\": 0");
+    static List<SyntheticPocket> pocketFixtures() throws IOException {
+        try (var resource = Objects.requireNonNull(SelfinMcpTest.class.getResourceAsStream("/pocket-views.json"))) {
+            return JSON.readValue(resource.readAllBytes(), new TypeRef<>() {});
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"117000.49, 117\u00a0000\u00a0₽", "0, 0\u00a0₽"})
+    void appendsTheDepositCaveatEvenWhenItsAmountIsZero(String amount, String display) throws IOException {
+        var forecast = new LinkedHashMap<>(pocketFixtures().get(1).response());
+        forecast.put("pocketWithDeposits", new BigDecimal(amount));
+        body = JSON.writeValueAsString(forecast);
 
         var result = call(Map.of());
 
         assertEquals(Boolean.FALSE, result.isError());
-        var data = (Map<?, ?>) result.structuredContent();
-        assertEquals("0", data.get("available"));
-        assertEquals("2026-11-24", data.get("checkpointDate"));
+        var caveats = (List<?>) ((Map<?, ?>) result.structuredContent()).get("caveats");
+        assertEquals(new PocketView.Row("caveat", "Если распечатать вклад", amount, display,
+                "столько будет свободно, если снять вклад"), caveats.getLast());
+    }
+
+    private static void assertAppRows(Object expected, Object actual) {
+        var ui = (List<?>) expected;
+        var mcp = (List<?>) actual;
+        assertEquals(ui.size(), mcp.size());
+        for (int i = 0; i < ui.size(); i++) {
+            assertAppRow(ui.get(i), (Map<?, ?>) mcp.get(i));
+        }
+    }
+
+    private static void assertAppRow(Object expected, Map<?, ?> actual) {
+        var ui = (Map<?, ?>) expected;
+        assertEquals(ui.get("kind"), actual.get("kind"));
+        assertEquals(ui.get("label"), actual.get("label"));
+        assertEquals(ui.get("amount"), actual.get("displayAmount"));
+        assertEquals(ui.get("note"), actual.get("note"));
+    }
+
+    record SyntheticPocket(String name, Map<String, Object> response, Map<String, Object> view,
+                           String noExpectationsNote) {
+        @Override
+        public String toString() {
+            return name;
+        }
     }
 
     @Test

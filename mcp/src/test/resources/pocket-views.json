@@ -1,0 +1,249 @@
+[
+  {
+    "name": "free with reserve and all advisory rows",
+    "response": {
+      "horizon": {"type":"NEXT_INCOME","endDate":"2026-12-24","label":"до дохода 24.12","fallback":false},
+      "checkpointDate": "2026-11-24",
+      "buffer": 5000,
+      "minPointWithForecast": {"date":"2026-12-17","balance":21000},
+      "pocketWithForecast": 16000,
+      "planHasExpectations": true,
+      "trajectory": [{"date":"2026-12-01"}],
+      "upcoming": [
+        {"id":"00000000-0000-4000-8000-000000000001","date":"2026-11-25","categoryName":"Связь","description":"","overdue":true},
+        {"id":"00000000-0000-4000-8000-000000000002","date":"2026-11-26","categoryName":"Дом","description":"Интернет","overdue":true},
+        {"id":"00000000-0000-4000-8000-000000000003","date":"2026-12-01","categoryName":"Продукты","description":null,"overdue":false},
+        {"id":"00000000-0000-4000-8000-000000000004","date":"2026-12-01","categoryName":"Продукты","description":null,"overdue":false},
+        {"id":"00000000-0000-4000-8000-000000000005","date":"2026-12-14","categoryName":"Транспорт","description":null,"overdue":false},
+        {"id":"00000000-0000-4000-8000-000000000006","date":"2026-12-14","categoryName":"Кафе","description":null,"overdue":false},
+        {"id":"00000000-0000-4000-8000-000000000007","date":"2026-12-14","categoryName":"Дом","description":null,"overdue":false},
+        {"id":"00000000-0000-4000-8000-000000000008","date":"2026-12-14","categoryName":"Аптека","description":null,"overdue":false},
+        {"id":"00000000-0000-4000-8000-000000000009","date":"2026-12-22","categoryName":"За пределами минимума","description":null,"overdue":false},
+        {"id":null,"date":"2026-12-14","categoryName":"Синтетический взнос","description":null,"overdue":false}
+      ],
+      "pocket": 17000,
+      "minPoint": {"date":"2026-12-14","balance":22000},
+      "breakdown": [
+        {"type":"STARTING_BALANCE","label":"Остаток на счёте (чекпоинт 24.11 + движение)","amount":28000,"details":[]},
+        {"type":"ENVELOPE_FUNDS","label":"техническая подпись","amount":-2000,"details":[]},
+        {"type":"OVERDUE_RESERVE","label":"техническая подпись","amount":-3000,"details":["не брать отсюда",""]},
+        {"type":"PLANNED_EXPENSES","label":"техническая подпись","amount":-7000,"details":["Синтетическая личная заметка"]},
+        {"type":"SAVINGS_CONTRIBUTIONS","label":"техническая подпись","amount":-2000,"details":["Ремонт","Ремонт"," "]},
+        {"type":"PLANNED_INCOME","label":"техническая подпись","amount":8000,"details":[]},
+        {"type":"TRAJECTORY_MIN","label":"техническая подпись","amount":22000,"details":[]},
+        {"type":"BUFFER","label":"техническая подпись","amount":-5000,"details":[]},
+        {"type":"POCKET","label":"техническая подпись","amount":17000,"details":[]},
+        {"type":"UNPLANNED_FORECAST","label":"техническая подпись","amount":-1000,"details":["Аптека"]},
+        {"type":"OVERDUE_RELEASED","label":"техническая подпись","amount":3000,"details":["Аренда",""]},
+        {"type":"CREDIT_RESTORE","label":"техническая подпись","amount":-30000,"details":[]},
+        {"type":"WISHLIST_INFO","label":"техническая подпись","amount":9000,"details":[]}
+      ]
+    },
+    "view": {
+      "calc": [
+        {"kind":"item","label":"На счёте","amount":"28 000 ₽","note":"по сверке 24 ноября и тому, что записано после"},
+        {"kind":"item","label":"Уже в копилках","amount":"-2 000 ₽","note":"на карте, но отложены на цели"},
+        {"kind":"item","label":"Брони с прошедшей датой","amount":"-3 000 ₽","note":"2 платежа ещё без факта: Связь, Интернет"},
+        {"kind":"item","label":"Ещё уйдёт до 14 декабря","amount":"-7 000 ₽","note":"по плану: Продукты ×2, Транспорт, Кафе, Дом и ещё 1"},
+        {"kind":"item","label":"Взносы в копилки","amount":"-2 000 ₽","note":"Ремонт ×2"},
+        {"kind":"item","label":"Придёт до 14 декабря","amount":"+8 000 ₽","note":"по плану"},
+        {"kind":"subtotal","label":"Самый низкий остаток — 14 декабря","amount":"22 000 ₽","note":"столько останется 14 декабря, дальше по плану не ниже"},
+        {"kind":"item","label":"НЗ","amount":"-5 000 ₽","note":"не трогаем"}
+      ],
+      "result": {"kind":"result","label":"Свободно","amount":"17 000 ₽","note":null},
+      "caveats": [
+        {"kind":"caveat","label":"С обычными тратами","amount":"-1 000 ₽","note":"так обычно уходит до 17 декабря: Аптека"},
+        {"kind":"caveat","label":"Не держим: были до 24 нояб.","amount":"3 000 ₽","note":"Аренда и ещё 1 платёж — оплата не отмечена, но остаток от 24 нояб. их уже учёл"},
+        {"kind":"caveat","label":"Погасить кредитки","amount":"-30 000 ₽","note":"столько внести на кредитки, чтобы доступное дошло до «возвращаю до» в карте на «Деньгах»"},
+        {"kind":"caveat","label":"Хотелки","amount":"9 000 ₽","note":"не входят, пока не зафиксированы с датой"}
+      ]
+    },
+    "noExpectationsNote": null
+  },
+  {
+    "name": "gap today with reserve",
+    "response": {
+      "horizon": {"type":"NEXT_INCOME","endDate":"2026-12-24","label":"до дохода 24.12","fallback":false},
+      "checkpointDate": "2026-11-24",
+      "buffer": 5000,
+      "minPointWithForecast": null,
+      "pocketWithForecast": null,
+      "planHasExpectations": false,
+      "trajectory": [{"date":"2026-12-01"}],
+      "upcoming": [],
+      "pocket": -6234.5,
+      "minPoint": {"date":"2026-12-01","balance":-1234.5},
+      "breakdown": [
+        {"type":"STARTING_BALANCE","label":"техническая подпись","amount":500,"details":[]},
+        {"type":"PLANNED_EXPENSES","label":"техническая подпись","amount":-1734.5,"details":[]},
+        {"type":"TRAJECTORY_MIN","label":"техническая подпись","amount":-1234.5,"details":[]},
+        {"type":"BUFFER","label":"техническая подпись","amount":-5000,"details":[]},
+        {"type":"POCKET","label":"техническая подпись","amount":-6234.5,"details":[]}
+      ]
+    },
+    "view": {
+      "calc": [
+        {"kind":"item","label":"На счёте","amount":"500 ₽","note":"по сверке 24 ноября и тому, что записано после"},
+        {"kind":"item","label":"Ещё уйдёт сегодня","amount":"-1 734 ₽","note":"по плану"}
+      ],
+      "result": {"kind":"result","label":"Не хватает","amount":"1 235 ₽","note":"самый низкий остаток — сегодня, 1 декабря"},
+      "caveats": [
+        {"kind":"caveat","label":"НЗ","amount":"-5 000 ₽","note":"при нехватке счёт от нуля; вместе с НЗ не хватает 6 235 ₽"}
+      ]
+    },
+    "noExpectationsNote": "В плане нет ожиданий — продукты, бензин, кафе. Пока их нет, число выше, чем будет на деле."
+  },
+  {
+    "name": "gap before income without reserve",
+    "response": {
+      "horizon": {"type":"NEXT_INCOME","endDate":"2026-12-24","label":"до дохода 24.12","fallback":false},
+      "checkpointDate": "2026-11-24",
+      "buffer": 0,
+      "minPointWithForecast": null,
+      "pocketWithForecast": null,
+      "planHasExpectations": true,
+      "trajectory": [{"date":"2026-12-01"}],
+      "upcoming": [],
+      "pocket": -0.49,
+      "minPoint": {"date":"2026-12-14","balance":-0.49},
+      "breakdown": [
+        {"type":"STARTING_BALANCE","label":"техническая подпись","amount":3000,"details":[]},
+        {"type":"PLANNED_EXPENSES","label":"техническая подпись","amount":-3000.49,"details":[]},
+        {"type":"TRAJECTORY_MIN","label":"техническая подпись","amount":-0.49,"details":[]},
+        {"type":"POCKET","label":"техническая подпись","amount":-0.49,"details":[]}
+      ]
+    },
+    "view": {
+      "calc": [
+        {"kind":"item","label":"На счёте","amount":"3 000 ₽","note":"по сверке 24 ноября и тому, что записано после"},
+        {"kind":"item","label":"Ещё уйдёт до 14 декабря","amount":"-3 000 ₽","note":"по плану"}
+      ],
+      "result": {"kind":"result","label":"Не хватает","amount":"0 ₽","note":"самый низкий остаток — 14 декабря"},
+      "caveats": []
+    },
+    "noExpectationsNote": null
+  },
+  {
+    "name": "drawing from reserve without a cash gap",
+    "response": {
+      "horizon": {"type":"NEXT_INCOME","endDate":"2026-12-24","label":"до дохода 24.12","fallback":false},
+      "checkpointDate": "2026-11-24",
+      "buffer": 5000,
+      "minPointWithForecast": null,
+      "pocketWithForecast": null,
+      "planHasExpectations": true,
+      "trajectory": [{"date":"2026-12-01"}],
+      "upcoming": [],
+      "pocket": -1700,
+      "minPoint": {"date":"2026-12-14","balance":3300},
+      "breakdown": [
+        {"type":"STARTING_BALANCE","label":"техническая подпись","amount":5300,"details":[]},
+        {"type":"PLANNED_EXPENSES","label":"техническая подпись","amount":-2000,"details":[]},
+        {"type":"TRAJECTORY_MIN","label":"техническая подпись","amount":3300,"details":[]},
+        {"type":"BUFFER","label":"техническая подпись","amount":-5000,"details":[]},
+        {"type":"POCKET","label":"техническая подпись","amount":-1700,"details":[]}
+      ]
+    },
+    "view": {
+      "calc": [
+        {"kind":"item","label":"На счёте","amount":"5 300 ₽","note":"по сверке 24 ноября и тому, что записано после"},
+        {"kind":"item","label":"Ещё уйдёт до 14 декабря","amount":"-2 000 ₽","note":"по плану"},
+        {"kind":"subtotal","label":"Самый низкий остаток — 14 декабря","amount":"3 300 ₽","note":"столько останется 14 декабря, дальше по плану не ниже"},
+        {"kind":"item","label":"НЗ","amount":"-5 000 ₽","note":"не трогаем"}
+      ],
+      "result": {"kind":"result","label":"Придётся взять из НЗ","amount":"1 700 ₽","note":null},
+      "caveats": []
+    },
+    "noExpectationsNote": null
+  },
+  {
+    "name": "exactly at reserve",
+    "response": {
+      "horizon": {"type":"NEXT_INCOME","endDate":"2026-12-24","label":"до дохода 24.12","fallback":false},
+      "checkpointDate": "2026-11-24",
+      "buffer": 5000,
+      "minPointWithForecast": null,
+      "pocketWithForecast": null,
+      "planHasExpectations": true,
+      "trajectory": [{"date":"2026-12-01"}],
+      "upcoming": [],
+      "pocket": 0,
+      "minPoint": {"date":"2026-12-01","balance":5000},
+      "breakdown": [
+        {"type":"STARTING_BALANCE","label":"техническая подпись","amount":5000,"details":[]},
+        {"type":"TRAJECTORY_MIN","label":"техническая подпись","amount":5000,"details":[]},
+        {"type":"BUFFER","label":"техническая подпись","amount":-5000,"details":[]},
+        {"type":"POCKET","label":"техническая подпись","amount":0,"details":[]}
+      ]
+    },
+    "view": {
+      "calc": [
+        {"kind":"item","label":"На счёте","amount":"5 000 ₽","note":"по сверке 24 ноября и тому, что записано после"},
+        {"kind":"subtotal","label":"Самый низкий остаток — сегодня","amount":"5 000 ₽","note":"столько останется сегодня, дальше по плану не ниже"},
+        {"kind":"item","label":"НЗ","amount":"-5 000 ₽","note":"не трогаем"}
+      ],
+      "result": {"kind":"result","label":"Свободно","amount":"0 ₽","note":null},
+      "caveats": []
+    },
+    "noExpectationsNote": null
+  },
+  {
+    "name": "zero without reserve or reconciliation and fallback horizon",
+    "response": {
+      "horizon": {"type":"NEXT_INCOME","endDate":"2026-12-31","label":"30 дней вперёд (нет плановых доходов)","fallback":true},
+      "checkpointDate": null,
+      "buffer": 0,
+      "minPointWithForecast": null,
+      "pocketWithForecast": null,
+      "planHasExpectations": false,
+      "trajectory": [{"date":"2026-12-01"}],
+      "upcoming": [],
+      "pocket": 0,
+      "minPoint": {"date":"2026-12-01","balance":0},
+      "breakdown": [
+        {"type":"STARTING_BALANCE","label":"техническая подпись","amount":0,"details":[]},
+        {"type":"TRAJECTORY_MIN","label":"техническая подпись","amount":0,"details":[]},
+        {"type":"POCKET","label":"техническая подпись","amount":0,"details":[]}
+      ]
+    },
+    "view": {
+      "calc": [
+        {"kind":"item","label":"На счёте","amount":"0 ₽","note":"по записанным операциям — сверки ещё не было"}
+      ],
+      "result": {"kind":"result","label":"Свободно","amount":"0 ₽","note":"самый низкий остаток — сегодня, 1 декабря"},
+      "caveats": []
+    },
+    "noExpectationsNote": "В плане нет ожиданий — продукты, бензин, кафе. Пока их нет, число выше, чем будет на деле."
+  },
+  {
+    "name": "no expectations with a forecast of zero",
+    "response": {
+      "horizon": {"type":"NEXT_INCOME","endDate":"2026-12-24","label":"до дохода 24.12","fallback":false},
+      "checkpointDate": "2026-11-24",
+      "buffer": 0,
+      "minPointWithForecast": {"date":"2026-12-14","balance":0},
+      "pocketWithForecast": 0,
+      "planHasExpectations": false,
+      "trajectory": [{"date":"2026-12-01"}],
+      "upcoming": [],
+      "pocket": 500,
+      "minPoint": {"date":"2026-12-01","balance":500},
+      "breakdown": [
+        {"type":"STARTING_BALANCE","label":"техническая подпись","amount":500,"details":[]},
+        {"type":"TRAJECTORY_MIN","label":"техническая подпись","amount":500,"details":[]},
+        {"type":"POCKET","label":"техническая подпись","amount":500,"details":[]},
+        {"type":"UNPLANNED_FORECAST","label":"техническая подпись","amount":-500,"details":[]}
+      ]
+    },
+    "view": {
+      "calc": [
+        {"kind":"item","label":"На счёте","amount":"500 ₽","note":"по сверке 24 ноября и тому, что записано после"}
+      ],
+      "result": {"kind":"result","label":"Свободно","amount":"500 ₽","note":"самый низкий остаток — сегодня, 1 декабря"},
+      "caveats": [
+        {"kind":"caveat","label":"С обычными тратами","amount":"-500 ₽","note":"так обычно уходит до 14 декабря"}
+      ]
+    },
+    "noExpectationsNote": null
+  }
+]

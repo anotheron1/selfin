@@ -6,6 +6,9 @@ import io.modelcontextprotocol.json.McpJsonDefaults;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.math.BigDecimal;
@@ -96,6 +99,8 @@ class PlanToolsTest {
         assertEquals(TODAY, context.get("today"));
         assertFalse(context.toString().contains("Накопление"));
         assertTrue(context.toString().contains(SOURCE.toString()));
+        assertTrue(((List<?>) context.get("categories")).stream().map(category -> (Map<?, ?>) category)
+                .anyMatch(category -> EXPENSE.equals(category.get("id")) && "Бронь".equals(category.get("character"))));
         assertThrows(IllegalArgumentException.class,
                 () -> tools.prepare(List.of(expense("1500", DECEMBER_12, false, UUID.randomUUID()))));
 
@@ -103,8 +108,8 @@ class PlanToolsTest {
         UUID draft = draftId(prepared);
         var outcome = tools.save(draft, lines -> {
             assertEquals(prepared.get("lines"), lines);
-            assertTrue(lines.getFirst().contains("факт «Интернет», 1500 ₽, 2026-11-12"));
-            assertTrue(lines.getFirst().contains("1500.00 ₽ · 2026-12-12 · Связь · бронь"));
+            assertTrue(lines.getFirst().contains("запись «Интернет», 1500 ₽, 12 нояб."));
+            assertTrue(lines.getFirst().contains("1500.00 ₽ · 12 дек. · Связь · Бронь"));
             assertTrue(posted.isEmpty());
             return false;
         });
@@ -112,6 +117,32 @@ class PlanToolsTest {
         assertEquals("declined", outcome.get("status"));
         assertEquals(outcome, tools.save(draft, lines -> fail("Declined draft prompted again")));
         assertTrue(posted.isEmpty());
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = "FUTURE_PRIORITY")
+    void omitsMissingOrUnknownCharacterInBothContexts(String priority) throws Exception {
+        defaultCharacter = priority;
+        var month = YearMonth.of(2026, 12);
+        var planId = UUID.randomUUID();
+        existing.add(new SelfinClient.PlanEvent(planId, DECEMBER_12, EXPENSE, "Связь", "EXPENSE",
+                new BigDecimal("1500"), null, "PLANNED", priority, "Интернет", "PLAN",
+                null, null, null, null, null, null, null, 0, null, false));
+
+        var context = tools.context(new PlanTools.ContextQuery("Интернет", "EXPENSE", month, false));
+        var categories = (List<?>) context.get("categories");
+        var category = categories.stream().map(row -> (Map<?, ?>) row)
+                .filter(row -> EXPENSE.equals(row.get("id"))).findFirst().orElseThrow();
+        assertFalse(category.containsKey("character"));
+        assertTrue(categories.stream().map(row -> (Map<?, ?>) row)
+                .anyMatch(row -> AUTO.equals(row.get("id")) && "Ожидание".equals(row.get("character"))));
+
+        var plan = (List<?>) tools.monthContext(new MonthPlanContext.Query(month, "plan", null, null, EXPENSE))
+                .get("plan");
+        var row = (Map<?, ?>) plan.getFirst();
+        assertEquals(planId, row.get("id"));
+        assertFalse(row.containsKey("character"));
     }
 
     @Test
@@ -215,7 +246,7 @@ class PlanToolsTest {
     void refusesStaleConfirmedListWhenCategoryChangesDuringApproval() throws Exception {
         UUID draft = draftId(tools.prepare(List.of(expense("1500", DECEMBER_12, false, null))));
         var stale = tools.save(draft, lines -> {
-            assertTrue(lines.getFirst().endsWith("бронь"));
+            assertTrue(lines.getFirst().endsWith("Бронь"));
             defaultCharacter = "MEDIUM";
             return true;
         });
@@ -295,7 +326,7 @@ class PlanToolsTest {
         var declined = tools.save(draftId(prepared), lines -> {
             assertEquals(prepared.get("lines"), lines);
             assertTrue(lines.getFirst().contains("1500.00 ₽ за платёж · каждый месяц, 31-е число"
-                    + " · первый платёж 2027-02-28 · до 2027-03-31 включительно"));
+                    + " · первый платёж 28 февр. 2027 · до 31 мар. 2027 включительно"));
             return false;
         });
         assertEquals("declined", declined.get("status"));
@@ -311,7 +342,7 @@ class PlanToolsTest {
         var draft = draftId(prepared);
         var initial = tools.save(draft, lines -> {
             assertEquals(prepared.get("lines"), lines);
-            assertTrue(lines.get(1).contains("каждый месяц, 12-е число · первый платёж 2026-12-12 · без конца"));
+            assertTrue(lines.get(1).contains("каждый месяц, 12-е число · первый платёж 12 дек. · без конца"));
             assertTrue(posted.isEmpty());
             return true;
         });
@@ -408,7 +439,7 @@ class PlanToolsTest {
         var row = new PlanTools.RowInput("Страховка", "EXPENSE", new BigDecimal("12345.67"),
                 DECEMBER_12, AUTO, null, false, annual.id(), null);
         var proposed = tools.prepare(List.of(row));
-        assertTrue(proposed.toString().contains("факт «Страховка», 12345.67 ₽, 2025-12-12"));
+        assertTrue(proposed.toString().contains("запись «Страховка», 12345.67 ₽, 12 дек. 2025"));
         assertEquals("declined", tools.save(draftId(proposed), lines -> false).get("status"));
         assertTrue(posted.isEmpty());
     }

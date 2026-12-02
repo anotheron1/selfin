@@ -22,7 +22,10 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.Comparator;
+import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -41,12 +44,12 @@ class SelfinMcpStdioTest {
     private final AtomicInteger writes = new AtomicInteger();
     private HttpServer selfin;
     private String baseUrl;
+    private volatile String pocketResponse = "{\"trajectory\":[{\"date\":\"2026-11-30\"}]}";
 
     @BeforeEach
     void startSelfinFixture() throws IOException {
         selfin = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        selfin.createContext("/api/v1/pocket", exchange -> json(exchange, 200,
-                "{\"trajectory\":[{\"date\":\"2026-11-30\"}]}"));
+        selfin.createContext("/api/v1/pocket", exchange -> json(exchange, 200, pocketResponse));
         selfin.createContext("/api/v1/categories", exchange -> json(exchange, 200, """
                 [{"id":"%s","name":"Синтетическая категория","type":"EXPENSE",
                   "priority":"HIGH","systemKind":null}]
@@ -81,6 +84,36 @@ class SelfinMcpStdioTest {
     @AfterEach
     void stopSelfinFixture() {
         selfin.stop(0);
+    }
+
+    @Test
+    @Timeout(15)
+    void publishesProductInstructionsAndToolCatalog() throws Exception {
+        var forecast = SelfinMcpTest.pocketFixtures().getFirst();
+        pocketResponse = JSON.writeValueAsString(forecast.response());
+        try (var mcp = new StdioMcp(baseUrl)) {
+            var initialized = mcp.initialize();
+            assertEquals(McpText.INSTRUCTIONS, initialized.get("instructions"));
+            mcp.send(Map.of("jsonrpc", "2.0", "id", 2, "method", "tools/list", "params", Map.of()));
+            var catalog = child(mcp.readResponse(2), "result");
+            var tools = ((List<?>) catalog.get("tools")).stream().map(tool -> (Map<?, ?>) tool)
+                    .sorted(Comparator.comparing(tool -> (String) tool.get("name"))).toList();
+            try (var snapshot = Objects.requireNonNull(getClass().getResourceAsStream("/tools-list.json"))) {
+                var expected = JSON.readValue(snapshot.readAllBytes(), new TypeRef<List<Map<String, Object>>>() {});
+                assertEquals(expected, tools);
+            }
+
+            mcp.call(3, "get_available_money", Map.of());
+            var result = child(mcp.readResponse(3), "result");
+            assertEquals(false, result.get("isError"));
+            var data = child(result, "structuredContent");
+            var total = child(data, "result");
+            assertEquals("Свободно", total.get("label"));
+            assertEquals("17000", total.get("amount"));
+            assertEquals("17\u00a0000\u00a0₽", total.get("displayAmount"));
+            String text = (String) ((Map<?, ?>) ((List<?>) result.get("content")).getFirst()).get("text");
+            assertEquals(JSON.readValue(text, new TypeRef<Map<String, Object>>() {}), data);
+        }
     }
 
     @Timeout(30)
@@ -188,13 +221,18 @@ class SelfinMcpStdioTest {
                     "params", Map.of("name", name, "arguments", arguments)));
         }
 
-        private String prepare(String saveTool) throws Exception {
+        private Map<String, Object> initialize() throws Exception {
             send(Map.of("jsonrpc", "2.0", "id", 1, "method", "initialize", "params", Map.of(
                     "protocolVersion", "2025-11-25",
                     "capabilities", Map.of("elicitation", Map.of("form", Map.of())),
                     "clientInfo", Map.of("name", "synthetic-stdio-test", "version", "1"))));
-            readResponse(1);
+            var initialized = child(readResponse(1), "result");
             send(Map.of("jsonrpc", "2.0", "method", "notifications/initialized"));
+            return initialized;
+        }
+
+        private String prepare(String saveTool) throws Exception {
+            initialize();
             if ("save_plan".equals(saveTool)) {
                 call(2, "prepare_plan", Map.of("rows", new Object[]{Map.of(
                         "name", "Синтетический план", "type", "EXPENSE", "amount", "100",
