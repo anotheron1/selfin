@@ -8,7 +8,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.UUID;
 
-/** lastPlannedDate is the latest active planned occurrence, or null if none exists. */
+/** lastPlannedDate is the latest live planned or executed occurrence, or null if none exists. */
 public record IndefinitePlanRuleDto(
         UUID id,
         UUID categoryId,

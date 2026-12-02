@@ -163,7 +163,8 @@ final class McpText {
         У сохранённой серии ответ содержит recurringRuleId и eventId первого платежа.
         Сообщи результат по каждой строке из ответа. Если остались unknown или not_sent, используй
         тот же draftId, чтобы продолжить сохранение списка. Если строка ждёт выяснения исхода
-        предыдущей записи, сообщи это человеку. При declined остановись.
+        предыдущей записи, сообщи это человеку. При declined остановись. При cancelled повтори
+        с тем же draftId, только если человек попросит снова открыть форму.
         При stale покажи актуальные реквизиты и подготовь заново только несохранённые строки.
         """;
 
@@ -187,8 +188,9 @@ final class McpText {
     static final String SAVE_FACT = """
         Открывает форму с подготовленной тратой, после согласия записывает её. При saved сообщи
         сумму, дату и фактическую связь с планом из ответа. При declined остановись. При stale
-        заново подготовь запись для актуального подтверждения. При unknown используй тот же draftId
-        для повтора той же попытки. Для «Свободно» используй штатный get_available_money.
+        заново подготовь запись для актуального подтверждения. При unknown или not_sent используй
+        тот же draftId. При cancelled повтори с тем же draftId, только если человек попросит снова
+        открыть форму. Для «Свободно» используй штатный get_available_money.
         """;
 
     static final String CONFIRM_TITLE = "Сохранить показанный список";
@@ -197,14 +199,17 @@ final class McpText {
     static final String CONFIRM_PLAN = "Сохранить эти строки в плане Selfin?";
     static final String CONFIRM_FACT = "Записать эту трату в Selfin?";
     static final String FORECAST_NO_ARGS = "Прогноз до дохода вызывается без аргументов.";
-    static final String ACCESS_DENIED = "Selfin не предоставил доступ. Проверь вход тестового пользователя.";
+    static final String ACCESS_DENIED = "Selfin не предоставил доступ.";
+    static final String LOGIN_REQUIRED = "Не удалось войти в Selfin. Войди снова и повтори тот же запрос.";
+    static final String WRITE_LOGIN_REQUIRED = "Войди в Selfin снова и повтори сохранение того же черновика.";
     static final String FORECAST_UNAVAILABLE = "Selfin не вернул прогноз. Попробуй ещё раз.";
     static final String FORECAST_FAILED = "Не удалось получить прогноз Selfin. Попробуй ещё раз.";
     static final String FORECAST_INTERRUPTED = "Запрос прогноза прервался.";
-    static final String CONFIRM_UNSUPPORTED = "Этот клиент не поддерживает подтверждение списка. Вызов записи недоступен.";
-    static final String CONFIRM_FAILED = "Не удалось получить подтверждение в клиенте. Ничего не записано.";
+    static final String CONFIRM_UNSUPPORTED = "Форма подтверждения недоступна. Ничего не записано.";
+    static final String CONFIRM_FAILED = "Не удалось получить подтверждение. Ничего не записано. Можно повторить с тем же черновиком.";
+    static final String CONFIRM_CANCELLED = "Форма закрыта. Можно повторить сохранение того же черновика.";
     static final String INVALID_ARGUMENTS = "Проверь реквизиты и формат дат или сумм.";
-    static final String API_REJECTED = "Selfin не принял запрос (HTTP ";
+    static final String API_REJECTED = "Selfin не принял запрос. Проверь данные и попробуй снова.";
     static final String API_FAILED = "Не удалось получить ответ Selfin. Повтори запрос с теми же параметрами.";
     static final String API_INTERRUPTED = "Запрос прервался. Повтори запрос с теми же параметрами.";
     static final String BOTH_SEARCH_DATES = "Укажи обе даты периода расходов.";
@@ -233,10 +238,8 @@ final class McpText {
     static final String CHOOSE_PLAN = "Выбери конкретную плановую строку расхода в журнале Selfin.";
     static final String RECEIPT_MISMATCH = "Selfin вернул запись с другими реквизитами. Проверь исход той же попытки.";
     static final String FACT_LINK_CHANGED = "Связь с ожиданием изменилась при записи. Здесь указан фактический результат.";
-    static final String FACT_ACCESS_DENIED = "Selfin не предоставил доступ.";
-    static final String FACT_REJECTED = "Selfin отклонил запись";
-    static final String WRITE_UNKNOWN = "Исход записи пока неясен";
-    static final String WRITE_HTTP_SUFFIX = " (HTTP ";
+    static final String WRITE_REJECTED = "Selfin отклонил запись.";
+    static final String WRITE_UNKNOWN = "Исход записи пока неясен. Проверь исход той же попытки.";
     static final String WRITE_RESPONSE_LOST = "Ответ Selfin потерялся. Проверь исход той же попытки.";
     static final String WRITE_INTERRUPTED = "Запрос прервался. Проверь исход той же попытки.";
     static final String FACT_OUTSIDE_PLAN = "В плане этого не было";
@@ -260,8 +263,6 @@ final class McpText {
     static final String PLAN_PREVIOUS_UNKNOWN = "Проверь исход предыдущей записи и повтори сохранение того же списка.";
     static final String PLAN_ROW_STALE = "Данные Selfin изменились. Подготовь эту строку для нового подтверждения.";
     static final String PLAN_RECEIPT_MISMATCH = "Selfin вернул ответ с другими реквизитами. Проверь исход той же попытки.";
-    static final String PLAN_REJECTED = "Selfin отклонил запрос записи (HTTP ";
-    static final String WRITE_UNKNOWN_HTTP = "Исход записи пока неясен (HTTP ";
     static final String PLAN_FUTURE = "Для плана укажи дату на сегодня или позже.";
     static final String PLAN_CATEGORY_DIRECTION = "Выбери действующую категорию нужного направления.";
     static final String REPEAT_DAY = "Укажи день ежемесячного повтора от 1 до 31.";

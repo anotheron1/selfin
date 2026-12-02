@@ -22,6 +22,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import static ru.selfin.mcp.SelfinMcp.Decision.*;
+
 class FactToolsTest {
     private static final LocalDate TODAY = LocalDate.parse("2026-11-25");
     private static final LocalDate PLAN_DATE = LocalDate.parse("2026-11-26");
@@ -39,7 +41,7 @@ class FactToolsTest {
     private volatile SelfinClient.FactPreview preview;
     private volatile UUID actualParent;
     private volatile boolean loseResponse;
-    private volatile boolean denyReplay;
+    private volatile int rejection;
 
     @BeforeEach
     void start() throws IOException {
@@ -73,18 +75,18 @@ class FactToolsTest {
             assertEquals(prepared.get("line"), line);
             assertEquals("Обед · расход · 420.00 ₽ · 24 нояб. · Кафе · Ожидание · В плане этого не было", line);
             assertTrue(attempts.isEmpty());
-            return false;
+            return DECLINE;
         });
         assertEquals("declined", declined.get("status"));
         assertEquals(declined, tools.save(draftId(prepared), line -> fail("Declined draft reopened")));
         assertTrue(committed.isEmpty());
-        var saved = tools.save(draftId(tools.prepare(lunch(false))), line -> true);
+        var saved = tools.save(draftId(tools.prepare(lunch(false))), line -> ACCEPT);
         assertEquals("saved", saved.get("status"));
         assertNull(saved.get("parentEventId"));
         var conflict = tools.prepare(lunch(false));
         assertEquals("clarify", conflict.get("status"));
         assertTrue(conflict.toString().contains(saved.get("eventId").toString()));
-        assertEquals("saved", tools.save(draftId(tools.prepare(lunch(true))), line -> true).get("status"));
+        assertEquals("saved", tools.save(draftId(tools.prepare(lunch(true))), line -> ACCEPT).get("status"));
         assertEquals("/api/v1/events/facts", attempts.getFirst().path());
         assertNotEquals(attempts.getFirst().key(), attempts.getLast().key());
         assertEquals(2, committed.size());
@@ -97,13 +99,13 @@ class FactToolsTest {
         assertTrue(first.get("line").toString().contains("Трата встанет к ожиданию «Обеды», плановая дата 30 нояб."));
         assertEquals("stale", tools.save(draftId(first), line -> {
             preview = null;
-            return true;
+            return ACCEPT;
         }).get("status"));
         assertTrue(attempts.isEmpty());
 
         showExpectation();
         actualParent = UUID.randomUUID();
-        var recorded = tools.save(draftId(tools.prepare(lunch(false))), line -> true);
+        var recorded = tools.save(draftId(tools.prepare(lunch(false))), line -> ACCEPT);
         assertEquals("saved", recorded.get("status"));
         assertEquals(actualParent, recorded.get("parentEventId"));
         assertTrue(recorded.get("message").toString().contains("Связь с ожиданием изменилась"));
@@ -115,21 +117,48 @@ class FactToolsTest {
         actualParent = EXPECTATION;
         loseResponse = true;
         UUID draft = draftId(tools.prepare(lunch(false)));
-        assertEquals("unknown", tools.save(draft, line -> true).get("status"));
+        assertEquals("unknown", tools.save(draft, line -> ACCEPT).get("status"));
         assertEquals(1, committed.size());
-        denyReplay = true;
+        rejection = 401;
         assertEquals("unknown", tools.save(draft, line -> fail("Approval was already given")).get("status"));
-        denyReplay = false;
+        rejection = 403;
+        assertEquals("unknown", tools.save(draft, line -> fail("Approval was already given")).get("status"));
+        rejection = 0;
         preview = null;
         var receipt = tools.save(draft, line -> fail("Approval was already given"));
         assertEquals("saved", receipt.get("status"));
         assertEquals(EXPECTATION, receipt.get("parentEventId"));
         assertEquals("Обеды", receipt.get("parentName"));
         assertEquals(1, committed.size());
-        assertEquals(3, attempts.size());
+        assertEquals(4, attempts.size());
         assertTrue(attempts.stream().allMatch(attempts.getFirst()::equals));
         assertEquals(receipt, tools.save(draft, line -> fail("Confirmed draft reopened")));
+        assertEquals(4, attempts.size());
+    }
+
+    @Test
+    void retriesUnsentFactWithItsOriginalKeyAndRetainsBusinessRejection() throws Exception {
+        UUID draft = draftId(tools.prepare(lunch(false)));
+        rejection = 401;
+        var expired = tools.save(draft, line -> ACCEPT);
+        assertEquals("not_sent", expired.get("status"));
+        assertEquals(McpText.WRITE_LOGIN_REQUIRED, expired.get("message"));
+        assertTrue(committed.isEmpty());
+        rejection = 0;
+        assertEquals("saved", tools.save(draft, line -> fail("Approval was already given")).get("status"));
+        assertEquals(2, attempts.size());
+        assertEquals(attempts.getFirst(), attempts.getLast());
+        assertEquals(1, committed.size());
+
+        UUID other = draftId(tools.prepare(lunch(true)));
+        rejection = 422;
+        var rejected = tools.save(other, line -> ACCEPT);
+        assertEquals("rejected", rejected.get("status"));
+        assertEquals(McpText.WRITE_REJECTED, rejected.get("message"));
+        rejection = 0;
+        assertEquals(rejected, tools.save(other, line -> fail("Rejected draft reopened")));
         assertEquals(3, attempts.size());
+        assertEquals(1, committed.size());
     }
 
     @Test
@@ -141,7 +170,7 @@ class FactToolsTest {
         assertTrue(prepared.get("line").toString().contains(
                 "2500.00 ₽ · 25 нояб. · Жильё · Бронь · по плану «Аренда», плановая дата 26 нояб."));
         actualParent = NOVEMBER_RENT;
-        var receipt = tools.save(draftId(prepared), line -> true);
+        var receipt = tools.save(draftId(prepared), line -> ACCEPT);
         assertEquals("saved", receipt.get("status"));
         assertEquals(NOVEMBER_RENT, receipt.get("parentEventId"));
         assertEquals("/api/v1/events/" + NOVEMBER_RENT + "/facts", attempts.getFirst().path());
@@ -152,7 +181,7 @@ class FactToolsTest {
         var wrongParent = tools.save(draftId(tools.prepare(payment(DECEMBER_RENT, PLAN_DATE.plusMonths(1), true))),
                 line -> {
                     actualParent = NOVEMBER_RENT;
-                    return true;
+                    return ACCEPT;
                 });
         assertEquals("unknown", wrongParent.get("status"));
     }
@@ -192,8 +221,8 @@ class FactToolsTest {
         // The generic JSON mapper materializes decimals as floating point. Normalize only the money field.
         body.put("factAmount", new BigDecimal(body.get("factAmount").toString()).setScale(2));
         attempts.add(new Attempt(path, key, body));
-        if (denyReplay) {
-            json(exchange, 403, Map.of());
+        if (rejection != 0) {
+            json(exchange, rejection, Map.of());
             return;
         }
         var saved = committed.computeIfAbsent(key, ignored -> new SelfinClient.FactEvent(

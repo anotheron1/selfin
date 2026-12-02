@@ -10,6 +10,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.BufferedReader;
@@ -35,6 +36,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
 class SelfinMcpStdioTest {
     private static final McpJsonMapper JSON = McpJsonDefaults.getMapper();
@@ -71,7 +73,7 @@ class SelfinMcpStdioTest {
                         {"id":"00000000-0000-0000-0000-000000000273","date":"2026-12-01",
                          "categoryId":"%s","categoryName":"Синтетическая категория","type":"EXPENSE",
                          "plannedAmount":100,"status":"PLANNED","priority":"HIGH",
-                         "description":"Синтетический план","eventKind":"PLAN"}
+                         "description":"Синтетический план","eventKind":"PLAN","linkedFactsCount":0,"onCredit":false}
                         """.formatted(CATEGORY));
             } else {
                 json(exchange, 200, "[]");
@@ -138,20 +140,113 @@ class SelfinMcpStdioTest {
     @ParameterizedTest
     @ValueSource(strings = {"save_plan", "save_fact"})
     @Timeout(15)
+    void writesOnlyAfterAffirmativeReply(String tool) throws Exception {
+        try (var mcp = new StdioMcp(baseUrl)) {
+            String draftId = mcp.prepare(tool);
+            mcp.call(3, tool, Map.of("draftId", draftId));
+            var elicitation = mcp.readRequest("elicitation/create");
+            assertEquals(0, writes.get());
+            mcp.accept(elicitation.get("id"));
+            assertSaved(mcp, tool, 3);
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"save_plan,decline,declined", "save_fact,decline,declined",
+            "save_plan,cancel,cancelled", "save_fact,cancel,cancelled"})
+    @Timeout(15)
+    void handlesDeclineAndCancelWithoutWriting(String tool, String action, String expected) throws Exception {
+        try (var mcp = new StdioMcp(baseUrl)) {
+            var args = Map.<String, Object>of("draftId", mcp.prepare(tool));
+            mcp.call(3, tool, args);
+            var elicitation = mcp.readRequest("elicitation/create");
+            // A positive checkbox cannot override an explicit decline or cancel action.
+            mcp.reply(elicitation.get("id"), action, Map.of("confirm", true));
+            assertEquals(expected, child(child(mcp.readResponse(3), "result"), "structuredContent").get("status"));
+            assertEquals(0, writes.get());
+
+            mcp.call(4, tool, args);
+            if ("cancel".equals(action)) {
+                mcp.accept(mcp.readRequest("elicitation/create").get("id"));
+                assertSaved(mcp, tool, 4);
+            } else {
+                assertEquals("declined", child(child(mcp.readResponse(4), "result"), "structuredContent").get("status"));
+                assertEquals(0, writes.get());
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"save_plan,false", "save_fact,false", "save_plan,true", "save_fact,true"})
+    @Timeout(15)
+    void refusesWritesWithoutFormCapability(String tool, boolean urlOnly) throws Exception {
+        try (var mcp = new StdioMcp(baseUrl)) {
+            var capabilities = urlOnly ? Map.of("elicitation", Map.of("url", Map.of())) : Map.of();
+            String draftId = mcp.prepare(tool, capabilities);
+            mcp.call(3, tool, Map.of("draftId", draftId));
+            assertToolError(mcp, 3, McpText.CONFIRM_UNSUPPORTED);
+            assertEquals(0, writes.get());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"save_plan", "save_fact"})
+    @Timeout(15)
+    void requiresExplicitYesAndKeepsDraftRetryable(String tool) throws Exception {
+        try (var mcp = new StdioMcp(baseUrl)) {
+            var args = Map.<String, Object>of("draftId", mcp.prepare(tool));
+            mcp.call(3, tool, args);
+            mcp.reply(mcp.readRequest("elicitation/create").get("id"), "accept", Map.of("confirm", false));
+            assertToolError(mcp, 3, McpText.CONFIRM_FAILED);
+            assertEquals(0, writes.get());
+
+            mcp.call(4, tool, args);
+            mcp.reply(mcp.readRequest("elicitation/create").get("id"), "accept", Map.of());
+            assertToolError(mcp, 4, McpText.CONFIRM_FAILED);
+            assertEquals(0, writes.get());
+
+            mcp.call(5, tool, args);
+            mcp.accept(mcp.readRequest("elicitation/create").get("id"));
+            assertSaved(mcp, tool, 5);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"save_plan", "save_fact"})
+    @Timeout(15)
     void reportsFailedElicitationWithoutWriting(String tool) throws Exception {
         try (var mcp = new StdioMcp(baseUrl)) {
             String draftId = mcp.prepare(tool);
             mcp.call(3, tool, Map.of("draftId", draftId));
             Map<String, Object> elicitation = mcp.readRequest("elicitation/create");
 
-            mcp.fail(elicitation.get("id"));
+            mcp.failElicitation(elicitation.get("id"));
 
-            Map<String, Object> result = child(mcp.readResponse(3), "result");
-            assertTrue((Boolean) result.get("isError"));
-            var content = (java.util.List<?>) result.get("content");
-            assertTrue(((String) ((Map<?, ?>) content.getFirst()).get("text")).contains("Ничего не записано"));
+            assertToolError(mcp, 3, McpText.CONFIRM_FAILED);
             assertEquals(0, writes.get());
+
+            mcp.call(4, tool, Map.of("draftId", draftId));
+            mcp.accept(mcp.readRequest("elicitation/create").get("id"));
+            assertSaved(mcp, tool, 4);
         }
+    }
+
+    private void assertSaved(StdioMcp mcp, String tool, int id) throws Exception {
+        var result = child(mcp.readResponse(id), "result");
+        assertFalse((Boolean) result.get("isError"));
+        Map<?, ?> receipt = child(result, "structuredContent");
+        if ("save_plan".equals(tool)) {
+            assertEquals("processed", receipt.get("status"));
+            receipt = (Map<?, ?>) ((List<?>) receipt.get("rows")).getFirst();
+        }
+        assertEquals("saved", receipt.get("status"), receipt::toString);
+        assertEquals(1, writes.get());
+    }
+
+    private static void assertToolError(StdioMcp mcp, int id, String message) throws Exception {
+        var result = child(mcp.readResponse(id), "result");
+        assertTrue((Boolean) result.get("isError"));
+        assertEquals(message, ((Map<?, ?>) ((List<?>) result.get("content")).getFirst()).get("text"));
     }
 
     private static void json(HttpExchange exchange, int status, String body) throws IOException {
@@ -222,9 +317,13 @@ class SelfinMcpStdioTest {
         }
 
         private Map<String, Object> initialize() throws Exception {
+            return initialize(Map.of("elicitation", Map.of("form", Map.of())));
+        }
+
+        private Map<String, Object> initialize(Map<?, ?> capabilities) throws Exception {
             send(Map.of("jsonrpc", "2.0", "id", 1, "method", "initialize", "params", Map.of(
                     "protocolVersion", "2025-11-25",
-                    "capabilities", Map.of("elicitation", Map.of("form", Map.of())),
+                    "capabilities", capabilities,
                     "clientInfo", Map.of("name", "synthetic-stdio-test", "version", "1"))));
             var initialized = child(readResponse(1), "result");
             send(Map.of("jsonrpc", "2.0", "method", "notifications/initialized"));
@@ -232,7 +331,11 @@ class SelfinMcpStdioTest {
         }
 
         private String prepare(String saveTool) throws Exception {
-            initialize();
+            return prepare(saveTool, Map.of("elicitation", Map.of("form", Map.of())));
+        }
+
+        private String prepare(String saveTool, Map<?, ?> capabilities) throws Exception {
+            initialize(capabilities);
             if ("save_plan".equals(saveTool)) {
                 call(2, "prepare_plan", Map.of("rows", new Object[]{Map.of(
                         "name", "Синтетический план", "type", "EXPENSE", "amount", "100",
@@ -251,8 +354,13 @@ class SelfinMcpStdioTest {
         }
 
         private Map<String, Object> readResponse(int id) throws Exception {
-            return read(message -> message.get("id") instanceof Number number && number.intValue() == id
-                    && (message.containsKey("result") || message.containsKey("error")));
+            return read(message -> {
+                if ("elicitation/create".equals(message.get("method"))) {
+                    fail("Unexpected confirmation request while waiting for response " + id);
+                }
+                return message.get("id") instanceof Number number && number.intValue() == id
+                        && (message.containsKey("result") || message.containsKey("error"));
+            });
         }
 
         private Map<String, Object> read(java.util.function.Predicate<Map<String, Object>> expected) throws Exception {
@@ -273,11 +381,15 @@ class SelfinMcpStdioTest {
         }
 
         private void accept(Object id) throws IOException {
-            send(Map.of("jsonrpc", "2.0", "id", id, "result", Map.of(
-                    "action", "accept", "content", Map.of("confirm", true))));
+            reply(id, "accept", Map.of("confirm", true));
         }
 
-        private void fail(Object id) throws IOException {
+        private void reply(Object id, String action, Map<String, Object> content) throws IOException {
+            send(Map.of("jsonrpc", "2.0", "id", id, "result", Map.of(
+                    "action", action, "content", content)));
+        }
+
+        private void failElicitation(Object id) throws IOException {
             send(Map.of("jsonrpc", "2.0", "id", id, "error", Map.of(
                     "code", -32603, "message", "synthetic elicitation failure")));
         }

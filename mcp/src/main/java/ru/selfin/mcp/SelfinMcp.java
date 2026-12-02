@@ -151,6 +151,8 @@ public final class SelfinMcp {
                     .addTextContent(McpJsonDefaults.getMapper().writeValueAsString(forecast))
                     .isError(false)
                     .build();
+        } catch (SelfinClient.LoginException exception) {
+            return error(LOGIN_REQUIRED);
         } catch (SelfinClient.ApiException exception) {
             if (exception.accessDenied()) {
                 return error(ACCESS_DENIED);
@@ -173,7 +175,9 @@ public final class SelfinMcp {
                 .build();
     }
 
-    private static boolean confirm(McpSyncServerExchange exchange, String title, List<String> lines) {
+    enum Decision { ACCEPT, DECLINE, CANCEL }
+
+    private static Decision confirm(McpSyncServerExchange exchange, String title, List<String> lines) {
         var capabilities = exchange.getClientCapabilities();
         var elicitation = capabilities == null ? null : capabilities.elicitation();
         if (elicitation == null || (elicitation.form() == null && elicitation.url() != null)) {
@@ -185,11 +189,21 @@ public final class SelfinMcp {
             response = exchange.createElicitation(
                     McpSchema.ElicitFormRequest.builder(message, CONFIRMATION_SCHEMA).build());
         } catch (RuntimeException exception) {
-            throw new IllegalArgumentException(
-                    CONFIRM_FAILED);
+            throw new IllegalArgumentException(CONFIRM_FAILED);
         }
-        return response != null && response.action() == McpSchema.ElicitResult.Action.ACCEPT
-                && response.content() != null && Boolean.TRUE.equals(response.content().get("confirm"));
+        if (response == null || response.action() == null) {
+            throw new IllegalArgumentException(CONFIRM_FAILED);
+        }
+        return switch (response.action()) {
+            case DECLINE -> Decision.DECLINE;
+            case CANCEL -> Decision.CANCEL;
+            case ACCEPT -> {
+                if (response.content() == null || !Boolean.TRUE.equals(response.content().get("confirm"))) {
+                    throw new IllegalArgumentException(CONFIRM_FAILED);
+                }
+                yield Decision.ACCEPT;
+            }
+        };
     }
 
     private static <T> T arguments(McpSchema.CallToolRequest request, Class<T> type) {
@@ -215,10 +229,12 @@ public final class SelfinMcp {
                     .build();
         } catch (IllegalArgumentException exception) {
             return error(exception.getMessage());
+        } catch (SelfinClient.LoginException exception) {
+            return error(LOGIN_REQUIRED);
         } catch (SelfinClient.ApiException exception) {
             return error(exception.accessDenied()
                     ? ACCESS_DENIED
-                    : API_REJECTED + exception.status() + ").");
+                    : API_REJECTED);
         } catch (IOException exception) {
             return error(API_FAILED);
         } catch (InterruptedException exception) {

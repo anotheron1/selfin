@@ -26,7 +26,7 @@ public interface RecurringRuleRepository extends JpaRepository<RecurringRule, UU
                 r.id, r.category.id, r.eventType, r.plannedAmount, r.priority, r.description, r.frequency,
                 r.dayOfMonth, r.monthOfYear, r.startDate,
                 (SELECT max(e.date) FROM FinancialEvent e
-                 WHERE e.recurringRule.id = r.id AND e.deleted = false AND e.status = 'PLANNED')
+                 WHERE e.recurringRule.id = r.id AND e.deleted = false AND e.status IN ('PLANNED', 'EXECUTED'))
             )
             FROM RecurringRule r
             WHERE r.deleted = false AND r.endDate IS NULL AND r.eventType IN ('EXPENSE', 'INCOME')
