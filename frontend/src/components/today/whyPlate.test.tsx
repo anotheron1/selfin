@@ -122,6 +122,15 @@ describe('WhyPlate — «Из чего число»', () => {
         expect(html).not.toContain('data-bar="free"');
     });
 
+    it('при нехватке показывает оговорку, если со вклада получится ровно ноль', () => {
+        const shortage = { pocket: -1600, minPoint: { date: '2026-11-24', balance: -1600, drivenBy: null } };
+        const html = render(stand({ ...shortage, pocketWithDeposits: 0 }), { initialOpen: true });
+        expect(html).toMatch(/data-row="Если распечатать вклад".*?0 ₽/);
+        expect(html).toContain('столько будет свободно, если снять вклад');
+        const noDeposits = render(stand({ ...shortage, pocketWithDeposits: null }), { initialOpen: true });
+        expect(rows(noDeposits)).not.toContain('Если распечатать вклад');
+    });
+
     it('на 1440 раскрыто сразу, «Кроме этого» — своей колонкой', () => {
         const html = renderToStaticMarkup(<WhyPlate data={stand()} size="wide" onNz={() => {}} onReanchor={() => {}} overdue={noop} />);
         expect(html).toContain('aria-expanded="true"');

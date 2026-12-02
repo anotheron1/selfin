@@ -103,7 +103,7 @@ final class MonthPlanContext {
                 ? event.linkedFactsAmount() != null && event.linkedFactsAmount().compareTo(event.plannedAmount()) >= 0
                 : event.factAmount() != null || "EXECUTED".equals(event.status());
         view.put("settled", settled);
-        view.put("character", CHARACTERS.get(event.priority()));
+        PlanTools.addCharacter(view, event.priority());
         view.put("linkedFactsCount", event.linkedFactsCount());
         if (event.linkedFactsAmount() != null) {
             view.put("linkedFactsAmount", event.linkedFactsAmount().toPlainString());

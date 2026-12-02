@@ -20,7 +20,6 @@ final class PocketView {
         boolean gap = minimum.balance().signum() < 0;
         boolean hasBuffer = p.buffer().signum() > 0;
         boolean useBuffer = !gap && hasBuffer;
-        boolean drawsFromBuffer = useBuffer && minimum.balance().compareTo(p.buffer()) < 0;
         boolean today = !p.trajectory().isEmpty() && minimum.date().equals(p.trajectory().getFirst().date());
         String day = dayMonth(minimum.date());
         String when = today ? TODAY_WORD : day;
@@ -94,15 +93,13 @@ final class PocketView {
             }
         }
 
-        String label = gap ? SHORTFALL : drawsFromBuffer ? FROM_BUFFER : FREE_MONEY;
-        BigDecimal amount = gap ? minimum.balance().negate()
-                : drawsFromBuffer ? p.buffer().subtract(minimum.balance()) : p.pocket();
+        if (p.pocketWithDeposits() != null) {
+            caveats.add(row("caveat", WITH_DEPOSITS, p.pocketWithDeposits(), false, WITH_DEPOSITS_NOTE));
+        }
         String note = useBuffer ? null : LOWEST_BALANCE_RESULT.formatted(today ? TODAY_DATE.formatted(day) : day);
-        Row result = row("result", label, amount, false, note);
 
         Map<String, Object> summary = new LinkedHashMap<>();
-        summary.put("result", result);
-        summary.put("free_text", label + " " + result.displayAmount());
+        addResult(summary, p.pocket(), p.buffer(), minimum.balance(), note);
         summary.put("currency", "RUB");
         summary.put("horizon", Map.of(
                 "endDate", p.horizon().endDate().toString(),
@@ -118,6 +115,21 @@ final class PocketView {
         summary.put("breakdown", calc);
         summary.put("caveats", caveats);
         return summary;
+    }
+
+    // Same state and amount as pocketResult in gapMode.ts. A cash shortage takes precedence over НЗ.
+    static void addResult(Map<String, Object> summary, BigDecimal pocket, BigDecimal buffer, BigDecimal minimum,
+                          String note) {
+        Row result;
+        if (minimum.signum() < 0) {
+            result = row("result", SHORTFALL, minimum.negate(), false, note);
+        } else if (minimum.compareTo(buffer) < 0) {
+            result = row("result", FROM_BUFFER, buffer.subtract(minimum), false, note);
+        } else {
+            result = row("result", FREE_MONEY, pocket, false, note);
+        }
+        summary.put("result", result);
+        summary.put("free_text", result.label() + " " + result.displayAmount());
     }
 
     private static String namesOf(List<Upcoming> items) {

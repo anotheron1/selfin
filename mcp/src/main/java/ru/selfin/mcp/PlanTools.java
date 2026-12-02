@@ -56,8 +56,7 @@ final class PlanTools {
         var categories = selfin.categories().stream()
                 .filter(PlanTools::planCategory)
                 .filter(c -> type == null || type.equals(c.type()))
-                .map(c -> Map.of("id", c.id(), "name", c.name(), "type", c.type(),
-                        "character", CHARACTERS.get(c.priority())))
+                .map(PlanTools::categoryView)
                 .toList();
         var existing = selfin.events(query.month().atDay(1), query.month().atEndOfMonth()).stream()
                 .filter(e -> currentPlan(e, type) && hasName(e, name))
@@ -92,6 +91,20 @@ final class PlanTools {
                 "facts", priorFacts.stream().map(PlanTools::eventView).toList(),
                 "factsTruncated", facts.total() > facts.rows().size()));
         return context;
+    }
+
+    private static Map<String, Object> categoryView(Category category) {
+        var view = new LinkedHashMap<>(Map.<String, Object>of(
+                "id", category.id(), "name", category.name(), "type", category.type()));
+        addCharacter(view, category.priority());
+        return view;
+    }
+
+    static void addCharacter(Map<String, Object> view, String priority) {
+        String label = priority == null ? null : CHARACTERS.get(priority);
+        if (label != null) {
+            view.put("character", label);
+        }
     }
 
     Map<String, Object> monthContext(MonthPlanContext.Query query) throws IOException, InterruptedException {

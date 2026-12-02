@@ -44,12 +44,12 @@ class SelfinMcpStdioTest {
     private final AtomicInteger writes = new AtomicInteger();
     private HttpServer selfin;
     private String baseUrl;
+    private volatile String pocketResponse = "{\"trajectory\":[{\"date\":\"2026-11-30\"}]}";
 
     @BeforeEach
     void startSelfinFixture() throws IOException {
         selfin = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        selfin.createContext("/api/v1/pocket", exchange -> json(exchange, 200,
-                "{\"trajectory\":[{\"date\":\"2026-11-30\"}]}"));
+        selfin.createContext("/api/v1/pocket", exchange -> json(exchange, 200, pocketResponse));
         selfin.createContext("/api/v1/categories", exchange -> json(exchange, 200, """
                 [{"id":"%s","name":"Синтетическая категория","type":"EXPENSE",
                   "priority":"HIGH","systemKind":null}]
@@ -89,6 +89,8 @@ class SelfinMcpStdioTest {
     @Test
     @Timeout(15)
     void publishesProductInstructionsAndToolCatalog() throws Exception {
+        var forecast = SelfinMcpTest.pocketFixtures().getFirst();
+        pocketResponse = JSON.writeValueAsString(forecast.response());
         try (var mcp = new StdioMcp(baseUrl)) {
             var initialized = mcp.initialize();
             assertEquals(McpText.INSTRUCTIONS, initialized.get("instructions"));
@@ -100,6 +102,17 @@ class SelfinMcpStdioTest {
                 var expected = JSON.readValue(snapshot.readAllBytes(), new TypeRef<List<Map<String, Object>>>() {});
                 assertEquals(expected, tools);
             }
+
+            mcp.call(3, "get_available_money", Map.of());
+            var result = child(mcp.readResponse(3), "result");
+            assertEquals(false, result.get("isError"));
+            var data = child(result, "structuredContent");
+            var total = child(data, "result");
+            assertEquals("Свободно", total.get("label"));
+            assertEquals("17000", total.get("amount"));
+            assertEquals("17\u00a0000\u00a0₽", total.get("displayAmount"));
+            String text = (String) ((Map<?, ?>) ((List<?>) result.get("content")).getFirst()).get("text");
+            assertEquals(JSON.readValue(text, new TypeRef<Map<String, Object>>() {}), data);
         }
     }
 

@@ -88,7 +88,8 @@ final class ExpensePreview {
     }
 
     private static boolean usable(SandboxPocket pocket, LocalDate today) {
-        return pocket != null && pocket.pocket() != null && pocket.horizon() != null
+        return pocket != null && pocket.pocket() != null && pocket.buffer() != null && pocket.horizon() != null
+                && pocket.minPoint() != null && pocket.minPoint().date() != null && pocket.minPoint().balance() != null
                 && pocket.planHasExpectations() != null && pocket.trajectory() != null && !pocket.trajectory().isEmpty()
                 && pocket.trajectory().getFirst() != null && today.equals(pocket.trajectory().getFirst().date());
     }
@@ -98,9 +99,8 @@ final class ExpensePreview {
         summary.put("available", pocket.pocket().toPlainString());
         summary.put("planHasExpectations", pocket.planHasExpectations());
         var min = pocket.minPoint();
-        if (min != null && min.date() != null && min.balance() != null) {
-            summary.put("minimum", Map.of("date", min.date(), "balance", min.balance().toPlainString()));
-        }
+        summary.put("minimum", Map.of("date", min.date(), "balance", min.balance().toPlainString()));
+        PocketView.addResult(summary, pocket.pocket(), pocket.buffer(), min.balance(), null);
         return summary;
     }
 

@@ -219,7 +219,7 @@ final class SelfinClient {
 
     record SandboxForecast(SandboxPocket baseline, SandboxPocket fitted) {}
 
-    record SandboxPocket(BigDecimal pocket, Horizon horizon, LocalDate checkpointDate,
+    record SandboxPocket(BigDecimal pocket, BigDecimal buffer, Horizon horizon, LocalDate checkpointDate,
                          Boolean planHasExpectations, Minimum minPoint, List<SandboxDay> trajectory) {}
 
     record Minimum(LocalDate date, BigDecimal balance) {}
@@ -232,7 +232,8 @@ final class SelfinClient {
 
     record Pocket(BigDecimal pocket, BigDecimal buffer, LocalDate checkpointDate, Horizon horizon,
                   Boolean planHasExpectations, Minimum minPoint, Minimum minPointWithForecast,
-                  BigDecimal pocketWithForecast, List<BreakdownLine> breakdown, List<TrajectoryDate> trajectory,
+                  BigDecimal pocketWithForecast, BigDecimal pocketWithDeposits,
+                  List<BreakdownLine> breakdown, List<TrajectoryDate> trajectory,
                   List<Upcoming> upcoming) {
         Pocket {
             Objects.requireNonNull(pocket);

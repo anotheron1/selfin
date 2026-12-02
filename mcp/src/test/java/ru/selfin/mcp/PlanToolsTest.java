@@ -6,6 +6,9 @@ import io.modelcontextprotocol.json.McpJsonDefaults;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.math.BigDecimal;
@@ -114,6 +117,32 @@ class PlanToolsTest {
         assertEquals("declined", outcome.get("status"));
         assertEquals(outcome, tools.save(draft, lines -> fail("Declined draft prompted again")));
         assertTrue(posted.isEmpty());
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = "FUTURE_PRIORITY")
+    void omitsMissingOrUnknownCharacterInBothContexts(String priority) throws Exception {
+        defaultCharacter = priority;
+        var month = YearMonth.of(2026, 12);
+        var planId = UUID.randomUUID();
+        existing.add(new SelfinClient.PlanEvent(planId, DECEMBER_12, EXPENSE, "Связь", "EXPENSE",
+                new BigDecimal("1500"), null, "PLANNED", priority, "Интернет", "PLAN",
+                null, null, null, null, null, null, null, 0, null, false));
+
+        var context = tools.context(new PlanTools.ContextQuery("Интернет", "EXPENSE", month, false));
+        var categories = (List<?>) context.get("categories");
+        var category = categories.stream().map(row -> (Map<?, ?>) row)
+                .filter(row -> EXPENSE.equals(row.get("id"))).findFirst().orElseThrow();
+        assertFalse(category.containsKey("character"));
+        assertTrue(categories.stream().map(row -> (Map<?, ?>) row)
+                .anyMatch(row -> AUTO.equals(row.get("id")) && "Ожидание".equals(row.get("character"))));
+
+        var plan = (List<?>) tools.monthContext(new MonthPlanContext.Query(month, "plan", null, null, EXPENSE))
+                .get("plan");
+        var row = (Map<?, ?>) plan.getFirst();
+        assertEquals(planId, row.get("id"));
+        assertFalse(row.containsKey("character"));
     }
 
     @Test

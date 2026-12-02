@@ -11,6 +11,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import java.io.IOException;
@@ -19,6 +20,7 @@ import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -95,6 +97,21 @@ class SelfinMcpTest {
         try (var resource = Objects.requireNonNull(SelfinMcpTest.class.getResourceAsStream("/pocket-views.json"))) {
             return JSON.readValue(resource.readAllBytes(), new TypeRef<>() {});
         }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"117000.49, 117\u00a0000\u00a0₽", "0, 0\u00a0₽"})
+    void appendsTheDepositCaveatEvenWhenItsAmountIsZero(String amount, String display) throws IOException {
+        var forecast = new LinkedHashMap<>(pocketFixtures().get(1).response());
+        forecast.put("pocketWithDeposits", new BigDecimal(amount));
+        body = JSON.writeValueAsString(forecast);
+
+        var result = call(Map.of());
+
+        assertEquals(Boolean.FALSE, result.isError());
+        var caveats = (List<?>) ((Map<?, ?>) result.structuredContent()).get("caveats");
+        assertEquals(new PocketView.Row("caveat", "Если распечатать вклад", amount, display,
+                "столько будет свободно, если снять вклад"), caveats.getLast());
     }
 
     private static void assertAppRows(Object expected, Object actual) {
