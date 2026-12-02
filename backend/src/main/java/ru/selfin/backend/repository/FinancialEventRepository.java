@@ -383,13 +383,12 @@ public interface FinancialEventRepository extends JpaRepository<FinancialEvent, 
 
     /**
      * Цели с плановыми переводами не раньше {@code from} (срез 6, п. 3, ANO-207): у них взносы — эти переводы,
-     * и шаг 2а сборки «Свободно» своих не добавляет.
+     * и шаг 2а сборки «Свободно» своих не добавляет. Запланирован только план: факт всегда исполнен.
      */
     @Query("SELECT DISTINCT e.targetFundId FROM FinancialEvent e " +
            "WHERE e.type = ru.selfin.backend.model.enums.EventType.FUND_TRANSFER " +
-           "  AND e.eventKind = ru.selfin.backend.model.EventKind.PLAN " +
            "  AND e.status = ru.selfin.backend.model.enums.EventStatus.PLANNED " +
-           "  AND e.deleted = false AND e.targetFundId IS NOT NULL AND e.date >= :from")
+           "  AND e.deleted = false AND e.date >= :from")
     Set<UUID> findFundIdsWithPlannedTransfersFrom(@Param("from") LocalDate from);
 
     /** Первое живое событие правила в статусе {@code status} не раньше {@code from} — откуда снимать серию. */

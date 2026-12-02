@@ -29,6 +29,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -104,8 +105,8 @@ class GoalContributionsIT {
     }
 
     private void edit(String id, String amount, LocalDate date, Boolean contributions) throws Exception {
-        var body = new java.util.HashMap<String, Object>(Map.of("name", "Отпуск", "targetAmount", new BigDecimal(amount),
-                "targetDate", date.toString()));
+        var body = new java.util.HashMap<String, Object>(Map.of("name", "Отпуск", "targetAmount", new BigDecimal(amount)));
+        if (date != null) body.put("targetDate", date.toString());
         if (contributions != null) body.put("contributions", contributions);
         mvc.perform(put("/api/v1/funds/" + id).contentType(MediaType.APPLICATION_JSON).content(om.writeValueAsString(body)))
                 .andExpect(status().isOk());
@@ -140,15 +141,18 @@ class GoalContributionsIT {
             + "строка листа — те же числа")
     void create_schedulesSeriesToTarget() throws Exception {
         salaryOn25th();
+        // 64 000,01 на 7 или 8 взносов поровну не делится: последний всегда добирает копейки.
         JsonNode preview = json(mvc.perform(get("/api/v1/funds/contributions/preview")
-                .param("amount", "64000").param("targetDate", target.toString())).andExpect(status().isOk()));
+                .param("amount", "64000.01").param("targetDate", target.toString())).andExpect(status().isOk()));
 
-        String id = goal("64000", target, true);
+        String id = goal("64000.01", target, true);
 
         List<Map<String, Object>> rows = contributions(id);
         List<LocalDate> expected = the25ths(target);
         assertThat(dates(rows)).isEqualTo(expected);
-        assertThat(sum(rows)).isEqualByComparingTo("64000");
+        assertThat(sum(rows)).isEqualByComparingTo("64000.01");
+        assertThat((BigDecimal) rows.get(rows.size() - 1).get("amount")).as("копейки — у последнего")
+                .isEqualByComparingTo(preview.get("lastAmount").decimalValue());
         assertThat(rows).extracting(r -> r.get("rule")).as("одна серия").containsOnly(rows.get(0).get("rule"));
         assertThat(jdbc.queryForObject("SELECT event_type FROM recurring_rule WHERE id = ?::uuid", String.class,
                 rows.get(0).get("rule"))).isEqualTo("FUND_TRANSFER");
@@ -157,6 +161,22 @@ class GoalContributionsIT {
         assertThat(preview.get("onIncomeDay").asBoolean()).isTrue();
         assertThat(preview.get("last").asText()).isEqualTo(expected.get(expected.size() - 1).toString());
         assertThat(preview.get("monthly").decimalValue()).isEqualByComparingTo((BigDecimal) rows.get(0).get("amount"));
+    }
+
+    @Test
+    @DisplayName("строка листа новой цели на счёте: накопленное на счёте — в счёт цели")
+    void preview_onAccount_countsAccountBalance() throws Exception {
+        salaryOn25th();
+        String deposit = json(mvc.perform(post("/api/v1/accounts").contentType(MediaType.APPLICATION_JSON).content("""
+                        {"name":"Вклад","purpose":"SAVINGS","balance":100000}"""))
+                .andExpect(status().isCreated())).get("id").asText();
+
+        JsonNode onAccount = json(mvc.perform(get("/api/v1/funds/contributions/preview").param("amount", "164000")
+                .param("targetDate", target.toString()).param("accountId", deposit)).andExpect(status().isOk()));
+        JsonNode plain = json(mvc.perform(get("/api/v1/funds/contributions/preview").param("amount", "64000")
+                .param("targetDate", target.toString())).andExpect(status().isOk()));
+
+        assertThat(onAccount.get("monthly").decimalValue()).isEqualByComparingTo(plain.get("monthly").decimalValue());
     }
 
     @Test
@@ -175,6 +195,22 @@ class GoalContributionsIT {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.count").value(the25ths(target).size()));
         assertThat(dates(contributions(dated))).isEqualTo(the25ths(target));
+    }
+
+    @Test
+    @DisplayName("п. 2: копить нечего — накоплено всё — «Поставить взносы» отвечает «0 взносов», серии нет")
+    void nothingLeft_noSeries() throws Exception {
+        salaryOn25th();
+        String id = goal("1000", target, null);
+        mvc.perform(post("/api/v1/funds/" + id + "/transfer").header("Idempotency-Key", UUID.randomUUID())
+                        .contentType(MediaType.APPLICATION_JSON).content("""
+                                {"amount":1000}"""))
+                .andExpect(status().isOk());
+
+        mvc.perform(post("/api/v1/funds/" + id + "/contributions"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.count").value(0));
+        assertThat(contributions(id)).isEmpty();
     }
 
     @Test
@@ -203,8 +239,13 @@ class GoalContributionsIT {
         pay((String) first.get("id"), (BigDecimal) first.get("amount"));
         BigDecimal paid = (BigDecimal) first.get("amount");
 
+        JsonNode preview = json(mvc.perform(get("/api/v1/funds/contributions/preview").param("amount", "80000")
+                .param("targetDate", target.toString()).param("fundId", id)).andExpect(status().isOk()));
         edit(id, "80000", target, null);
         List<Map<String, Object>> afterAmount = contributions(id);
+        assertThat(preview.get("count").asInt()).as("строка листа правки — взносы вперёд, без внесённого")
+                .isEqualTo(afterAmount.size() - 1);
+        assertThat(preview.get("monthly").decimalValue()).isEqualByComparingTo((BigDecimal) afterAmount.get(1).get("amount"));
         assertThat(afterAmount.get(0).get("id")).as("внесённый на месте").isEqualTo(first.get("id"));
         List<Map<String, Object>> ahead = afterAmount.subList(1, afterAmount.size());
         assertThat(dates(ahead)).isEqualTo(the25ths(target).subList(1, the25ths(target).size()));
@@ -216,6 +257,17 @@ class GoalContributionsIT {
         assertThat(afterDate.get(0).get("id")).isEqualTo(first.get("id"));
         assertThat(dates(afterDate.subList(1, afterDate.size()))).isEqualTo(the25ths(later).subList(1, the25ths(later).size()));
         assertThat(sum(afterDate.subList(1, afterDate.size()))).isEqualByComparingTo(new BigDecimal("80000").subtract(paid));
+
+        edit(id, "80000", later, null);
+        assertThat(contributions(id)).as("сумма и срок те же — взносы не переставлены")
+                .extracting(r -> r.get("id")).isEqualTo(afterDate.stream().map(r -> r.get("id")).toList());
+
+        edit(id, "80000", null, null);
+        assertThat(contributions(id)).extracting(r -> r.get("id")).as("срок сняли — взносы к прежнему сняты")
+                .containsExactly(first.get("id"));
+
+        edit(id, "80000", later, true);
+        assertThat(contributions(id)).hasSize(afterDate.size());
 
         edit(id, "80000", later, false);
         assertThat(contributions(id)).extracting(r -> r.get("id")).as("остался только внесённый")
@@ -253,6 +305,40 @@ class GoalContributionsIT {
         assertThat(sum(contributions(id))).isEqualByComparingTo("64000");
         assertThat(pocketSixMonths()).as("переводы вместо шага 2а, не вдобавок")
                 .isEqualByComparingTo(p0.subtract(new BigDecimal("64000")));
+
+        // Внесли первый заранее и выключили взносы: остаток снова держит шаг 2а. Внесённый, снятые и прошедшая
+        // плановая строка его не выключают — держит только незаплаченный перевод впереди.
+        Map<String, Object> first = contributions(id).get(0);
+        pay((String) first.get("id"), (BigDecimal) first.get("amount"));
+        edit(id, "64000", soon, false);
+        mvc.perform(post("/api/v1/events").header("Idempotency-Key", UUID.randomUUID())
+                        .contentType(MediaType.APPLICATION_JSON).content("""
+                                {"date":"%s","type":"FUND_TRANSFER","plannedAmount":1000,"priority":"MEDIUM",
+                                 "targetFundId":"%s"}""".formatted(today.minusDays(1), id)))
+                .andExpect(status().isOk());
+        assertThat(pocketSixMonths()).as("шаг 2а снова держит остаток")
+                .isEqualByComparingTo(p0.subtract(new BigDecimal("64000")));
+    }
+
+    @Test
+    @DisplayName("решённая цель вернулась в обсуждение — взносов вперёд нет; правка суммы в «Что с капиталом» их пересчитывает")
+    void wishlistPaths() throws Exception {
+        salaryOn25th();
+        String fixed = goal("64000", target, null);
+        jdbc.update("UPDATE target_funds SET wishlist_status = 'FIXED' WHERE id = ?::uuid", fixed);
+        mvc.perform(post("/api/v1/funds/" + fixed + "/contributions")).andExpect(status().isOk());
+
+        mvc.perform(patch("/api/v1/funds/" + fixed + "/wishlist-params").contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"targetAmount":70000}"""))
+                .andExpect(status().is2xxSuccessful());
+        assertThat(sum(contributions(fixed))).isEqualByComparingTo("70000");
+
+        mvc.perform(patch("/api/v1/funds/" + fixed + "/wishlist-status").contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"status":"OPEN","deleteArtifactRequested":false}"""))
+                .andExpect(status().is2xxSuccessful());
+        assertThat(contributions(fixed)).isEmpty();
     }
 
     @Test
