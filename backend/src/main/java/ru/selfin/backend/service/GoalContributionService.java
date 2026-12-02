@@ -24,6 +24,7 @@ import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -87,10 +88,13 @@ public class GoalContributionService {
         return c;
     }
 
-    /** Снимает взносы вперёд — после последнего внесённого; внесённые и прошедшие остаются. Без взносов — ничего. */
+    /**
+     * Снимает все незаплаченные взносы с сегодняшнего дня, и внесённый частью тоже: его факт остаётся, недоплата больше
+     * не держится. Внесённые и прошедшие остаются. Без взносов — ничего.
+     */
     @Transactional
     public void unschedule(UUID fundId) {
-        unscheduleFrom(fundId, resumeFrom(fundId));
+        unscheduleFrom(fundId, LocalDate.now(clock));
     }
 
     /** У цели стоят взносы вперёд: незаплаченный не раньше сегодняшнего дня. */
@@ -121,13 +125,31 @@ public class GoalContributionService {
         }
     }
 
-    /** Остаток цели — сумма без накопленного — на дни дохода с {@code from} до срока. */
+    /**
+     * Остаток цели — сумма без накопленного и без того, что уже держат остающиеся плановые переводы в неё, — на дни
+     * дохода с {@code from} до срока.
+     */
     private SandboxLayout.GoalContributions layout(BigDecimal amount, LocalDate target, TargetFund holder, LocalDate from) {
-        BigDecimal remaining = amount.subtract(accountBalanceService.fundBalanceAt(holder, LocalDate.now(clock)));
+        BigDecimal remaining = amount.subtract(accountBalanceService.fundBalanceAt(holder, LocalDate.now(clock)))
+                .subtract(heldAhead(holder.getId(), from));
         // Доходы — той же выборкой, что шаг 2а сборки «Свободно»: откладывают с зарплаты (ANO-35).
         List<LocalDate> incomes = eventRepository.findPlannedIncomeDates(from.minusDays(1), target,
                 categoryRepository.existsByPrimaryIncomeTrueAndDeletedFalse(), Pageable.unpaged());
         return SandboxLayout.goalContributions(remaining, target, from, incomes);
+    }
+
+    /**
+     * Недоплата плановых переводов в цель, что остаются в плане (ревью #270): взнос, внесённый частью, и незаплаченный
+     * перед внесённым заранее. Она уже держится — новые взносы её не повторяют.
+     */
+    private BigDecimal heldAhead(UUID fundId, LocalDate from) {
+        if (fundId == null) return BigDecimal.ZERO;
+        List<FinancialEvent> kept = eventRepository.findPlannedTransfersKept(fundId, LocalDate.now(clock), from);
+        if (kept.isEmpty()) return BigDecimal.ZERO;
+        Map<UUID, BigDecimal> settled = PlanRemainder.settledByAggregates(
+                eventRepository.findFactAggregatesByPlanIds(kept.stream().map(FinancialEvent::getId).toList()));
+        return kept.stream().map(e -> PlanRemainder.of(e.getPlannedAmount(), settled.get(e.getId())))
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
     }
 
     private void unscheduleFrom(UUID fundId, LocalDate from) {

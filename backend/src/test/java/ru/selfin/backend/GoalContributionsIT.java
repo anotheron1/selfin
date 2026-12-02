@@ -395,6 +395,112 @@ class GoalContributionsIT {
         assertThat(contributions(id)).isEmpty();
     }
 
+    @Test
+    @DisplayName("ревью #270: выключили взносы — сняты все незаплаченные с сегодня: и внесённый частью, и стоящий перед "
+            + "внесённым заранее")
+    void unschedule_dropsEveryUnpaidAhead() throws Exception {
+        salaryOn25th();
+        String id = goal("64000", target, true);
+        List<Map<String, Object>> rows = contributions(id);
+        pay((String) rows.get(0).get("id"), new BigDecimal("1000"));
+        pay((String) rows.get(2).get("id"), (BigDecimal) rows.get(2).get("amount"));
+
+        edit(id, "64000", target, false);
+
+        assertThat(contributions(id)).extracting(r -> r.get("id")).as("остался только внесённый целиком")
+                .containsExactly(rows.get(2).get("id"));
+    }
+
+    @Test
+    @DisplayName("ревью #270: пересчёт после взноса частью — недоплата строки, плановый перевод впереди и новые взносы "
+            + "вместе равны цели без накопленного; прошедший незаплаченный перевод не в счёт")
+    void recompute_afterPartPayment_holdsRemainderOnce() throws Exception {
+        salaryOn25th();
+        String id = goal("64000", target, true);
+        Map<String, Object> first = contributions(id).get(0);
+        pay((String) first.get("id"), new BigDecimal("4000"));
+        for (LocalDate d : List.of(today.minusDays(1), target.plusMonths(1))) {
+            mvc.perform(post("/api/v1/events").header("Idempotency-Key", UUID.randomUUID())
+                            .contentType(MediaType.APPLICATION_JSON).content("""
+                                    {"date":"%s","type":"FUND_TRANSFER","plannedAmount":2000,"priority":"MEDIUM",
+                                     "targetFundId":"%s"}""".formatted(d, id)))
+                    .andExpect(status().isOk());
+        }
+
+        edit(id, "64000", target.plusMonths(2), null);
+
+        List<Map<String, Object>> rows = contributions(id);
+        assertThat(rows).extracting(r -> r.get("id")).as("внесённый частью на месте").contains(first.get("id"));
+        List<Map<String, Object>> series = rows.stream()
+                .filter(r -> r.get("rule") != null && !r.get("id").equals(first.get("id"))).toList();
+        BigDecimal stillHeld = ((BigDecimal) first.get("amount")).subtract(new BigDecimal("4000"));
+        assertThat(sum(series)).isEqualByComparingTo(new BigDecimal("64000").subtract(new BigDecimal("4000"))
+                .subtract(stillHeld).subtract(new BigDecimal("2000")));
+    }
+
+    @Test
+    @DisplayName("ревью #270: примерка видит взносы решённой цели — её можно исключить, и «Свободно» без неё выше на её взносы")
+    void sandbox_excludesGoalContributions() throws Exception {
+        BigDecimal p0 = pocketSixMonths();
+        String id = goal("64000", today.plusMonths(3), null);
+        jdbc.update("UPDATE target_funds SET wishlist_status = 'FIXED' WHERE id = ?::uuid", id);
+        mvc.perform(post("/api/v1/funds/" + id + "/contributions")).andExpect(status().isOk());
+
+        JsonNode r = json(mvc.perform(post("/api/v1/pocket/sandbox").contentType(MediaType.APPLICATION_JSON).content("""
+                        {"scope":"MONTHS:6","tryOn":[],"exclude":[{"type":"FUND","id":"%s"}]}""".formatted(id)))
+                .andExpect(status().isOk()));
+
+        assertThat(r.get("baseline").get("pocket").decimalValue()).isEqualByComparingTo(p0.subtract(new BigDecimal("64000")));
+        assertThat(r.get("fitted").get("pocket").decimalValue()).isEqualByComparingTo(p0);
+    }
+
+    @Test
+    @DisplayName("ревью #270: «Зафиксировать» из примерки с другой суммой — взносы пересчитаны")
+    void sandboxFix_recomputesContributions() throws Exception {
+        salaryOn25th();
+        String id = goal("64000", target, null);
+        jdbc.update("UPDATE target_funds SET wishlist_status = 'FIXED' WHERE id = ?::uuid", id);
+        mvc.perform(post("/api/v1/funds/" + id + "/contributions")).andExpect(status().isOk());
+
+        mvc.perform(post("/api/v1/wishlist/items/" + id + "/fix").contentType(MediaType.APPLICATION_JSON).content("""
+                        {"sourceKind":"SAVINGS","amount":70000,"date":"%s","stretchMonths":0}""".formatted(target)))
+                .andExpect(status().isOk());
+
+        assertThat(sum(contributions(id))).isEqualByComparingTo("70000");
+    }
+
+    @Test
+    @DisplayName("ревью #270: цель стала кредитом — взносы сняты, и графиком кредита серия перевода не стала")
+    void toCredit_dropsContributions() throws Exception {
+        salaryOn25th();
+        String id = goal("64000", target, true);
+
+        mvc.perform(put("/api/v1/funds/" + id).contentType(MediaType.APPLICATION_JSON).content("""
+                        {"name":"Отпуск","targetAmount":64000,"targetDate":"%s","purchaseType":"CREDIT",
+                         "creditRate":12,"creditTermMonths":12}""".formatted(target)))
+                .andExpect(status().isOk());
+
+        assertThat(contributions(id)).isEmpty();
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM financial_events
+                WHERE target_fund_id = ?::uuid AND event_kind = 'PLAN' AND status = 'PLANNED' AND NOT is_deleted""",
+                Integer.class, id)).as("графика кредита нет").isZero();
+    }
+
+    @Test
+    @DisplayName("ревью #270: удалили цель с взносами, деньги вернули — у удалённой цели на ней ноль, а не прежнее")
+    void deleteWithReturn_keepsZeroBalance() throws Exception {
+        salaryOn25th();
+        String id = goal("64000", target, true);
+        Map<String, Object> first = contributions(id).get(0);
+        pay((String) first.get("id"), (BigDecimal) first.get("amount"));
+
+        mvc.perform(delete("/api/v1/funds/" + id).param("money", "RETURN")).andExpect(status().isNoContent());
+
+        assertThat(jdbc.queryForObject("SELECT current_balance FROM target_funds WHERE id = ?::uuid", BigDecimal.class, id))
+                .isEqualByComparingTo("0");
+    }
+
     private BigDecimal pocketSixMonths() throws Exception {
         return json(mvc.perform(get("/api/v1/pocket").param("scope", "MONTHS:6")).andExpect(status().isOk()))
                 .get("pocket").decimalValue();

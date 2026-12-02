@@ -363,7 +363,9 @@ public interface FinancialEventRepository extends JpaRepository<FinancialEvent, 
     @Query("SELECT DISTINCT e.recurringRule.id FROM FinancialEvent e, TargetFund f " +
            "WHERE e.targetFundId = :fundId AND f.id = e.targetFundId " +
            "  AND f.purchaseType = ru.selfin.backend.model.enums.FundPurchaseType.CREDIT " +
-           "  AND e.recurringRule IS NOT NULL")
+           "  AND e.recurringRule IS NOT NULL " +
+           // Срез 6 (ревью #270): серия перевода — взносы цели, не график; цель, ставшая кредитом, её сюда не тянет.
+           "  AND e.type <> ru.selfin.backend.model.enums.EventType.FUND_TRANSFER")
     List<UUID> findCreditPaymentRuleIds(@Param("fundId") UUID fundId);
 
     /**
@@ -390,6 +392,19 @@ public interface FinancialEventRepository extends JpaRepository<FinancialEvent, 
            "  AND e.status = ru.selfin.backend.model.enums.EventStatus.PLANNED " +
            "  AND e.deleted = false AND e.date >= :from")
     Set<UUID> findFundIdsWithPlannedTransfersFrom(@Param("from") LocalDate from);
+
+    /**
+     * Плановые переводы в цель, что остаются в плане, когда взносы ставятся заново с {@code from} (ревью #270): не
+     * раньше сегодня, кроме строк серий с {@code from} — их серия заменяет. Их недоплата уже держится.
+     */
+    @Query("SELECT e FROM FinancialEvent e " +
+           "WHERE e.targetFundId = :fundId " +
+           "  AND e.type = ru.selfin.backend.model.enums.EventType.FUND_TRANSFER " +
+           "  AND e.status = ru.selfin.backend.model.enums.EventStatus.PLANNED " +
+           "  AND e.deleted = false AND e.date >= :today " +
+           "  AND (e.recurringRule IS NULL OR e.date < :from)")
+    List<FinancialEvent> findPlannedTransfersKept(@Param("fundId") UUID fundId, @Param("today") LocalDate today,
+                                                  @Param("from") LocalDate from);
 
     /** Первое живое событие правила в статусе {@code status} не раньше {@code from} — откуда снимать серию. */
     Optional<FinancialEvent> findFirstByRecurringRuleIdAndDeletedFalseAndStatusAndDateGreaterThanEqualOrderByDateAsc(

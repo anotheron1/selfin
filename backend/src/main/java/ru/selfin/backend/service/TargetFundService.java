@@ -194,10 +194,12 @@ public class TargetFundService {
     /**
      * «Ставить взносы в план» в правке (срез 6, п. 8): выключили — взносы вперёд сняты; включили — поставлены по сумме
      * и сроку; не прислали — стоящие пересчитываются, когда сменились сумма или срок. Оплаченные и прошедшие остаются.
-     * Посчитать нельзя (сняли срок) — сняты: взносы к прежнему сроку врали бы.
+     * Посчитать нельзя (сняли срок, цель стала кредитом) — сняты: взносы к прежнему сроку врали бы, а у кредита их нет.
      */
     private void applyContributions(TargetFund fund, CreditTerms before, Boolean wanted) {
-        boolean on = wanted != null ? wanted : before.goalChangedIn(fund) && contributions.active(fund.getId());
+        boolean on = wanted != null ? wanted
+                : (before.goalChangedIn(fund) || !GoalContributionService.schedulable(fund))
+                        && contributions.active(fund.getId());
         if (wanted == null && !on) return;
         if (on && GoalContributionService.schedulable(fund)) {
             contributions.schedule(fund);
@@ -339,16 +341,18 @@ public class TargetFundService {
      */
     @Transactional
     public void delete(UUID id, FundMoneyDisposal disposal) {
+        // Р2-Б: удалённая копилка-кредит не держит будущих платежей; прошедшие — история.
+        creditPayments.unschedule(id);
+        // Срез 6: и удалённая цель — взносов: перевод в удалённую цель держал бы «Свободно» и вёл в никуда.
+        // Оба снятия — до чтения цели: они очищают контекст, и прочитанная раньше цель, отсоединённая, при сохранении
+        // затёрла бы то, что ниже пишет возврат денег (ревью #270). НЗ ниже — отказ, и снятия откатятся.
+        contributions.unschedule(id);
         TargetFund fund = fundRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("TargetFund", id));
         // Срез 4, п. 7: НЗ не удаляется — «Свободно» держится по нему; убрать запас — «сколько держать» 0.
         if (fund.isReserve()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "The reserve is not deleted: set its amount to 0");
         }
-        // Р2-Б: удалённая копилка-кредит не держит будущих платежей; прошедшие — история.
-        creditPayments.unschedule(id);
-        // Срез 6: и удалённая цель — взносов: перевод в удалённую цель держал бы «Свободно» и вёл в никуда.
-        contributions.unschedule(id);
 
         // У копилки СО СЧЁТОМ собственных денег нет: её баланс — это остаток счёта, и он
         // остаётся на месте. Удаляется только цель поверх чужих денег, спрашивать не о чем

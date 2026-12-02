@@ -270,6 +270,25 @@ class SandboxLayoutTest {
     }
 
     @Test
+    @DisplayName("ревью #270: крошечный остаток на много месяцев — ни отрицательного, ни нулевого взноса; сумма — остаток")
+    void goal_tinyRemainder_noNegativeOrZero() {
+        // 10,00 на 60 взносов: HALF_UP дал бы 0,17 × 59 = 10,03 и последний −0,03.
+        SandboxLayout.GoalContributions c = SandboxLayout.goalContributions(
+                new BigDecimal("10.00"), LocalDate.of(2031, 12, 31), LocalDate.of(2026, 12, 2), List.of());
+        assertThat(c.count()).isEqualTo(60);
+        assertThat(c.monthly()).isEqualByComparingTo("0.16");
+        assertThat(c.lastAmount()).isEqualByComparingTo("0.56");
+
+        // 0,20 на 60: копеек меньше, чем взносов, — взносов по копейке.
+        SandboxLayout.GoalContributions k = SandboxLayout.goalContributions(
+                new BigDecimal("0.20"), LocalDate.of(2031, 12, 31), LocalDate.of(2026, 12, 2), List.of());
+        assertThat(k.count()).isEqualTo(20);
+        assertThat(k.monthly()).isEqualByComparingTo("0.01");
+        assertThat(k.lastAmount()).isEqualByComparingTo("0.01");
+        assertThat(k.last()).isEqualTo(LocalDate.of(2028, 8, 1));
+    }
+
+    @Test
     @DisplayName("взносы цели: дохода в плане нет — 1-го числа, не «в день зарплаты»")
     void goal_noIncome_firstOfMonth() {
         SandboxLayout.GoalContributions c = SandboxLayout.goalContributions(

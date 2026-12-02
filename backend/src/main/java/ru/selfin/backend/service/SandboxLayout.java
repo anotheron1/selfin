@@ -100,22 +100,26 @@ public final class SandboxLayout {
                 .or(() -> incomeDates.stream().filter(d -> !d.isBefore(from)).findFirst())
                 .orElse(null);
         int day = income != null ? income.getDayOfMonth() : 1;
-        LocalDate first = null;
-        LocalDate last = null;
-        int count = 0;
+        List<LocalDate> days = new ArrayList<>();
         for (YearMonth m = YearMonth.from(from); ; m = m.plusMonths(1)) {
             LocalDate d = m.atDay(Math.min(day, m.lengthOfMonth()));
             if (d.isAfter(target)) break;
             if (d.isBefore(from)) continue;
-            if (first == null) first = d;
-            last = d;
-            count++;
+            days.add(d);
         }
+        int count = days.size();
         if (remaining.signum() <= 0 || count == 0) {
             return new GoalContributions(BigDecimal.ZERO, day, income != null, 0, null, null, BigDecimal.ZERO);
         }
-        return new GoalContributions(share(remaining, count), day, income != null, count, first, last,
-                lastShare(remaining, count));
+        // Ревью #270: копеек меньше, чем дней, — взносов по копейке, нулевых строк нет.
+        if (remaining.compareTo(BigDecimal.valueOf(count, 2)) < 0) count = remaining.movePointRight(2).intValue();
+        BigDecimal monthly = share(remaining, count);
+        // Округление вверх на многих взносах съело бы остаток, и последний стал бы отрицательным: тогда — вниз.
+        if (monthly.multiply(BigDecimal.valueOf(count - 1)).compareTo(remaining) >= 0) {
+            monthly = remaining.divide(BigDecimal.valueOf(count), 2, RoundingMode.DOWN);
+        }
+        BigDecimal lastAmount = remaining.subtract(monthly.multiply(BigDecimal.valueOf(count - 1)));
+        return new GoalContributions(monthly, day, income != null, count, days.get(0), days.get(count - 1), lastAmount);
     }
 
     /** Разовая примерочная трата: один расход в дату. */
