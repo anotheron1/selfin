@@ -29,6 +29,8 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import static ru.selfin.mcp.SelfinMcp.Decision.*;
+
 class PlanToolsTest {
 
     private static final LocalDate TODAY = LocalDate.parse("2026-11-25");
@@ -50,6 +52,7 @@ class PlanToolsTest {
     private volatile boolean loseExpenseReply;
     private volatile boolean categoriesUnavailable;
     private volatile boolean returnWrongRepeatDay;
+    private volatile int incomeRejection;
     private final List<UUID> posted = new CopyOnWriteArrayList<>();
     private final List<String> readPeriods = new CopyOnWriteArrayList<>();
     private final List<SelfinClient.PlanEvent> existing = new CopyOnWriteArrayList<>();
@@ -77,13 +80,7 @@ class PlanToolsTest {
         });
         server.createContext("/api/v1/events", this::events);
         server.createContext("/api/v1/events/indefinite-plan-rules", e -> json(e, 200, indefiniteRules));
-        server.createContext("/api/v1/events/search", e -> {
-            if (!e.getRequestURI().getQuery().contains("factsOnly=true")) {
-                json(e, 400, Map.of());
-                return;
-            }
-            json(e, 200, Map.of("rows", List.of(historicalFact), "total", 1));
-        });
+        server.createContext("/api/v1/events/search", e -> json(e, 500, Map.of()));
         server.start();
         tools = new PlanTools(new SelfinClient(URI.create("http://127.0.0.1:" + server.getAddress().getPort()), "test"));
     }
@@ -95,6 +92,7 @@ class PlanToolsTest {
 
     @Test
     void suggestsFromActualHistoryAndDeclineNeverWritesOrAsksAgain() throws Exception {
+        existing.add(historicalFact);
         var context = tools.context(new PlanTools.ContextQuery("Интернет", "EXPENSE", YearMonth.of(2026, 12), true));
         assertEquals(TODAY, context.get("today"));
         assertFalse(context.toString().contains("Накопление"));
@@ -111,11 +109,36 @@ class PlanToolsTest {
             assertTrue(lines.getFirst().contains("запись «Интернет», 1500 ₽, 12 нояб."));
             assertTrue(lines.getFirst().contains("1500.00 ₽ · 12 дек. · Связь · Бронь"));
             assertTrue(posted.isEmpty());
-            return false;
+            return DECLINE;
         });
 
         assertEquals("declined", outcome.get("status"));
         assertEquals(outcome, tools.save(draft, lines -> fail("Declined draft prompted again")));
+        assertTrue(posted.isEmpty());
+    }
+
+    @Test
+    void readsAllMatchingHistoryByNameWithinTheCalendarWindow() throws Exception {
+        for (int i = 0; i < 205; i++) {
+            existing.add(monthRow("2026-09-01", EXPENSE, "EXPENSE", "Подписка 123", "FACT", null, "50", 0, null));
+        }
+        var last = monthRow("2026-11-25", EXPENSE, "EXPENSE", "123", "FACT", null, "55", 0, null);
+        var existingPlan = monthRow("2026-12-11", EXPENSE, "EXPENSE", "123", "PLAN", "50", null, 0, null);
+        existing.addAll(List.of(last,
+                monthRow("2026-08-31", EXPENSE, "EXPENSE", "123", "FACT", null, "50", 0, null),
+                monthRow("2026-11-26", EXPENSE, "EXPENSE", "123", "FACT", null, "50", 0, null),
+                monthRow("2026-11-25", INCOME, "INCOME", "123", "FACT", null, "50", 0, null),
+                monthRow("2026-11-25", EXPENSE, "EXPENSE", "Другая запись", "FACT", null, "123", 0, null),
+                existingPlan));
+        var result = tools.context(new PlanTools.ContextQuery("123", "EXPENSE", YearMonth.of(2026, 12), true));
+        var history = (Map<?, ?>) result.get("history");
+        var facts = (List<?>) history.get("facts");
+        assertEquals(List.of(PlanTools.eventView(existingPlan)), result.get("existing"));
+        assertEquals(LocalDate.parse("2026-09-01"), history.get("from"));
+        assertEquals(TODAY, history.get("to"));
+        assertEquals(false, history.get("factsTruncated"));
+        assertEquals(206, facts.size());
+        assertEquals(last.id(), ((Map<?, ?>) facts.getFirst()).get("id"));
         assertTrue(posted.isEmpty());
     }
 
@@ -154,7 +177,7 @@ class PlanToolsTest {
             assertEquals(prepared.get("lines"), lines);
             assertEquals(2, lines.size());
             assertTrue(posted.isEmpty());
-            return true;
+            return ACCEPT;
         });
 
         assertEquals(List.of("saved", "unknown"), statuses(initial));
@@ -171,6 +194,51 @@ class PlanToolsTest {
     }
 
     @Test
+    void resumesOnlyUnsentPlanRowsAfterLoginFailureAndExpiry() throws Exception {
+        var exchangeFails = new java.util.concurrent.atomic.AtomicBoolean();
+        tools = new PlanTools(new SelfinClient(URI.create("http://127.0.0.1:" + server.getAddress().getPort()), () -> {
+            if (exchangeFails.get() && posted.size() == 1) {
+                throw new SelfinClient.ApiException(400);
+            }
+            return "synthetic-token";
+        }));
+        UUID draft = draftId(tools.prepare(List.of(expense("1500", DECEMBER_12, false, null), income())));
+        exchangeFails.set(true);
+        var initial = tools.save(draft, lines -> ACCEPT);
+        assertEquals(List.of("saved", "not_sent"), statuses(initial));
+        assertTrue(initial.toString().contains(McpText.WRITE_LOGIN_REQUIRED));
+        assertEquals(1, posted.size());
+
+        exchangeFails.set(false);
+        incomeRejection = 401;
+        var expired = tools.save(draft, lines -> fail("Approval was already given"));
+        assertEquals(List.of("saved", "not_sent"), statuses(expired));
+        assertEquals(2, posted.size());
+        assertEquals(1, saved.size());
+        assertTrue(expired.toString().contains(McpText.WRITE_LOGIN_REQUIRED));
+
+        incomeRejection = 0;
+        assertEquals(List.of("saved", "saved"), statuses(tools.save(draft, lines -> fail("Approval was already given"))));
+        assertEquals(3, posted.size());
+        assertNotEquals(posted.get(0), posted.get(1));
+        assertEquals(posted.get(1), posted.get(2));
+        assertEquals(2, saved.size());
+    }
+
+    @Test
+    void closesBusinessRejectionWithoutRetryingTheRow() throws Exception {
+        UUID draft = draftId(tools.prepare(List.of(income())));
+        incomeRejection = 400;
+        var rejected = tools.save(draft, lines -> ACCEPT);
+        assertEquals(List.of("rejected"), statuses(rejected));
+        assertTrue(rejected.toString().contains(McpText.WRITE_REJECTED));
+        incomeRejection = 0;
+        assertEquals(rejected, tools.save(draft, lines -> fail("Approval was already given")));
+        assertEquals(1, posted.size());
+        assertTrue(saved.isEmpty());
+    }
+
+    @Test
     void highlightsExistingRecurringPlanAndAddsOnlyExplicitlySeparatePayment() throws Exception {
         var current = new SelfinClient.PlanEvent(UUID.randomUUID(), DECEMBER_12, EXPENSE, "Связь",
                 "EXPENSE", new BigDecimal("1500"), null, "PLANNED", "HIGH", "Домашний интернет",
@@ -183,7 +251,7 @@ class PlanToolsTest {
         assertTrue(posted.isEmpty());
 
         var separate = tools.prepare(List.of(expense("1700", DECEMBER_12, true, null)));
-        assertEquals(List.of("saved"), statuses(tools.save(draftId(separate), lines -> true)));
+        assertEquals(List.of("saved"), statuses(tools.save(draftId(separate), lines -> ACCEPT)));
         assertEquals(List.of(current), existing);
         assertEquals(1, saved.size());
     }
@@ -204,7 +272,7 @@ class PlanToolsTest {
         assertTrue(posted.isEmpty());
 
         var separate = tools.prepare(List.of(expense("1500", farDate, true, null)));
-        assertEquals(List.of("saved"), statuses(tools.save(draftId(separate), lines -> true)));
+        assertEquals(List.of("saved"), statuses(tools.save(draftId(separate), lines -> ACCEPT)));
         assertEquals(1, posted.size());
     }
 
@@ -235,7 +303,7 @@ class PlanToolsTest {
                     "id", UUID.randomUUID(), "categoryId", EXPENSE, "type", "EXPENSE", "priority", "HIGH",
                     "description", "Интернет", "plannedAmount", 1500, "frequency", "MONTHLY",
                     "dayOfMonth", 12, "startDate", DECEMBER_12));
-            return true;
+            return ACCEPT;
         });
 
         assertEquals("stale", result.get("status"));
@@ -248,7 +316,7 @@ class PlanToolsTest {
         var stale = tools.save(draft, lines -> {
             assertTrue(lines.getFirst().endsWith("Бронь"));
             defaultCharacter = "MEDIUM";
-            return true;
+            return ACCEPT;
         });
         assertEquals("stale", stale.get("status"));
         assertTrue(posted.isEmpty());
@@ -259,7 +327,7 @@ class PlanToolsTest {
         UUID draft = draftId(tools.prepare(List.of(expense("1500", DECEMBER_12, false, null))));
         assertThrows(IOException.class, () -> tools.save(draft, lines -> {
             categoriesUnavailable = true;
-            return true;
+            return ACCEPT;
         }));
         assertTrue(posted.isEmpty());
 
@@ -277,7 +345,7 @@ class PlanToolsTest {
         PlanTools.Confirmation approval = lines -> {
             try {
                 gate.await(5, TimeUnit.SECONDS);
-                return true;
+                return ACCEPT;
             } catch (Exception error) {
                 throw new AssertionError(error);
             }
@@ -308,7 +376,7 @@ class PlanToolsTest {
         }
         assertTrue(posted.isEmpty());
         var today = tools.prepare(List.of(expense("0.01", TODAY, false, null)));
-        assertEquals(List.of("saved"), statuses(tools.save(draftId(today), lines -> true)));
+        assertEquals(List.of("saved"), statuses(tools.save(draftId(today), lines -> ACCEPT)));
         assertEquals(TODAY, saved.values().iterator().next().date());
     }
 
@@ -327,7 +395,7 @@ class PlanToolsTest {
             assertEquals(prepared.get("lines"), lines);
             assertTrue(lines.getFirst().contains("1500.00 ₽ за платёж · каждый месяц, 31-е число"
                     + " · первый платёж 28 февр. 2027 · до 31 мар. 2027 включительно"));
-            return false;
+            return DECLINE;
         });
         assertEquals("declined", declined.get("status"));
         assertTrue(posted.isEmpty());
@@ -344,7 +412,7 @@ class PlanToolsTest {
             assertEquals(prepared.get("lines"), lines);
             assertTrue(lines.get(1).contains("каждый месяц, 12-е число · первый платёж 12 дек. · без конца"));
             assertTrue(posted.isEmpty());
-            return true;
+            return ACCEPT;
         });
         assertEquals(List.of("saved", "unknown"), statuses(initial));
         var recovered = tools.save(draft, lines -> fail("An approved draft prompted again"));
@@ -382,11 +450,11 @@ class PlanToolsTest {
         assertEquals(1, displayed.size());
         assertEquals(first.id(), ((Map<?, ?>) displayed.getFirst()).get("id"));
         assertEquals(seriesId, ((Map<?, ?>) displayed.getFirst()).get("recurringRuleId"));
-        assertEquals("stale", tools.save(draft, lines -> true).get("status"));
+        assertEquals("stale", tools.save(draft, lines -> ACCEPT).get("status"));
         assertTrue(posted.isEmpty());
 
         var separate = tools.prepare(List.of(monthly(DECEMBER_12, 12, february, true)));
-        assertEquals(List.of("saved"), statuses(tools.save(draftId(separate), lines -> true)));
+        assertEquals(List.of("saved"), statuses(tools.save(draftId(separate), lines -> ACCEPT)));
         assertEquals(february, saved.get(posted.getFirst()).recurringEndDate());
     }
 
@@ -394,7 +462,7 @@ class PlanToolsTest {
     void requiresMatchingRecurrenceInTheWriteResponse() throws Exception {
         returnWrongRepeatDay = true;
         var draft = draftId(tools.prepare(List.of(monthly(DECEMBER_12, 12, DECEMBER_12.plusMonths(3), false))));
-        var response = tools.save(draft, lines -> true);
+        var response = tools.save(draft, lines -> ACCEPT);
         assertEquals(List.of("unknown"), statuses(response));
         assertFalse(((Map<?, ?>) ((List<?>) response.get("rows")).getFirst()).containsKey("recurringRuleId"));
         returnWrongRepeatDay = false;
@@ -440,7 +508,7 @@ class PlanToolsTest {
                 DECEMBER_12, AUTO, null, false, annual.id(), null);
         var proposed = tools.prepare(List.of(row));
         assertTrue(proposed.toString().contains("запись «Страховка», 12345.67 ₽, 12 дек. 2025"));
-        assertEquals("declined", tools.save(draftId(proposed), lines -> false).get("status"));
+        assertEquals("declined", tools.save(draftId(proposed), lines -> DECLINE).get("status"));
         assertTrue(posted.isEmpty());
     }
 
@@ -492,6 +560,10 @@ class PlanToolsTest {
         var plan = McpJsonDefaults.getMapper().readValue(exchange.getRequestBody().readAllBytes(),
                 SelfinClient.PlanInput.class);
         posted.add(key);
+        if (incomeRejection != 0 && "INCOME".equals(plan.type())) {
+            json(exchange, incomeRejection, Map.of());
+            return;
+        }
         var repeat = plan.recurring();
         var row = saved.computeIfAbsent(key, ignored -> new SelfinClient.PlanEvent(UUID.randomUUID(), plan.date(),
                 plan.categoryId(), "EXPENSE".equals(plan.type()) ? "Связь" : "Работа", plan.type(),
@@ -620,7 +692,7 @@ class PlanToolsTest {
         var result = tools.save(draft, lines -> {
             existing.add(monthRow("2030-12-12", EXPENSE, "EXPENSE", "Будущий платёж", "PLAN",
                     "1500", null, 0, null));
-            return true;
+            return ACCEPT;
         });
         assertEquals("stale", result.get("status"));
         assertTrue(posted.isEmpty());
@@ -638,7 +710,7 @@ class PlanToolsTest {
         UUID draft = draftId(tools.prepare(List.of(series)));
         var result = tools.save(draft, lines -> {
             existing.add(monthRow("2027-01-25", EXPENSE, "EXPENSE", "Интернет", "PLAN", "1700", null, 0, null));
-            return true;
+            return ACCEPT;
         });
         assertEquals("stale", result.get("status"));
         assertEquals("clarify", tools.prepare(List.of(series)).get("status"));
@@ -663,7 +735,7 @@ class PlanToolsTest {
         UUID draft = draftId(tools.prepare(List.of(payment)));
         var result = tools.save(draft, lines -> {
             existing.clear();
-            return true;
+            return ACCEPT;
         });
         assertEquals(List.of("saved"), statuses(result));
     }
@@ -775,7 +847,7 @@ class PlanToolsTest {
         firstWriteStarted = new java.util.concurrent.CountDownLatch(1);
         releaseFirstWrite = new java.util.concurrent.CountDownLatch(1);
         UUID draft = draftId(tools.prepare(rows));
-        var outcome = new java.util.concurrent.FutureTask<>(() -> tools.save(draft, lines -> true));
+        var outcome = new java.util.concurrent.FutureTask<>(() -> tools.save(draft, lines -> ACCEPT));
         var worker = Thread.startVirtualThread(outcome);
         try {
             assertTrue(firstWriteStarted.await(7, TimeUnit.SECONDS));

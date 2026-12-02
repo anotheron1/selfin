@@ -9,10 +9,11 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.function.Predicate;
+import java.util.function.Function;
+
+import ru.selfin.mcp.SelfinMcp.Decision;
 
 import static ru.selfin.mcp.SelfinClient.Category;
 import static ru.selfin.mcp.SelfinClient.FactEvent;
@@ -53,7 +54,7 @@ final class FactTools {
         return Map.of("status", "prepared", "draftId", draftId, "line", draft.line);
     }
 
-    Map<String, Object> save(UUID draftId, Predicate<String> confirmation) throws IOException, InterruptedException {
+    Map<String, Object> save(UUID draftId, Function<String, Decision> confirmation) throws IOException, InterruptedException {
         Draft draft = draftId == null ? null : drafts.get(draftId);
         if (draft == null) {
             throw new IllegalArgumentException(FACT_DRAFT_UNAVAILABLE);
@@ -64,17 +65,26 @@ final class FactTools {
                 return draft.result;
             }
             if (!draft.approved) {
-                if (!confirmation.test(draft.line)) {
-                    draft.result = Map.of("status", "declined");
-                    return draft.result;
+                switch (confirmation.apply(draft.line)) {
+                    case DECLINE -> {
+                        draft.result = Map.of("status", "declined");
+                        return draft.result;
+                    }
+                    case CANCEL -> {
+                        return outcome("cancelled", CONFIRM_CANCELLED);
+                    }
+                    case ACCEPT -> draft.approved = true;
                 }
-                draft.approved = true;
             }
             synchronized (writes) {
                 if (!retry && !stillCurrent(draft)) {
                     draft.result = outcome("stale", FACT_STALE);
                 } else {
-                    draft.result = write(draft, retry);
+                    try {
+                        draft.result = write(draft, retry);
+                    } catch (SelfinClient.LoginException error) {
+                        return outcome(retry ? "unknown" : "not_sent", WRITE_LOGIN_REQUIRED);
+                    }
                 }
                 return draft.result;
             }
@@ -138,7 +148,7 @@ final class FactTools {
                         new IllegalArgumentException(CHOOSE_PLAN));
     }
 
-    private Map<String, Object> write(Draft draft, boolean retry) {
+    private Map<String, Object> write(Draft draft, boolean retry) throws SelfinClient.LoginException {
         try {
             FactInput fact = draft.state.fact();
             UUID requestedPlan = draft.request.planId();
@@ -169,11 +179,12 @@ final class FactTools {
                 receipt.put("message", FACT_LINK_CHANGED);
             }
             return receipt;
+        } catch (SelfinClient.LoginException error) {
+            throw error;
         } catch (SelfinClient.ApiException error) {
-            boolean denied = Set.of(400, 401, 403, 404, 422).contains(error.status());
-            String message = error.accessDenied() ? FACT_ACCESS_DENIED
-                    : (denied ? FACT_REJECTED : WRITE_UNKNOWN) + WRITE_HTTP_SUFFIX + error.status() + ").";
-            return outcome(denied && !retry ? "rejected" : "unknown", message);
+            return error.rejectedWrite() && !retry
+                    ? outcome("rejected", error.accessDenied() ? ACCESS_DENIED : WRITE_REJECTED)
+                    : outcome("unknown", WRITE_UNKNOWN);
         } catch (IOException error) {
             return outcome("unknown", WRITE_RESPONSE_LOST);
         } catch (InterruptedException error) {

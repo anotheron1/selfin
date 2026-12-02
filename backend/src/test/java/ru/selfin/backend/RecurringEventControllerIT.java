@@ -14,6 +14,7 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import ru.selfin.backend.dto.IndefinitePlanRuleDto;
+import ru.selfin.backend.model.enums.EventStatus;
 import ru.selfin.backend.model.enums.EventType;
 import ru.selfin.backend.model.enums.Priority;
 import ru.selfin.backend.model.enums.RecurringFrequency;
@@ -104,6 +105,41 @@ class RecurringEventControllerIT {
                 UUID.fromString(cancelled.path("recurringRuleId").asText()));
         assertThat(ruleRepository.count()).isEqualTo(ruleCount);
         assertThat(eventRepository.count()).isEqualTo(eventCount);
+    }
+
+    @Test
+    void includesExecutedOccurrencesButSkipsCancelledAndDeletedOccurrences() throws Exception {
+        LocalDate start = LocalDate.now().plusDays(1);
+        var active = createSchedule(getFirstCategoryId(), start, null, "MONTHLY", "Синтетическая серия");
+        UUID ruleId = UUID.fromString(active.path("recurringRuleId").asText());
+        var occurrences = eventRepository.findAllByDeletedFalseAndDateBetweenOrderByDateAscCreatedAtAscIdAsc(
+                        start, start.plusYears(4)).stream()
+                .filter(event -> event.getRecurringRule() != null && ruleId.equals(event.getRecurringRule().getId()))
+                .toList();
+        var executed = occurrences.get(occurrences.size() - 3);
+        var cancelled = occurrences.get(occurrences.size() - 2);
+        var deleted = occurrences.getLast();
+        executed.setStatus(EventStatus.EXECUTED);
+        cancelled.setStatus(EventStatus.CANCELLED);
+        deleted.setDeleted(true);
+        eventRepository.saveAllAndFlush(List.of(executed, cancelled, deleted));
+
+        try {
+            byte[] response = mockMvc.perform(get("/api/v1/events/indefinite-plan-rules"))
+                    .andExpect(status().isOk())
+                    .andReturn().getResponse().getContentAsByteArray();
+            List<IndefinitePlanRuleDto> rules = objectMapper.readerForListOf(IndefinitePlanRuleDto.class).readValue(response);
+            var rule = rules.stream().filter(row -> row.id().equals(ruleId)).findFirst().orElseThrow();
+            assertThat(rule.lastPlannedDate()).isEqualTo(executed.getDate());
+            assertThat(eventRepository.findMaxActiveDateByRule(ruleId))
+                    .contains(occurrences.get(occurrences.size() - 4).getDate());
+        } finally {
+            // Other tests extend every active series in this database.
+            executed.setStatus(EventStatus.PLANNED);
+            cancelled.setStatus(EventStatus.PLANNED);
+            deleted.setDeleted(false);
+            eventRepository.saveAllAndFlush(List.of(executed, cancelled, deleted));
+        }
     }
 
     private JsonNode createSchedule(String category, LocalDate start, LocalDate end,

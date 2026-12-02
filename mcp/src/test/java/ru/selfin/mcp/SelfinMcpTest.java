@@ -158,7 +158,7 @@ class SelfinMcpTest {
         assertNull(result.structuredContent());
         String disclosure = ((McpSchema.TextContent) result.content().getFirst()).text();
         assertFalse(disclosure.contains(TOKEN));
-        assertTrue(disclosure.contains("доступ"));
+        assertEquals(McpText.LOGIN_REQUIRED, disclosure);
     }
 
     @Test

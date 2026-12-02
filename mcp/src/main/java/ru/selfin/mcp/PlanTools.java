@@ -26,6 +26,7 @@ import static ru.selfin.mcp.SelfinClient.PlanInput;
 import static ru.selfin.mcp.SelfinClient.Recurring;
 
 import static ru.selfin.mcp.McpText.*;
+import ru.selfin.mcp.SelfinMcp.Decision;
 
 final class PlanTools {
 
@@ -76,20 +77,21 @@ final class PlanTools {
             end = today;
         }
         LocalDate start = YearMonth.from(end).minusMonths(2).atDay(1);
-        var priorPlans = selfin.events(start, end).stream()
+        var history = selfin.events(start, end);
+        var priorPlans = history.stream()
                 .filter(e -> currentPlan(e, type) && e.plannedAmount() != null && hasName(e, name))
                 .toList();
-        var facts = selfin.facts(start, end, name, null);
-        var priorFacts = facts.rows().stream()
+        var priorFacts = history.reversed().stream()
                 .filter(e -> "FACT".equals(e.eventKind()) && e.factAmount() != null
                         && TYPES.contains(e.type()) && (type == null || type.equals(e.type())))
+                .filter(e -> hasName(e, name))
                 .toList();
         priorPlans.forEach(event -> sources.putIfAbsent(event.id(), new PlanSource(event, false)));
         priorFacts.forEach(event -> sources.put(event.id(), new PlanSource(event, true)));
         context.put("history", Map.of("from", start, "to", end,
                 "plans", priorPlans.stream().map(PlanTools::eventView).toList(),
                 "facts", priorFacts.stream().map(PlanTools::eventView).toList(),
-                "factsTruncated", facts.total() > facts.rows().size()));
+                "factsTruncated", false));
         return context;
     }
 
@@ -179,11 +181,16 @@ final class PlanTools {
                 return Map.of("status", draft.closed);
             }
             if (!draft.approved) {
-                if (!confirmation.confirm(draft.lines())) {
-                    draft.closed = "declined";
-                    return Map.of("status", draft.closed);
+                switch (confirmation.confirm(draft.lines())) {
+                    case DECLINE -> {
+                        draft.closed = "declined";
+                        return Map.of("status", draft.closed);
+                    }
+                    case CANCEL -> {
+                        return Map.of("status", "cancelled", "message", CONFIRM_CANCELLED);
+                    }
+                    case ACCEPT -> draft.approved = true;
                 }
-                draft.approved = true;
             }
             synchronized (writes) {
                 boolean firstSave = !draft.started;
@@ -193,7 +200,6 @@ final class PlanTools {
                         return Map.of("status", draft.closed,
                                 "message", PLAN_STALE);
                     }
-                    draft.started = true;
                 }
                 LocalDate retryDate = !firstSave && draft.rows.stream().anyMatch(Row::pending) ? selfin.today() : null;
                 Map<UUID, Category> retryCategories = null;
@@ -202,13 +208,15 @@ final class PlanTools {
                     if (Thread.currentThread().isInterrupted()) {
                         break;
                     }
+                    if (!row.pending()) {
+                        continue;
+                    }
                     if (row.outcome.equals("unknown")) {
                         if (retryDate != null && row.plan.date().isBefore(retryDate)) {
                             row.message = PLAN_DATE_PASSED;
-                        } else {
-                            saveRow(row);
+                            continue;
                         }
-                    } else if (row.outcome.equals("not_sent")) {
+                    } else {
                         if (!firstSave) {
                             if (retryCategories == null) {
                                 retryCategories = categoriesById();
@@ -226,7 +234,13 @@ final class PlanTools {
                                 }
                             }
                         }
+                    }
+                    try {
                         saveRow(row);
+                        draft.started = true;
+                    } catch (SelfinClient.LoginException error) {
+                        row.message = WRITE_LOGIN_REQUIRED;
+                        break;
                     }
                 }
             }
@@ -301,7 +315,7 @@ final class PlanTools {
                 && event.date().equals(occurrence(plan, YearMonth.from(event.date()), scheduleEnd(plan)));
     }
 
-    private void saveRow(Row row) {
+    private void saveRow(Row row) throws SelfinClient.LoginException {
         try {
             PlanEvent saved = selfin.createPlan(row.key, row.plan);
             if (saved != null && saved.id() != null && row.plan.date().equals(saved.date())
@@ -313,21 +327,16 @@ final class PlanTools {
             }
             row.outcome = "unknown";
             row.message = PLAN_RECEIPT_MISMATCH;
+        } catch (SelfinClient.LoginException error) {
+            throw error;
         } catch (SelfinClient.ApiException error) {
-            switch (error.status()) {
-                case 400, 401, 403, 404, 422 -> {
-                    // A request denied on replay does not resolve a previously lost response.
-                    if (!row.outcome.equals("unknown")) {
-                        row.outcome = "rejected";
-                    }
-                    row.message = error.accessDenied()
-                            ? ACCESS_DENIED
-                            : PLAN_REJECTED + error.status() + ").";
-                }
-                default -> {
-                    row.outcome = "unknown";
-                    row.message = WRITE_UNKNOWN_HTTP + error.status() + ").";
-                }
+            // A rejection on replay does not resolve a previously lost response.
+            if (error.rejectedWrite() && !row.outcome.equals("unknown")) {
+                row.outcome = "rejected";
+                row.message = error.accessDenied() ? ACCESS_DENIED : WRITE_REJECTED;
+            } else {
+                row.outcome = "unknown";
+                row.message = WRITE_UNKNOWN;
             }
         } catch (IOException error) {
             row.outcome = "unknown";
@@ -685,7 +694,7 @@ final class PlanTools {
 
     @FunctionalInterface
     interface Confirmation {
-        boolean confirm(List<String> lines);
+        Decision confirm(List<String> lines);
     }
 
     private static final class Draft {

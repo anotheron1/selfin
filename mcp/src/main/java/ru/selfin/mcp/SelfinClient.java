@@ -27,10 +27,13 @@ final class SelfinClient {
 
     private final HttpClient http;
     private final URI baseUrl;
-    private final String accessToken;
-    private final HttpRequest pocketRequest;
+    private final AccessToken accessToken;
 
     SelfinClient(URI baseUrl, String accessToken) {
+        this(baseUrl, fixedToken(accessToken));
+    }
+
+    SelfinClient(URI baseUrl, AccessToken accessToken) {
         String host = baseUrl.getHost();
         String scheme = baseUrl.getScheme();
         String path = baseUrl.getPath();
@@ -39,18 +42,20 @@ final class SelfinClient {
                 || !("https".equals(scheme) || ("http".equals(scheme) && LOOPBACK.contains(host)))) {
             throw new IllegalArgumentException("Invalid Selfin API origin");
         }
-        if (accessToken.isBlank()) {
-            throw new IllegalArgumentException("Empty Selfin access token");
-        }
-
         this.baseUrl = baseUrl;
         this.accessToken = accessToken;
         http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
-        pocketRequest = request("/pocket").GET().build();
+    }
+
+    private static AccessToken fixedToken(String token) {
+        if (token.isBlank()) {
+            throw new IllegalArgumentException("Empty Selfin access token");
+        }
+        return () -> token;
     }
 
     Map<String, Object> readAvailableMoney() throws IOException, InterruptedException {
-        var pocket = JSON.readValue(send(pocketRequest), Pocket.class);
+        var pocket = JSON.readValue(get("/pocket"), Pocket.class);
         if (pocket == null) {
             throw new IOException("Empty forecast");
         }
@@ -59,7 +64,7 @@ final class SelfinClient {
     }
 
     LocalDate today() throws IOException, InterruptedException {
-        var pocket = JSON.readValue(send(pocketRequest), PocketCalendar.class);
+        var pocket = JSON.readValue(get("/pocket"), PocketCalendar.class);
         if (pocket == null || pocket.trajectory() == null || pocket.trajectory().isEmpty()) {
             throw new IOException("Missing Selfin calendar");
         }
@@ -154,11 +159,20 @@ final class SelfinClient {
         return send(request(path).GET().build());
     }
 
-    private HttpRequest.Builder request(String path) {
+    private HttpRequest.Builder request(String path) throws LoginException {
+        String token;
+        try {
+            token = accessToken.get();
+        } catch (IOException error) {
+            throw new LoginException(error);
+        } catch (InterruptedException error) {
+            Thread.currentThread().interrupt();
+            throw new LoginException(error);
+        }
         return HttpRequest.newBuilder(baseUrl.resolve("/api/v1" + path))
                 .timeout(Duration.ofSeconds(10))
                 .header("Accept", "application/json")
-                .header("Authorization", "Bearer " + accessToken);
+                .header("Authorization", "Bearer " + token);
     }
 
     private String send(HttpRequest request) throws IOException, InterruptedException {
@@ -171,6 +185,9 @@ final class SelfinClient {
             if (response.statusCode() == status) {
                 return response;
             }
+        }
+        if (response.statusCode() == 401) {
+            throw new LoginException(null);
         }
         throw new ApiException(response.statusCode());
     }
@@ -267,6 +284,17 @@ final class SelfinClient {
         }
     }
 
+    @FunctionalInterface
+    interface AccessToken {
+        String get() throws IOException, InterruptedException;
+    }
+
+    static final class LoginException extends IOException {
+        LoginException(Throwable cause) {
+            super("Selfin login failed", cause);
+        }
+    }
+
     static final class ApiException extends IOException {
         private final int status;
 
@@ -275,12 +303,15 @@ final class SelfinClient {
             this.status = status;
         }
 
-        int status() {
-            return status;
+        boolean accessDenied() {
+            return status == 403;
         }
 
-        boolean accessDenied() {
-            return status == 401 || status == 403;
+        boolean rejectedWrite() {
+            return switch (status) {
+                case 400, 403, 404, 422 -> true;
+                default -> false;
+            };
         }
     }
 }
