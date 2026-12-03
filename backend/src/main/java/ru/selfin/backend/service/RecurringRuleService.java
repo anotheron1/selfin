@@ -122,19 +122,27 @@ public class RecurringRuleService {
             // "Если расширение упало — не заваливаем весь запрос планировщика,
             // логируем и читаем то, что есть." So wrap each rule independently.
             try {
-                RecurringRule rule = ruleRepo.findForUpdate(ruleId)
-                        .orElseThrow(() -> new IllegalStateException("rule disappeared: " + ruleId));
-                LocalDate maxExisting = eventRepo.findMaxActiveDateByRule(ruleId).orElse(null);
-                LocalDate from = (maxExisting != null) ? maxExisting.plusDays(1) : rule.getStartDate();
-                if (from.isAfter(requiredThrough)) continue;
-                List<FinancialEvent> extra = generator.generate(rule, from, requiredThrough);
-                if (!extra.isEmpty()) {
-                    eventRepo.saveAll(extra);
-                }
+                extendRule(ruleId, requiredThrough);
             } catch (Exception e) {
                 log.warn("Failed to extend indefinite rule {}: {}", ruleId, e.getMessage());
             }
         }
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public List<FinancialEvent> extendForDraft(LocalDate requiredThrough) {
+        return ruleRepo.findIndefiniteActiveIds().stream()
+                .flatMap(id -> extendRule(id, requiredThrough).stream()).toList();
+    }
+
+    private List<FinancialEvent> extendRule(java.util.UUID ruleId, LocalDate through) {
+        RecurringRule rule = ruleRepo.findForUpdate(ruleId)
+                .orElseThrow(() -> new IllegalStateException("rule disappeared: " + ruleId));
+        LocalDate maxExisting = eventRepo.findMaxActiveDateByRule(ruleId).orElse(null);
+        LocalDate from = maxExisting != null ? maxExisting.plusDays(1) : rule.getStartDate();
+        if (from.isAfter(through)) return List.of();
+        var extra = generator.generate(rule, from, through);
+        return extra.isEmpty() ? List.of() : eventRepo.saveAll(extra);
     }
 
     @Transactional

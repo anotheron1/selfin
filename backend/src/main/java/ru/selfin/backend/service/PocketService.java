@@ -42,6 +42,11 @@ public class PocketService {
                 PocketEngine.calculate(assembler.build(scope, asOfDate).input())));
     }
 
+    PocketResultDto fromOccurrences(LocalDate asOfDate) {
+        return withCulpritCategories(withCategoryNames(PocketEngine.calculate(
+                assembler.buildFromOccurrences(PocketScope.parse(null), asOfDate).input())));
+    }
+
     /**
      * Называет виновника дня минимума категорией, если у него нет описания (ANO-95).
      *

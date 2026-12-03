@@ -349,7 +349,7 @@ public class TargetFundService {
                 // кармашек и остаток растут. confirm=true — подтверждать нечего, это возврат
                 // своих же.
                 if (recorded.signum() != 0) {
-                    doTransfer(id, UUID.randomUUID(), recorded.negate(), true, null, null);
+                    doTransfer(id, UUID.randomUUID(), recorded.negate(), true, null, null, true);
                 }
             } else {
                 // Деньги потрачены на цель. Р10-А (ANO-212, решение владельца 05.10 — А): деньги
@@ -508,7 +508,12 @@ public class TargetFundService {
         // Идемпотентность: повторный запрос с тем же ключом возвращает закэшированный результат
         return transactionRepository.findByIdempotencyKey(idempotencyKey)
                 .map(tx -> toDto(tx.getFund()))
-                .orElseGet(() -> doTransfer(fundId, idempotencyKey, amount, confirm, scope, date));
+                .orElseGet(() -> doTransfer(fundId, idempotencyKey, amount, confirm, scope, date, true));
+    }
+
+    @Transactional
+    public void recordDraftTransfer(UUID fundId, UUID key, BigDecimal amount, LocalDate date) {
+        doTransfer(fundId, key, amount, true, null, date, false);
     }
 
     /**
@@ -524,7 +529,7 @@ public class TargetFundService {
      * @throws ResourceNotFoundException если фонд не найден или удалён
      */
     private TargetFundDto doTransfer(UUID fundId, UUID idempotencyKey, BigDecimal amount,
-                                     boolean confirm, String scope, LocalDate date) {
+                                     boolean confirm, String scope, LocalDate date, boolean audit) {
         TargetFund fund = fundRepository.findById(fundId)
                 .filter(f -> !f.isDeleted())
                 .orElseThrow(() -> new ResourceNotFoundException("TargetFund", fundId));
@@ -621,8 +626,10 @@ public class TargetFundService {
             }
         }
 
-        log.info("fund_transfer fund_id={} amount={} balance_before={} balance_after={} key={}",
-                fundId, amount, oldBalance, newBalance, idempotencyKey);
+        if (audit) {
+            log.info("fund_transfer fund_id={} amount={} balance_before={} balance_after={} key={}",
+                    fundId, amount, oldBalance, newBalance, idempotencyKey);
+        }
 
         return toDto(fund);
     }
@@ -720,8 +727,6 @@ public class TargetFundService {
         settleEnvelope(fund);
         if (delta.signum() < 0) requireAccountKeepsMoney(fund, date, delta.negate());
 
-        log.info("fund_movement_sync fund_id={} key={} movement={} delta={} balance_after={}",
-                fund.getId(), key, desired, delta, fund.getCurrentBalance());
     }
 
     /**
