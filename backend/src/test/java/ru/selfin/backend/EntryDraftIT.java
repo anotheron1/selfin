@@ -93,6 +93,7 @@ class EntryDraftIT {
         JsonNode draft = prepare(request, UUID.randomUUID(), 200);
         String id = draft.path("draftId").asText();
         assertThat(draft.path("status").asText()).isEqualTo("prepared");
+        assertThat(draft.path("items").get(5).path("linkBefore").path("recorded").asText()).isEqualTo("0");
         assertThat(draft.path("items").get(5).path("linkAfter").path("remaining").asText()).isEqualTo("600");
         assertThat(draft.path("items").get(6).path("difference").asText()).isEqualTo("-1599.75");
         assertThat(financeCounts()).containsExactly(1L, 0L, 1L);
@@ -125,6 +126,27 @@ class EntryDraftIT {
         assertThat(read(mvc.perform(get(API + "/" + id)), 200).path("items").findValues("undone")).hasSize(7);
         assertThat(jdbc.queryForObject("SELECT status FROM financial_events WHERE id = ?", String.class, plan))
                 .isEqualTo("PLANNED");
+    }
+
+    @Test
+    void singleFactKeepsLegacyNameLengthAndUsesTheSameReceiptAndUndo() throws Exception {
+        String name = "x".repeat(255);
+        String body = expenseRequest("17.01", ",\"name\":\"" + name + "\"");
+        UUID key = UUID.randomUUID();
+        assertThat(prepare(body, key, 400).path("reason").asText()).isEqualTo("name_too_long");
+        JsonNode draft = read(mvc.perform(post(API).param("singleFact", "true")
+                .header("Idempotency-Key", key).contentType(MediaType.APPLICATION_JSON).content(body)), 200);
+        assertThat(draft.path("status").asText()).isEqualTo("prepared");
+        assertThat(financeCounts()).containsExactly(0L, 0L, 0L);
+        String id = draft.path("draftId").asText();
+        JsonNode saved = read(mvc.perform(post(API + "/" + id + "/commit")), 201);
+        assertThat(read(mvc.perform(post(API + "/" + id + "/commit")), 200)).isEqualTo(saved);
+        JsonNode row = saved.path("items").get(0);
+        assertThat(row.path("name").asText()).isEqualTo(name);
+        assertThat(financeCounts()).containsExactly(1L, 0L, 0L);
+        String ref = row.path("ref").asText();
+        undo(id, ref, previewUndo(id, ref), 201);
+        assertThat(financeCounts()).containsExactly(0L, 0L, 0L);
     }
 
     @Test

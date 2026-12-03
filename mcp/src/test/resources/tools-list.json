@@ -1,5 +1,27 @@
 [
   {
+    "name": "commit_entries",
+    "description": "Открывает одну форму со всеми выбранными строками и сверками. Сохраняет только после согласия.\nПри unknown прочитай get_entry_draft и повтори commit_entries с тем же draftId.\nЕсли уже сохранено, вернётся та же квитанция. При stale подготовь новый просмотр\nи снова получи согласие. Пропуски и влияние на «Свободно» бери из ответа Selfin.\n",
+    "inputSchema": {
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "draftId"
+      ],
+      "properties": {
+        "draftId": {
+          "type": "string",
+          "format": "uuid"
+        }
+      }
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true
+    }
+  },
+  {
     "name": "get_available_money",
     "description": "Показывает прогноз Selfin на фактический период расчёта. Повтори free_text дословно.\nbreakdown объясняет число, caveats — отдельные оговорки. Назови период из horizon\nи скажи, если horizon.fallback=true. Если есть noExpectationsNote, приведи её.\nИнструмент читает прогноз.\n",
     "inputSchema": {
@@ -9,6 +31,73 @@
     },
     "annotations": {
       "readOnlyHint": true
+    }
+  },
+  {
+    "name": "get_entry_context",
+    "description": "Читает категории, копилки и карты. Без section вернёт первые страницы всех трёх списков.\nДля продолжения по каждому списку передай его section и nextOffset. Если имена\nсовпадают, покажи варианты. today — дата Selfin. Для конкретной строки плана есть get_plan_context.\n",
+    "inputSchema": {
+      "additionalProperties": false,
+      "type": "object",
+      "properties": {
+        "section": {
+          "type": "string",
+          "enum": [
+            "categories",
+            "funds",
+            "cards"
+          ]
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "default": 20
+        }
+      }
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true
+    }
+  },
+  {
+    "name": "get_entry_draft",
+    "description": "Читает страницу черновика или исходной квитанции по draftId. Продолжай с nextOffset.\nНомера строк и карт ведутся отдельно. Повтори free_text до и после дословно вместе с датами\nгоризонтов и относящимися к вопросу оговорками. При comparable=false не выводи разницу.\nСсылки ref из записанной версии нужны для адресной отмены.\n",
+    "inputSchema": {
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "draftId"
+      ],
+      "properties": {
+        "draftId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "default": 20
+        }
+      }
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true
     }
   },
   {
@@ -120,6 +209,137 @@
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true
+    }
+  },
+  {
+    "name": "prepare_entries",
+    "description": "Готовит один черновик из трат, доходов, переводов в копилки, разовых планов и сверок карт.\nПередавай только распознанные реквизиты без исходного файла, полного текста или ссылок.\nСуммы RUB передавай строками с точкой и до двух знаков после неё, без знака и разделителей тысяч.\nДата — ISO-день, today или yesterday. Сегодня по умолчанию подходит для короткой фразы.\nДля выписки, фото или СМС уточняй пропущенные даты. При неясных цифрах, категории\nили назначении спроси человека. Вариант категории передавай как categoryHint, однозначный\nвыбор как categoryId. Характер наследуется из категории, HIGH — Бронь, MEDIUM — Ожидание,\nLOW — Хотелка. Неоплаченный счёт с известными датой и суммой — plan_expense с HIGH.\nБудущий расход или доход станет разовым планом. Для серии используй инструменты плана.\nОтложенные деньги — fund с fundId. Для покупки, которую гасят частями, расход с onCredit=true.\nЕсли карту гасят целиком, это обычный расход. При неясном способе погашения спроси.\nДля обновления карты нужны её accountId и текущее число после операций из этой пачки.\nДля кредитки уточни сумму, которую ещё можно потратить. Остаток со старого снимка уточняй.\nЗаписи проходят по правилам Selfin для основной. Уточни до записи, если человек указал другую карту.\nВозможный дубль по умолчанию пропускается. Покажи совпадение и ставь decision=separate\nтолько по просьбе записать отдельную покупку. Для явного пропуска используй decision=skip.\nПокажи возможные брони и действующую связь с ожиданием. Для оплаты выбранной брони\nпередай planId и planDate. Уточнение или правка — вся пачка с replacesDraftId.\nprepared разрешает показать форму через commit_entries. При clarify сначала уточни строки.\nОт 1 до 200 строк и сверок вместе. Для просмотра хвоста используй get_entry_draft.\n",
+    "inputSchema": {
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "source"
+      ],
+      "properties": {
+        "source": {
+          "type": "string",
+          "enum": [
+            "text",
+            "statement",
+            "image",
+            "sms"
+          ]
+        },
+        "replacesDraftId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "rows": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "expense",
+                  "income",
+                  "fund",
+                  "plan_expense",
+                  "plan_income"
+                ]
+              },
+              "amount": {
+                "type": "string",
+                "pattern": "^[0-9]{1,17}([.][0-9]{1,2})?$"
+              },
+              "date": {
+                "type": "string",
+                "pattern": "^(today|yesterday|[0-9]{4}-[0-9]{2}-[0-9]{2})$"
+              },
+              "categoryId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "categoryHint": {
+                "type": "string",
+                "maxLength": 120
+              },
+              "name": {
+                "type": "string",
+                "maxLength": 120
+              },
+              "character": {
+                "type": "string",
+                "enum": [
+                  "HIGH",
+                  "MEDIUM",
+                  "LOW"
+                ]
+              },
+              "fundId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "onCredit": {
+                "type": "boolean"
+              },
+              "planId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "planDate": {
+                "type": "string",
+                "pattern": "^(today|yesterday|[0-9]{4}-[0-9]{2}-[0-9]{2})$"
+              },
+              "decision": {
+                "type": "string",
+                "enum": [
+                  "include",
+                  "skip",
+                  "separate"
+                ]
+              }
+            }
+          }
+        },
+        "balances": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "accountId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "amount": {
+                "type": "string",
+                "pattern": "^[0-9]{1,17}([.][0-9]{1,2})?$"
+              },
+              "date": {
+                "type": "string",
+                "pattern": "^(today|yesterday|[0-9]{4}-[0-9]{2}-[0-9]{2})$"
+              },
+              "decision": {
+                "type": "string",
+                "enum": [
+                  "include",
+                  "skip"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false
     }
   },
   {
@@ -384,6 +604,41 @@
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
+      "idempotentHint": true
+    }
+  },
+  {
+    "name": "undo_entry",
+    "description": "Показывает форму отмены для одной записи по ref или оставшихся записей пачки по draftId.\nДействует сутки после записи через Selfin MCP. При unknown повтори тот же выбор.\nПри конфликте по всей пачке можно отдельно проверить нужную строку.\n",
+    "inputSchema": {
+      "oneOf": [
+        {
+          "required": [
+            "draftId"
+          ]
+        },
+        {
+          "required": [
+            "ref"
+          ]
+        }
+      ],
+      "additionalProperties": false,
+      "type": "object",
+      "properties": {
+        "draftId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "ref": {
+          "type": "string",
+          "format": "uuid"
+        }
+      }
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
       "idempotentHint": true
     }
   }

@@ -68,10 +68,20 @@ public class EntryDraftService {
         return transaction(() -> rows.context(LocalDate.now(clock), section, offset, limit));
     }
 
-    public ObjectNode prepare(EntryDraftRequest request, UUID attempt) {
+    public ObjectNode prepare(EntryDraftRequest request, UUID attempt, boolean singleFact) {
         int count = request.rows().size() + request.balances().size();
         if (count < 1 || count > 200) throw outcome(400, "rejected", "element_count");
-        String hash = EntryDraftStore.hash(json.valueToTree(request).toString());
+        if (singleFact) {
+            if (request.rows().size() != 1 || !request.balances().isEmpty() || request.replacesDraftId() != null
+                    || request.source() != EntryDraftRequest.Source.text
+                    || request.rows().getFirst().kind() != EntryDraftRequest.Kind.expense
+                    || Boolean.TRUE.equals(request.rows().getFirst().onCredit())) {
+                throw outcome(400, "rejected", "single_expense_required");
+            }
+        } else if (request.rows().stream().anyMatch(row -> row.name() != null && row.name().length() > 120)) {
+            throw outcome(400, "rejected", "name_too_long");
+        }
+        String hash = EntryDraftStore.hash((singleFact ? "fact/" : "") + json.valueToTree(request).toString());
         return transaction(() -> {
             Instant now = clock.instant();
             var previous = store.attempt(attempt);
@@ -97,6 +107,9 @@ public class EntryDraftService {
                 }
             }
             Simulation simulation = savepoint.preview(() -> apply(request, id, today));
+            if (singleFact && simulation.view().path("rows").get(0).path("kind").asText().equals("plan_expense")) {
+                throw outcome(409, "stale", "day_changed");
+            }
             String status = simulation.view().path("status").asText();
             if (replacement != null) store.finish(replacement.id(), "replaced");
             store.insert(id, attempt, hash, null, now, now.plus(LIFETIME), status, snapshot(request, simulation));

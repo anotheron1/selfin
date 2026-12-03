@@ -208,6 +208,17 @@ class EntryDraftRows {
                 .filter(EntryDraftRows::isOpenPlan).filter(p -> remaining(p).signum() > 0).isEmpty()) {
             throw EntryDraftService.outcome(409, "rejected", "selected_plan_already_settled");
         }
+        if (item.planId() != null) {
+            var plan = events.findById(item.planId()).orElseThrow();
+            ObjectNode before = planView(plan).put("recorded", money(recorded(plan)));
+            before.remove("id");
+            item.view().set("linkBefore", before);
+        } else if (!isPlan(item.kind()) && !item.onCredit()) {
+            eventService.factPreview(category, item.date(), type, item.priority()).ifPresent(plan ->
+                    item.view().set("linkBefore", json.createObjectNode().put("name", plan.name())
+                            .put("date", plan.date().toString()).put("amount", money(plan.plannedAmount()))
+                            .put("recorded", money(plan.recorded()))));
+        }
         var saved = isPlan(item.kind())
                 ? eventService.createIdempotent(key, new FinancialEventCreateDto(item.date(), category, type,
                         item.amount(), item.priority(), item.name(), null, null, null))
@@ -315,8 +326,12 @@ class EntryDraftRows {
     }
 
     private BigDecimal remaining(FinancialEvent plan) {
+        return PlanRemainder.of(plan.getPlannedAmount(), recorded(plan));
+    }
+
+    private BigDecimal recorded(FinancialEvent plan) {
         var paid = PlanRemainder.settledByAggregates(events.findFactAggregatesByPlanIds(List.of(plan.getId())));
-        return PlanRemainder.of(plan.getPlannedAmount(), paid.getOrDefault(plan.getId(), BigDecimal.ZERO));
+        return paid.getOrDefault(plan.getId(), BigDecimal.ZERO);
     }
 
     private static boolean isOpenPlan(FinancialEvent e) {

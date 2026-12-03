@@ -30,8 +30,9 @@ public class EntryDraftController {
 
     @PostMapping
     @WritesData(false)
-    public String prepare(@RequestHeader("Idempotency-Key") UUID attempt, @Valid @RequestBody EntryDraftRequest input) {
-        return drafts.prepare(input, attempt).toString();
+    public String prepare(@RequestHeader("Idempotency-Key") UUID attempt, @Valid @RequestBody EntryDraftRequest input,
+                          @RequestParam(defaultValue = "false") boolean singleFact) {
+        return drafts.prepare(input, attempt, singleFact).toString();
     }
 
     @GetMapping("/{id}")

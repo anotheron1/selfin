@@ -46,6 +46,7 @@ class SelfinMcpStdioTest {
 
     private final AtomicInteger writes = new AtomicInteger();
     private HttpServer selfin;
+    private EntryApiFixture entries;
     private String baseUrl;
     private volatile String pocketResponse = "{\"trajectory\":[{\"date\":\"2026-11-30\"}]}";
 
@@ -58,15 +59,8 @@ class SelfinMcpStdioTest {
                   "priority":"HIGH","systemKind":null}]
                 """.formatted(CATEGORY)));
         selfin.createContext("/api/v1/events/indefinite-plan-rules", exchange -> json(exchange, 200, "[]"));
-        selfin.createContext("/api/v1/events/fact-preview", exchange -> json(exchange, 204, ""));
-        selfin.createContext("/api/v1/events/facts", exchange -> {
-            writes.incrementAndGet();
-            json(exchange, 201, """
-                    {"id":"00000000-0000-0000-0000-000000000272","date":"2026-11-30",
-                     "categoryId":"%s","type":"EXPENSE","factAmount":100,"priority":"HIGH",
-                     "description":"Синтетическая трата","eventKind":"FACT","onCredit":false}
-                    """.formatted(CATEGORY));
-        });
+        entries = new EntryApiFixture(writes, "2026-11-30");
+        selfin.createContext("/api/v1/entry-drafts", entries::handle);
         selfin.createContext("/api/v1/events", exchange -> {
             if ("POST".equals(exchange.getRequestMethod())) {
                 writes.incrementAndGet();
@@ -137,7 +131,7 @@ class SelfinMcpStdioTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"save_plan", "save_fact"})
+    @ValueSource(strings = {"save_plan", "save_fact", "commit_entries"})
     void writesOnlyAfterAffirmativeReply(String tool) throws Exception {
         try (var mcp = new StdioMcp(baseUrl)) {
             String draftId = mcp.prepare(tool);
@@ -150,8 +144,8 @@ class SelfinMcpStdioTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"save_plan,decline,declined", "save_fact,decline,declined",
-            "save_plan,cancel,cancelled", "save_fact,cancel,cancelled"})
+    @CsvSource({"save_plan,decline,declined", "save_fact,decline,declined", "commit_entries,decline,declined",
+            "save_plan,cancel,cancelled", "save_fact,cancel,cancelled", "commit_entries,cancel,cancelled"})
     void handlesDeclineAndCancelWithoutWriting(String tool, String action, String expected) throws Exception {
         try (var mcp = new StdioMcp(baseUrl)) {
             var args = Map.<String, Object>of("draftId", mcp.prepare(tool));
@@ -174,7 +168,8 @@ class SelfinMcpStdioTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"save_plan,false", "save_fact,false", "save_plan,true", "save_fact,true"})
+    @CsvSource({"save_plan,false", "save_fact,false", "commit_entries,false",
+            "save_plan,true", "save_fact,true", "commit_entries,true"})
     void refusesWritesWithoutFormCapability(String tool, boolean urlOnly) throws Exception {
         try (var mcp = new StdioMcp(baseUrl)) {
             var capabilities = urlOnly ? Map.of("elicitation", Map.of("url", Map.of())) : Map.of();
@@ -186,7 +181,7 @@ class SelfinMcpStdioTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"save_plan", "save_fact"})
+    @ValueSource(strings = {"save_plan", "save_fact", "commit_entries"})
     void requiresExplicitYesAndKeepsDraftRetryable(String tool) throws Exception {
         try (var mcp = new StdioMcp(baseUrl)) {
             var args = Map.<String, Object>of("draftId", mcp.prepare(tool));
@@ -207,7 +202,7 @@ class SelfinMcpStdioTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"save_plan", "save_fact"})
+    @ValueSource(strings = {"save_plan", "save_fact", "commit_entries"})
     void reportsFailedElicitationWithoutWriting(String tool) throws Exception {
         try (var mcp = new StdioMcp(baseUrl)) {
             String draftId = mcp.prepare(tool);
@@ -225,6 +220,116 @@ class SelfinMcpStdioTest {
         }
     }
 
+    @Test
+    void showsAllPagesInOneFormAndRecoversLostMixedReceiptAfterRestart() throws Exception {
+        entries.losePrepare = true;
+        entries.loseCommit = true;
+        Map<String, Object> args;
+        try (var mcp = new StdioMcp(baseUrl)) {
+            mcp.initialize();
+            mcp.call(2, "get_entry_context", Map.of("section", "cards", "limit", 1));
+            assertEquals("2026-11-30", structured(mcp, 2).get("today"));
+            var rows = new java.util.ArrayList<Map<String, Object>>(java.util.Collections.nCopies(100, expense()));
+            rows.add(Map.of("kind", "expense", "name", "Последняя строка", "decision", "skip"));
+            mcp.call(3, "prepare_entries", Map.of("source", "statement", "rows", rows,
+                    "balances", List.of(Map.of("accountId", EntryApiFixture.CARD, "amount", "48100"))));
+            var draft = structured(mcp, 3);
+            assertEquals("prepared", draft.get("status"));
+            assertEquals(true, draft.get("truncated"));
+            assertEquals(20, draft.get("nextOffset"));
+            assertEquals(2, entries.attempts.size());
+            assertEquals(entries.attempts.getFirst(), entries.attempts.getLast());
+            args = Map.of("draftId", draft.get("draftId"));
+            mcp.call(4, "get_entry_draft", Map.of("draftId", draft.get("draftId"), "offset", 100));
+            assertEquals(1, ((List<?>) structured(mcp, 4).get("balances")).size());
+            mcp.call(5, "commit_entries", Map.of("draftId", draft.get("draftId"), "confirm", true));
+            assertToolError(mcp, 5, null);
+            mcp.call(6, "commit_entries", args);
+            var form = mcp.readRequest("elicitation/create");
+            String message = (String) child(form, "params").get("message");
+            assertTrue(message.contains("Последняя строка"));
+            assertTrue(message.contains("Основная · 48100\u00a0₽"));
+            assertTrue(message.contains("700\u00a0₽ меньше"));
+            assertTrue(message.contains("Свободно 17\u00a0000\u00a0₽"));
+            assertTrue(message.contains("Всего к записи · Расход 250\u00a0₽"));
+            assertEquals(0, entries.commits.get());
+            mcp.accept(form.get("id"));
+            assertEquals("unknown", structured(mcp, 6).get("status"));
+            assertEquals(1, writes.get());
+        }
+        try (var restarted = new StdioMcp(baseUrl)) {
+            restarted.initialize(Map.of());
+            restarted.call(2, "commit_entries", args);
+            var receipt = structured(restarted, 2);
+            assertEquals("saved", receipt.get("status"));
+            assertEquals(101, receipt.get("savedCount"));
+            assertEquals(EntryApiFixture.REF, ((Map<?, ?>) ((List<?>) receipt.get("rows")).getFirst()).get("ref"));
+            assertEquals("Свободно 17\u00a0000\u00a0₽", child(child(receipt, "pocket"), "after").get("free_text"));
+            assertEquals(1, entries.commits.get());
+        }
+    }
+
+    @Test
+    void undoRequiresFormAndRecoversTheReceiptForTheSameRef() throws Exception {
+        var args = Map.<String, Object>of("ref", EntryApiFixture.REF);
+        entries.loseUndo = true;
+        try (var mcp = new StdioMcp(baseUrl)) {
+            var draft = mcp.prepare("commit_entries");
+            mcp.call(3, "commit_entries", Map.of("draftId", draft));
+            mcp.accept(mcp.readRequest("elicitation/create").get("id"));
+            assertEquals("saved", structured(mcp, 3).get("status"));
+        }
+        try (var mcp = new StdioMcp(baseUrl)) {
+            mcp.initialize(Map.of());
+            mcp.call(2, "undo_entry", args);
+            assertToolError(mcp, 2, McpText.CONFIRM_UNSUPPORTED);
+        }
+        try (var mcp = new StdioMcp(baseUrl)) {
+            mcp.initialize();
+            mcp.call(2, "undo_entry", Map.of("ref", EntryApiFixture.REF, "draftId", EntryApiFixture.DRAFT));
+            assertToolError(mcp, 2, null);
+            mcp.call(3, "undo_entry", Map.of("ref", EntryApiFixture.REF, "previewToken", "a".repeat(64), "confirm", true));
+            assertToolError(mcp, 3, null);
+            for (String action : List.of("decline", "cancel")) {
+                mcp.call(4, "undo_entry", args);
+                mcp.reply(mcp.readRequest("elicitation/create").get("id"), action, Map.of("confirm", true));
+                assertEquals(action.equals("decline") ? "declined" : "cancelled", structured(mcp, 4).get("status"));
+            }
+            mcp.call(5, "undo_entry", args);
+            mcp.failElicitation(mcp.readRequest("elicitation/create").get("id"));
+            assertToolError(mcp, 5, McpText.CONFIRM_FAILED);
+            mcp.call(6, "undo_entry", args);
+            mcp.reply(mcp.readRequest("elicitation/create").get("id"), "accept", Map.of("confirm", false));
+            assertToolError(mcp, 6, McpText.CONFIRM_FAILED);
+            assertEquals(0, entries.undos.get());
+            mcp.call(7, "undo_entry", args);
+            var form = mcp.readRequest("elicitation/create");
+            assertTrue(child(form, "params").get("message").toString().contains("После отмены"));
+            mcp.accept(form.get("id"));
+            assertEquals("unknown", structured(mcp, 7).get("status"));
+        }
+        try (var restarted = new StdioMcp(baseUrl)) {
+            restarted.initialize(Map.of());
+            restarted.call(2, "undo_entry", args);
+            var receipt = structured(restarted, 2);
+            assertEquals("undone", receipt.get("status"));
+            assertEquals(List.of(EntryApiFixture.REF), receipt.get("refs"));
+            assertFalse(receipt.containsKey("previewToken"));
+            assertEquals(1, entries.undos.get());
+        }
+    }
+
+    private static Map<String, Object> expense() {
+        return Map.of("kind", "expense", "name", "Кафе", "amount", "250",
+                "categoryId", CATEGORY.toString(), "date", "today");
+    }
+
+    private static Map<String, Object> structured(StdioMcp mcp, int id) throws Exception {
+        var result = child(mcp.readResponse(id), "result");
+        assertEquals(false, result.get("isError"), result::toString);
+        return child(result, "structuredContent");
+    }
+
     private void assertSaved(StdioMcp mcp, String tool, int id) throws Exception {
         var result = child(mcp.readResponse(id), "result");
         assertFalse((Boolean) result.get("isError"));
@@ -240,7 +345,12 @@ class SelfinMcpStdioTest {
     private static void assertToolError(StdioMcp mcp, int id, String message) throws Exception {
         var result = child(mcp.readResponse(id), "result");
         assertTrue((Boolean) result.get("isError"));
-        assertEquals(message, ((Map<?, ?>) ((List<?>) result.get("content")).getFirst()).get("text"));
+        Object actual = ((Map<?, ?>) ((List<?>) result.get("content")).getFirst()).get("text");
+        if (message == null) {
+            assertTrue(actual.toString().contains("input validation failed"), actual::toString);
+        } else {
+            assertEquals(message, actual);
+        }
     }
 
     private static void json(HttpExchange exchange, int status, String body) throws IOException {
@@ -334,6 +444,8 @@ class SelfinMcpStdioTest {
                 call(2, "prepare_plan", Map.of("rows", new Object[]{Map.of(
                         "name", "Синтетический план", "type", "EXPENSE", "amount", "100",
                         "date", "2026-12-01", "categoryId", CATEGORY.toString(), "character", "HIGH")}));
+            } else if ("commit_entries".equals(saveTool)) {
+                call(2, "prepare_entries", Map.of("source", "text", "rows", List.of(expense())));
             } else {
                 call(2, "prepare_fact", Map.of(
                         "name", "Синтетическая трата", "amount", "100", "date", "2026-11-30",

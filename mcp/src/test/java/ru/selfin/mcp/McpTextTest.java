@@ -21,7 +21,7 @@ class McpTextTest {
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE | Pattern.UNICODE_CHARACTER_CLASS);
     private static final Pattern JAVA_TOKEN = Pattern.compile(
             "//[^\\r\\n]*|/\\*(?s:.*?)\\*/|'(?:\\\\.|[^'\\\\\\r\\n])*'"
-                    + "|(\"\"\"(?:\\\\[\\s\\S]|(?!\"\"\")[^\\\\])*\"\"\"|\"(?:\\\\.|[^\"\\\\\\r\\n])*\")");
+                    + "|(\"\"\"(?:\\\\[\\s\\S]|(?!\"\"\")[^\\\\])*+\"\"\"|\"(?:\\\\.|[^\"\\\\\\r\\n])*\")");
     private static final Pattern RUSSIAN_TEXT = Pattern.compile("[\\p{IsCyrillic}₽]");
 
     @Test
@@ -30,6 +30,7 @@ class McpTextTest {
         assertTrue(hasRussianLiteral("String title = \"\"\"\nОстаток на счёте\n\"\"\";"));
         assertFalse(hasRussianLiteral("// \"\"\" Не код\nString schema = \"\"\"\n{\"type\":\"object\"}\n\"\"\";"));
         assertFalse(hasRussianLiteral("char letter = 'ё'; /* \"Остаток\" */"));
+        assertTrue(hasRussianLiteral("String schema = \"\"\"\n" + "x".repeat(10000) + "\nОстаток\n\"\"\";"));
     }
 
     @Test

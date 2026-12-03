@@ -26,7 +26,7 @@ public record EntryDraftRequest(
     public record Row(
             Kind kind, Object amount, @Size(max = 10) String date, UUID categoryId,
             @Size(max = 120) @Pattern(regexp = "[^\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]*") String categoryHint,
-            @Size(max = 120) @Pattern(regexp = "[^\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]*") String name,
+            @Size(max = 255) @Pattern(regexp = "[^\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]*") String name,
             Priority character, UUID fundId, Boolean onCredit, UUID planId,
             @Size(max = 10) String planDate, Decision decision) {}
 

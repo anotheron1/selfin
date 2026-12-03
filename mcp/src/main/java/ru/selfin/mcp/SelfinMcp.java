@@ -22,6 +22,45 @@ public final class SelfinMcp {
             "type", "object",
             "properties", Map.of("confirm", Map.of("type", "boolean", "title", CONFIRM_TITLE)),
             "required", List.of("confirm"));
+    private static final String PAGE_FIELDS = """
+            "offset":{"type":"integer","minimum":0,"default":0},
+            "limit":{"type":"integer","minimum":1,"maximum":100,"default":20}
+            """;
+    private static final String DRAFT_ID_SCHEMA = """
+            {"type":"object","required":["draftId"],"additionalProperties":false,"properties":{
+                "draftId":{"type":"string","format":"uuid"}
+            }}
+            """;
+    private static final String PREPARE_ENTRIES_SCHEMA = """
+            {"type":"object","required":["source"],"additionalProperties":false,"properties":{
+                "source":{"type":"string","enum":["text","statement","image","sms"]},
+                "replacesDraftId":{"type":"string","format":"uuid"},
+                "rows":{"type":"array","maxItems":200,"items":{
+                    "type":"object","additionalProperties":false,"properties":{
+                        "kind":{"type":"string","enum":["expense","income","fund","plan_expense","plan_income"]},
+                        "amount":{"type":"string","pattern":"^[0-9]{1,17}([.][0-9]{1,2})?$"},
+                        "date":{"type":"string","pattern":"^(today|yesterday|[0-9]{4}-[0-9]{2}-[0-9]{2})$"},
+                        "categoryId":{"type":"string","format":"uuid"},
+                        "categoryHint":{"type":"string","maxLength":120},
+                        "name":{"type":"string","maxLength":120},
+                        "character":{"type":"string","enum":["HIGH","MEDIUM","LOW"]},
+                        "fundId":{"type":"string","format":"uuid"},
+                        "onCredit":{"type":"boolean"},
+                        "planId":{"type":"string","format":"uuid"},
+                        "planDate":{"type":"string","pattern":"^(today|yesterday|[0-9]{4}-[0-9]{2}-[0-9]{2})$"},
+                        "decision":{"type":"string","enum":["include","skip","separate"]}
+                    }
+                }},
+                "balances":{"type":"array","maxItems":200,"items":{
+                    "type":"object","additionalProperties":false,"properties":{
+                        "accountId":{"type":"string","format":"uuid"},
+                        "amount":{"type":"string","pattern":"^[0-9]{1,17}([.][0-9]{1,2})?$"},
+                        "date":{"type":"string","pattern":"^(today|yesterday|[0-9]{4}-[0-9]{2}-[0-9]{2})$"},
+                        "decision":{"type":"string","enum":["include","skip"]}
+                    }
+                }}
+            }}
+            """;
 
     public static void main(String[] args) {
         String baseUrl = System.getenv("SELFIN_MCP_BASE_URL");
@@ -53,7 +92,8 @@ public final class SelfinMcp {
                 .annotations(McpSchema.ToolAnnotations.builder().readOnlyHint(true).build())
                 .build();
         var plans = new PlanTools(selfin);
-        var facts = new FactTools(selfin);
+        var entries = new EntryTools(selfin);
+        var facts = new FactTools(selfin, entries);
         var expensePreview = new ExpensePreview(selfin);
         var analytics = new ExpenseAnalytics(selfin);
         return specification
@@ -129,13 +169,40 @@ public final class SelfinMcp {
                         }}
                         """), (exchange, request) -> planCall(() ->
                         facts.prepare(arguments(request, FactTools.Request.class))))
-                .toolCall(planTool("save_fact", false, SAVE_FACT, """
+                .toolCall(planTool("save_fact", false, SAVE_FACT, DRAFT_ID_SCHEMA), (exchange, request) -> planCall(() ->
+                        entries.save(draftId(request), true, lines -> confirm(exchange, CONFIRM_FACT, lines))))
+                .toolCall(planTool("get_entry_context", true, GET_ENTRY_CONTEXT, """
+                        {"type":"object","additionalProperties":false,"properties":{
+                            "section":{"type":"string","enum":["categories","funds","cards"]},%s}}
+                        """.formatted(PAGE_FIELDS)), (exchange, request) -> planCall(() -> {
+                    onlyKeys(request, "section", "offset", "limit");
+                    return entries.context(arguments(request, EntryQuery.class).section(), page(request));
+                }))
+                .toolCall(entryTool("prepare_entries", false, false, PREPARE_ENTRIES, PREPARE_ENTRIES_SCHEMA),
+                        (exchange, request) -> planCall(() -> {
+                            onlyKeys(request, "source", "rows", "balances", "replacesDraftId");
+                            return entries.prepare(arguments(request, EntryTools.Preparation.class));
+                        }))
+                .toolCall(planTool("get_entry_draft", true, GET_ENTRY_DRAFT, """
                         {"type":"object","required":["draftId"],"additionalProperties":false,"properties":{
-                            "draftId":{"type":"string","format":"uuid"}
-                        }}
-                        """), (exchange, request) -> planCall(() ->
-                        facts.save(arguments(request, SaveRequest.class).draftId(),
-                                line -> confirm(exchange, CONFIRM_FACT, List.of(line)))))
+                            "draftId":{"type":"string","format":"uuid"},%s}}
+                        """.formatted(PAGE_FIELDS)), (exchange, request) -> planCall(() -> {
+                    onlyKeys(request, "draftId", "offset", "limit");
+                    return entries.get(arguments(request, SaveRequest.class).draftId(), page(request));
+                }))
+                .toolCall(entryTool("commit_entries", false, true, COMMIT_ENTRIES, DRAFT_ID_SCHEMA),
+                        (exchange, request) -> planCall(() ->
+                                entries.save(draftId(request), false, lines -> confirm(exchange, CONFIRM_ENTRIES, lines))))
+                .toolCall(entryTool("undo_entry", true, true, UNDO_ENTRY, """
+                        {"type":"object","additionalProperties":false,"properties":{
+                            "draftId":{"type":"string","format":"uuid"},
+                            "ref":{"type":"string","format":"uuid"}
+                        },"oneOf":[{"required":["draftId"]},{"required":["ref"]}]}
+                        """), (exchange, request) -> planCall(() -> {
+                    onlyKeys(request, "draftId", "ref");
+                    var choice = arguments(request, UndoRequest.class);
+                    return entries.undo(choice.draftId(), choice.ref(), lines -> confirm(exchange, CONFIRM_ENTRY_UNDO, lines));
+                }))
                 .build();
     }
 
@@ -173,6 +240,35 @@ public final class SelfinMcp {
                 .annotations(McpSchema.ToolAnnotations.builder().readOnlyHint(readOnly)
                         .destructiveHint(false).idempotentHint(true).build())
                 .build();
+    }
+
+    private static McpSchema.Tool entryTool(String name, boolean destructive, boolean idempotent,
+                                           String description, String schema) {
+        return McpSchema.Tool.builder(name).inputSchema(McpJsonDefaults.getMapper(), schema)
+                .description(description)
+                .annotations(McpSchema.ToolAnnotations.builder().readOnlyHint(false)
+                        .destructiveHint(destructive).idempotentHint(idempotent).build())
+                .build();
+    }
+
+    private static void onlyKeys(McpSchema.CallToolRequest request, String... allowed) {
+        if (request.arguments() != null && !List.of(allowed).containsAll(request.arguments().keySet())) {
+            throw new IllegalArgumentException(INVALID_ARGUMENTS);
+        }
+    }
+
+    private static UUID draftId(McpSchema.CallToolRequest request) {
+        onlyKeys(request, "draftId");
+        return arguments(request, SaveRequest.class).draftId();
+    }
+
+    private static EntryTools.Page page(McpSchema.CallToolRequest request) {
+        var args = request.arguments() == null ? Map.of() : request.arguments();
+        if (args.getOrDefault("offset", 0) instanceof Integer offset
+                && args.getOrDefault("limit", 20) instanceof Integer limit) {
+            return new EntryTools.Page(offset, limit);
+        }
+        throw new IllegalArgumentException(INVALID_ARGUMENTS);
     }
 
     enum Decision { ACCEPT, DECLINE, CANCEL }
@@ -250,6 +346,10 @@ public final class SelfinMcp {
     private record PrepareRequest(List<PlanTools.RowInput> rows) {}
 
     private record SaveRequest(UUID draftId) {}
+
+    private record EntryQuery(String section) {}
+
+    private record UndoRequest(UUID draftId, UUID ref) {}
 
     @FunctionalInterface
     private interface PlanOperation {
