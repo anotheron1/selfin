@@ -125,6 +125,15 @@ public class GoalContributionService {
         return schedulable(goal) && !onMainCard(goal);
     }
 
+    /**
+     * Стоящие взносы следуют цели после фиксации: пересчитаны по ней, а посчитать нельзя (стала кредитом) — сняты
+     * (ревью #270, второй круг). Нет взносов — ничего.
+     */
+    public void refresh(TargetFund goal) {
+        if (!active(goal.getId())) return;
+        if (canSchedule(goal)) schedule(goal); else unschedule(goal.getId());
+    }
+
     private boolean onMainCard(TargetFund goal) {
         return goal.getAccountId() != null && accountBalanceService.defaultAccount()
                 .map(a -> a.getId().equals(goal.getAccountId())).orElse(false);

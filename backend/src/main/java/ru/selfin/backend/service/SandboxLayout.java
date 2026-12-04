@@ -108,6 +108,7 @@ public final class SandboxLayout {
             days.add(d);
         }
         int count = days.size();
+        remaining = remaining.setScale(2, RoundingMode.DOWN); // меньше копейки — копить нечего, не деление на ноль
         if (remaining.signum() <= 0 || count == 0) {
             return new GoalContributions(BigDecimal.ZERO, day, income != null, 0, null, null, BigDecimal.ZERO);
         }

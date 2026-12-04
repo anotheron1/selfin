@@ -286,6 +286,11 @@ class SandboxLayoutTest {
         assertThat(k.monthly()).isEqualByComparingTo("0.01");
         assertThat(k.lastAmount()).isEqualByComparingTo("0.01");
         assertThat(k.last()).isEqualTo(LocalDate.of(2028, 8, 1));
+
+        // Меньше копейки — копить нечего, а не деление на ноль (ревью #270, второй круг).
+        assertThat(SandboxLayout.goalContributions(
+                new BigDecimal("0.004"), LocalDate.of(2031, 12, 31), LocalDate.of(2026, 12, 2), List.of()).count())
+                .isZero();
     }
 
     @Test

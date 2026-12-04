@@ -571,6 +571,56 @@ class GoalContributionsIT {
                 .isZero();
     }
 
+    @Test
+    @DisplayName("ревью #270, второй круг: «Что с капиталом» → «Кредит» у цели со взносами — взносы сняты, график кредита стоит")
+    void convertToCredit_dropsContributions() throws Exception {
+        salaryOn25th();
+        String id = goal("64000", target, true);
+        jdbc.update("UPDATE target_funds SET wishlist_status = 'FIXED', credit_rate = 12, credit_term_months = 12 WHERE id = ?::uuid", id);
+
+        mvc.perform(post("/api/v1/wishlist/items/" + id + "/convert").contentType(MediaType.APPLICATION_JSON).content("""
+                        {"sourceKind":"SAVINGS","target":"FUND_WITH_CREDIT","createRecurringPayments":true}"""))
+                .andExpect(status().isOk());
+
+        assertThat(contributions(id)).isEmpty();
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM financial_events WHERE target_fund_id = ?::uuid AND type = 'EXPENSE'
+                  AND status = 'PLANNED' AND NOT is_deleted""", Integer.class, id)).as("график кредита").isEqualTo(12);
+    }
+
+    @Test
+    @DisplayName("ревью #270, второй круг: «Зафиксировать» кредитом у цели, где ещё стоят взносы, — не 400, взносы сняты")
+    void sandboxFixCredit_dropsContributions() throws Exception {
+        salaryOn25th();
+        String id = goal("64000", target, true);
+        jdbc.update("""
+                UPDATE target_funds SET wishlist_status = 'FIXED', purchase_type = 'CREDIT', credit_rate = 12,
+                  credit_term_months = 12 WHERE id = ?::uuid""", id);
+
+        mvc.perform(post("/api/v1/wishlist/items/" + id + "/fix").contentType(MediaType.APPLICATION_JSON).content("""
+                        {"sourceKind":"CREDIT","amount":64000,"date":"%s","stretchMonths":0}""".formatted(target)))
+                .andExpect(status().isOk());
+
+        assertThat(contributions(id)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("ревью #270, второй круг: правка цели без срока не трогает её повторяющийся перевод, заведённый в журнале")
+    void editGoalWithoutDate_keepsOwnSeries() throws Exception {
+        String id = goal("64000", null, null);
+        mvc.perform(post("/api/v1/events").header("Idempotency-Key", UUID.randomUUID())
+                        .contentType(MediaType.APPLICATION_JSON).content("""
+                                {"date":"%s","type":"FUND_TRANSFER","plannedAmount":5000,"priority":"MEDIUM","targetFundId":"%s",
+                                 "recurring":{"frequency":"MONTHLY","dayOfMonth":%d,"startDate":"%s"}}"""
+                                .formatted(today, id, today.getDayOfMonth(), today)))
+                .andExpect(status().isOk());
+        int before = contributions(id).size();
+
+        edit(id, "64000", null, null);
+
+        assertThat(contributions(id)).hasSize(before);
+    }
+
     private BigDecimal pocketSixMonths() throws Exception {
         return json(mvc.perform(get("/api/v1/pocket").param("scope", "MONTHS:6")).andExpect(status().isOk()))
                 .get("pocket").decimalValue();

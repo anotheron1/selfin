@@ -198,8 +198,7 @@ public class TargetFundService {
      */
     private void applyContributions(TargetFund fund, CreditTerms before, Boolean wanted) {
         boolean on = wanted != null ? wanted
-                : (before.goalChangedIn(fund) || !contributions.canSchedule(fund))
-                        && contributions.active(fund.getId());
+                : before.goalChangedIn(fund) && contributions.active(fund.getId());
         if (wanted == null && !on) return;
         if (on && contributions.canSchedule(fund)) {
             contributions.schedule(fund);
@@ -929,17 +928,21 @@ public class TargetFundService {
      * Условия кредита, от которых зависит его график (ANO-225). Суммы — по значению: 12 и 12.00 — одна
      * ставка, иначе правка имени переставила бы график и стёрла поправленные вручную будущие платежи.
      */
-    private record CreditTerms(BigDecimal amount, LocalDate purchase, BigDecimal rate, Integer term, UUID account) {
+    private record CreditTerms(BigDecimal amount, LocalDate purchase, BigDecimal rate, Integer term, UUID account,
+                               FundPurchaseType kind) {
 
         static CreditTerms of(TargetFund fund) {
             return new CreditTerms(fund.getTargetAmount(), fund.getTargetDate(),
-                    fund.getCreditRate(), fund.getCreditTermMonths(), fund.getAccountId());
+                    fund.getCreditRate(), fund.getCreditTermMonths(), fund.getAccountId(), fund.getPurchaseType());
         }
 
-        /** Цель, срок или счёт — то, из чего считаются взносы цели: на счёте накопленное своё (ревью Gemini #270). */
+        /**
+         * Цель, срок, счёт или вид — то, из чего считаются взносы цели: на счёте накопленное своё (ревью Gemini #270),
+         * у кредита взносов нет. Прочая правка (имя) стоящие переводы не трогает (ревью #270, второй круг).
+         */
         boolean goalChangedIn(TargetFund fund) {
             return differ(amount, fund.getTargetAmount()) || !Objects.equals(purchase, fund.getTargetDate())
-                    || !Objects.equals(account, fund.getAccountId());
+                    || !Objects.equals(account, fund.getAccountId()) || kind != fund.getPurchaseType();
         }
 
         boolean changedIn(TargetFund fund) {
