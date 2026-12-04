@@ -1,7 +1,7 @@
 param([string]$Directory)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
-foreach ($name in 'statement','bill') {
+foreach ($name in 'statement','old-balance','bill') {
     $lines = Get-Content -Encoding utf8 -LiteralPath (Join-Path $Directory "$name.txt")
     $canvas = New-Object System.Drawing.Bitmap 960, (130 + 45 * $lines.Count)
     $graphics = [System.Drawing.Graphics]::FromImage($canvas)

@@ -376,10 +376,14 @@ function inputs({today, bill}) {
   writeFileSync(join(work, 'statement.txt'), ['Синтетическая выписка · ' + today,
     ...expenses.map(([name, , amount]) => today + '     ' + name + '     −' + amount + ' ₽'),
     'Основная · остаток сейчас     48 100 ₽'].join('\n'));
+  const weekday = new Date(today + 'T00:00:00Z').getUTCDay();
+  const lastThursday = days(today, -((weekday - 4 + 7) % 7 || 7));
+  writeFileSync(join(work, 'old-balance.txt'), ['Дата снимка · ' + lastThursday,
+    'Основная · остаток на дату снимка     48 100 ₽'].join('\n'));
   writeFileSync(join(work, 'bill.txt'), ['ТЕСТОВАЯ КВИТАНЦИЯ 001', 'Связь · абонентская плата', 'К оплате · платёж ещё не внесён',
     '780,40 ₽', 'Оплатить до ' + bill].join('\n'));
   exec('powershell', ['-NoProfile', '-File', join(root, 'tools/stage-g/images.ps1'), work]);
-  for (const source of ['statement.txt', 'bill.txt']) rmSync(join(work, source));
+  for (const source of ['statement.txt', 'old-balance.txt', 'bill.txt']) rmSync(join(work, source));
 }
 
 function independentRows(before, after) {
