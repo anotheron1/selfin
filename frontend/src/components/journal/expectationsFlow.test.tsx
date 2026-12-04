@@ -225,6 +225,8 @@ function installMiniDom() {
         CustomEvent: class { type: string; detail: unknown; constructor(t: string, o?: { detail?: unknown }) { this.type = t; this.detail = o?.detail; } },
     };
     doc.defaultView = win;
+    // Node 20 в CI без глобального navigator (в Node 21+ он есть).
+    Object.defineProperty(globalThis, 'navigator', { value: win.navigator, configurable: true, writable: true });
     Object.assign(globalThis, {
         IS_REACT_ACT_ENVIRONMENT: true,
         window: win,
