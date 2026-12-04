@@ -286,10 +286,18 @@ async function protocol(foreign) {
         rows.push({kind: 'expense', amount: run.number === 18 ? '270' : '250', date: run.today, categoryId: run.categories.Кафе});
       }
       const source = {10: 'image', 16: 'statement', 18: 'sms'}[run.number] ?? 'text';
-      const draft = await call('prepare_entries', {rows, balances: [], source});
+      if (run.number === 18) {
+        const incomplete = await call('prepare_entries', {rows: rows.slice(0, -1), balances: [], source, sourceItemCount: rows.length});
+        assert.equal(incomplete.status, 'clarify');
+        assert.equal(incomplete.draftId, undefined);
+        assert.equal(incomplete.problems.length, 1);
+        assert.equal(run.http.length, 0);
+      }
+      const draft = await call('prepare_entries', {rows, balances: [], source, sourceItemCount: rows.length});
       assert.equal(draft.status, 'prepared');
       const receipt = await call('commit_entries', {draftId: draft.draftId});
       assert.equal(receipt.status, run.options.cancel ? 'cancelled' : 'saved');
+      if (run.number === 18) assert.equal(receipt.problems.length, 1);
     }
   } finally {
     p.kill();

@@ -34,6 +34,7 @@ public final class SelfinMcp {
     private static final String PREPARE_ENTRIES_SCHEMA = """
             {"type":"object","required":["source"],"additionalProperties":false,"properties":{
                 "source":{"type":"string","enum":["text","statement","image","sms"]},
+                "sourceItemCount":{"type":"integer","minimum":1,"maximum":200},
                 "replacesDraftId":{"type":"string","format":"uuid"},
                 "rows":{"type":"array","maxItems":200,"items":{
                     "type":"object","additionalProperties":false,"properties":{
@@ -180,7 +181,11 @@ public final class SelfinMcp {
                 }))
                 .toolCall(entryTool("prepare_entries", false, false, PREPARE_ENTRIES, PREPARE_ENTRIES_SCHEMA),
                         (exchange, request) -> planCall(() -> {
-                            onlyKeys(request, "source", "rows", "balances", "replacesDraftId");
+                            onlyKeys(request, "source", "sourceItemCount", "rows", "balances", "replacesDraftId");
+                            if (request.arguments() != null && request.arguments().containsKey("sourceItemCount")
+                                    && !(request.arguments().get("sourceItemCount") instanceof Integer)) {
+                                throw new IllegalArgumentException(INVALID_ARGUMENTS);
+                            }
                             return entries.prepare(arguments(request, EntryTools.Preparation.class));
                         }))
                 .toolCall(planTool("get_entry_draft", true, GET_ENTRY_DRAFT, """

@@ -235,6 +235,25 @@ class SelfinMcpStdioTest {
     }
 
     @Test
+    void reportsMissingImportRowsBeforePreparingAnyDraft() throws Exception {
+        try (var mcp = new StdioMcp(baseUrl)) {
+            mcp.initialize();
+            var rows = List.of(expense(), expense());
+            mcp.call(2, "prepare_entries", Map.of("source", "sms", "rows", rows));
+            var missingCount = structured(mcp, 2);
+            assertEquals("clarify", missingCount.get("status"));
+            assertEquals(List.of(McpText.ENTRY_SOURCE_COUNT_REQUIRED), missingCount.get("problems"));
+            mcp.call(3, "prepare_entries", Map.of("source", "sms", "sourceItemCount", 3, "rows", rows));
+            var mismatch = structured(mcp, 3);
+            assertEquals("clarify", mismatch.get("status"));
+            assertEquals(List.of(McpText.ENTRY_SOURCE_COUNT_MISMATCH.formatted(3, 2)), mismatch.get("problems"));
+            assertFalse(mismatch.containsKey("draftId"));
+            assertTrue(entries.attempts.isEmpty());
+            assertEquals(0, writes.get());
+        }
+    }
+
+    @Test
     void showsAllPagesInOneFormAndRecoversLostMixedReceiptAfterRestart() throws Exception {
         entries.losePrepare = true;
         entries.loseCommit = true;
@@ -245,7 +264,7 @@ class SelfinMcpStdioTest {
             assertEquals("2026-11-30", structured(mcp, 2).get("today"));
             var rows = new java.util.ArrayList<Map<String, Object>>(java.util.Collections.nCopies(100, expense()));
             rows.add(Map.of("kind", "expense", "name", "Последняя строка", "decision", "skip"));
-            mcp.call(3, "prepare_entries", Map.of("source", "statement", "rows", rows,
+            mcp.call(3, "prepare_entries", Map.of("source", "statement", "sourceItemCount", 102, "rows", rows,
                     "balances", List.of(Map.of("accountId", EntryApiFixture.CARD, "amount", "48100"))));
             var draft = structured(mcp, 3);
             assertEquals("prepared", draft.get("status"));
@@ -255,7 +274,9 @@ class SelfinMcpStdioTest {
             assertEquals(entries.attempts.getFirst(), entries.attempts.getLast());
             args = Map.of("draftId", draft.get("draftId"));
             mcp.call(4, "get_entry_draft", Map.of("draftId", draft.get("draftId"), "offset", 100));
-            assertEquals(1, ((List<?>) structured(mcp, 4).get("balances")).size());
+            var lastPage = structured(mcp, 4);
+            assertEquals(1, ((List<?>) lastPage.get("balances")).size());
+            assertTrue(lastPage.get("problems").toString().contains("Последняя строка"));
             mcp.call(5, "commit_entries", Map.of("draftId", draft.get("draftId"), "confirm", true));
             assertToolError(mcp, 5, null);
             mcp.call(6, "commit_entries", args);

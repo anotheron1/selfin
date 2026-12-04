@@ -1,5 +1,6 @@
 package ru.selfin.mcp;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import io.modelcontextprotocol.json.McpJsonDefaults;
 
 import java.io.IOException;
@@ -42,9 +43,21 @@ final class EntryTools {
 
     Map<String, Object> prepare(Preparation input) throws IOException, InterruptedException {
         int count = size(input.rows()) + size(input.balances());
-        if (count < 1 || count > 200) throw new IllegalArgumentException(ENTRY_COUNT);
         if (input.source() == null) throw new IllegalArgumentException(INVALID_ARGUMENTS);
+        Integer sourceCount = input.sourceItemCount();
+        if (count > 200 || sourceCount != null && (sourceCount < 1 || sourceCount > 200)) {
+            throw new IllegalArgumentException(ENTRY_COUNT);
+        }
+        if (sourceCount == null && input.source() != Source.text) return importProblem(ENTRY_SOURCE_COUNT_REQUIRED);
+        if (sourceCount != null && sourceCount != count) {
+            return importProblem(ENTRY_SOURCE_COUNT_MISMATCH.formatted(sourceCount, count));
+        }
+        if (count == 0) throw new IllegalArgumentException(ENTRY_COUNT);
         return view(prepare(input, false));
+    }
+
+    private static Map<String, Object> importProblem(String message) {
+        return Map.of("status", "clarify", "message", message, "problems", List.of(message));
     }
 
     Map<String, Object> prepare(Preparation input, boolean singleFact) throws IOException, InterruptedException {
@@ -288,6 +301,8 @@ final class EntryTools {
             var items = objects(result.remove("items")).stream().map(McpText::entryView).toList();
             result.put("rows", items.stream().filter(item -> !balance(item)).toList());
             result.put("balances", items.stream().filter(EntryTools::balance).toList());
+            var problems = items.stream().filter(item -> !selected(item)).map(item -> item.get("line")).toList();
+            if (!problems.isEmpty()) result.put("problems", problems);
         }
         if (draft.containsKey("pocket")) result.put("pocket", pocket(draft));
         return result;
@@ -379,7 +394,8 @@ final class EntryTools {
 
     enum Source { text, statement, image, sms }
 
-    record Preparation(Source source, UUID replacesDraftId, List<Row> rows, List<Balance> balances) {}
+    record Preparation(Source source, UUID replacesDraftId, List<Row> rows, List<Balance> balances,
+                       @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) Integer sourceItemCount) {}
 
     // Money is passed unchanged to the API, which distinguishes an unreadable value from a valid string.
     record Row(String kind, Object amount, String date, UUID categoryId, String categoryHint, String name,

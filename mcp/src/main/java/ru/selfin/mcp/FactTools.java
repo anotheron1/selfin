@@ -53,7 +53,7 @@ final class FactTools {
                 PlanTools.nameOf(description), priority, null, null, request.planId(),
                 request.planDate() == null ? null : request.planDate().toString(),
                 Boolean.TRUE.equals(request.separatePurchase()) ? "separate" : null);
-        var draft = entries.prepare(new EntryTools.Preparation(EntryTools.Source.text, null, List.of(row), List.of()), true);
+        var draft = entries.prepare(new EntryTools.Preparation(EntryTools.Source.text, null, List.of(row), List.of(), null), true);
         var items = objects(draft.get("items"));
         if ("prepared".equals(draft.get("status"))) {
             requireSingleExpense(items);
