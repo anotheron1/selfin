@@ -37,5 +37,7 @@ public record TargetFundDto(
          */
         WishlistStatus wishlistStatus,
         /** НЗ (срез 4, п. 7): первым в «Целях», не удаляется; без счёта переводов не принимает. */
-        boolean reserve) {
+        boolean reserve,
+        /** Точный факт последнего перевода; заполнен только ответом POST /funds/{id}/transfer. */
+        UUID transferEventId) {
 }

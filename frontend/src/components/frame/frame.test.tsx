@@ -108,6 +108,19 @@ describe('дорожка экранов раздела', () => {
         expect(html).toMatch(/href="\/analytics"[^>]*aria-current="page"|aria-current="page"[^>]*href="\/analytics"/);
     });
 
+    it('принимает локальные инструменты журнала после вкладок', () => {
+        const html = render('/budget', <SectionTrack tools={<span data-journal-tools>инструменты</span>} />);
+        expect(html).toMatch(/aria-label="Экраны раздела"[\s\S]*data-journal-tools/);
+        expect(html.match(/data-journal-tools/g)).toHaveLength(1);
+    });
+
+    it('не теряет инструменты и текущую вкладку на /budget/', () => {
+        const html = render('/budget/', <SectionTrack tools={<span data-journal-tools>инструменты</span>} />);
+        expect(html).toContain('data-journal-tools');
+        expect(html).toMatch(/href="\/budget"[^>]*aria-current="page"|aria-current="page"[^>]*href="\/budget"/);
+        expect(sectionOf('/budget/')?.key).toBe('journal');
+    });
+
     it('у «Целей» — три экрана', () => {
         const html = track('/funds');
         for (const to of ['/funds', '/wishlist', '/strategy']) expect(html).toContain(`href="${to}"`);

@@ -62,9 +62,13 @@ public class RecurringRule {
     @Column(name = "day_of_month", nullable = false)
     private Integer dayOfMonth;
 
-    /** Только для {@link RecurringFrequency#YEARLY}. NULL для MONTHLY (I1). */
+    /** Только для {@link RecurringFrequency#YEARLY}. NULL для WEEKLY/MONTHLY (I1). */
     @Column(name = "month_of_year")
     private Integer monthOfYear;
+
+    /** Только для {@link RecurringFrequency#WEEKLY} (ISO 1=Пн..7=Вс). NULL для MONTHLY/YEARLY. */
+    @Column(name = "day_of_week")
+    private Integer dayOfWeek;
 
     @Column(name = "start_date", nullable = false)
     private LocalDate startDate;

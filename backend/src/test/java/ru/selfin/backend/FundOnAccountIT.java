@@ -153,6 +153,38 @@ class FundOnAccountIT {
     }
 
     @Test
+    @DisplayName("комментарий перевода в копилку на счёте: остатки карты, вклада, капитал и «Свободно» сходятся и после отмены")
+    void commentedTransfer_toFundOnAccount_keepsBalancesAndUndoConsistent() throws Exception {
+        String fund = fund("Квартира", deposit);
+        BigDecimal capital0 = capitalTotal(), free0 = pocket(), card0 = byRecords(mainCard()), dep0 = byRecords(deposit);
+
+        mvc.perform(post("/api/v1/funds/{id}/transfer", fund)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"amount\":8000,\"confirm\":true,\"date\":\"%s\",\"description\":\"с премии\"}"
+                                .formatted(today)))
+                .andExpect(status().isOk());
+
+        JsonNode events = json(mvc.perform(get("/api/v1/events")
+                        .param("startDate", today.toString()).param("endDate", today.toString()))
+                .andExpect(status().isOk()));
+        String factId = events.get(0).get("id").asText();
+        assertThat(events.get(0).get("targetFundName").asText()).isEqualTo("Квартира");
+        assertThat(events.get(0).get("description").asText()).isEqualTo("с премии");
+        assertThat(byRecords(mainCard())).isEqualByComparingTo(card0.subtract(n("8000")));
+        assertThat(byRecords(deposit)).isEqualByComparingTo(dep0.add(n("8000")));
+        assertThat(capitalTotal()).isEqualByComparingTo(capital0);
+        assertThat(pocket()).isEqualByComparingTo(free0.subtract(n("8000")));
+
+        mvc.perform(delete("/api/v1/events/{id}", factId)).andExpect(status().isNoContent());
+
+        assertThat(byRecords(mainCard())).isEqualByComparingTo(card0);
+        assertThat(byRecords(deposit)).isEqualByComparingTo(dep0);
+        assertThat(capitalTotal()).isEqualByComparingTo(capital0);
+        assertThat(pocket()).isEqualByComparingTo(free0);
+    }
+
+    @Test
     @DisplayName("ANO-158: перевод до привязки копилки к счёту основную не трогает, капитал прошлых дней не переписан")
     void transferBeforeLink_staysOnCard() throws Exception {
         String fund = fund("Отпуск", null);

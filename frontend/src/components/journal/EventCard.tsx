@@ -8,10 +8,9 @@ import {
 import type { FinancialEvent, ScopeEnum } from '../../types/api';
 import FormSheet from '../FormSheet';
 import DeleteRecurringDialog from '../DeleteRecurringDialog';
-import { transferEventId } from '../Fab';
 import { iconOf } from './JournalList';
 import { AttemptKeys } from '../../lib/attemptKey';
-import { dayLabel, duplicateOf, endSeriesDto, eventName, factNote, opensPlan, paidNote, seriesOf } from '../../lib/eventCard';
+import { dayLabel, duplicateOf, endSeriesDto, eventName, factNote, opensPlan, paidNote, planDeleteConflict, seriesOf, transferComment } from '../../lib/eventCard';
 import { fmtDayShort, fmtRub } from '../../lib/format';
 import { fundMovementMessage } from '../../lib/fundMovement';
 import { PRIORITY_DOT_CONFIG } from '../../lib/priority';
@@ -32,9 +31,9 @@ export async function writeDuplicate(e: FinancialEvent, today: string, attempts:
     const amount = e.factAmount ?? 0;
     const head = `Записано: ${eventName(e)}, ${fmtRub(amount)}.`;
     if (e.type === 'FUND_TRANSFER') {
-        // Перевод — тем же путём, что «Отложить» в форме: копилка растёт; запись ищется для «Отменить».
-        await transferToFund(attempts, e.targetFundId!, amount, true, undefined, today);
-        const id = await transferEventId(e.targetFundId!, amount, today).catch(() => undefined);
+        const comment = transferComment(e);
+        const fund = await transferToFund(attempts, e.targetFundId!, amount, true, undefined, today, comment || undefined);
+        const id = fund.transferEventId;
         return { text: head, undo: () => (id ? deleteEvent(id) : Promise.reject(new Error('перевод не найден'))) };
     }
     const dto = duplicateOf(e, today);
@@ -60,18 +59,18 @@ export async function writeDuplicate(e: FinancialEvent, today: string, attempts:
 }
 
 /**
- * Корзина: без серии — «Удалить запись?»; у серии — выбор «это, дальше, все», «Исполненные события прошлого не
- * удаляются» (DeleteRecurringDialog). Отказ сервера — словами (ANO-201).
+ * Корзина: без серии — «Удалить запись?»; у серии — выбор удаляемых открытых планов с сохранением уже записанных
+ * платежей (DeleteRecurringDialog). Отказ сервера — словами (ANO-201).
  */
-export function TrashButton({ event, label, disabled, onDeleted, onError }: {
-    event: FinancialEvent; label: string; disabled?: boolean; onDeleted: () => void; onError: (text: string | null) => void;
+export function TrashButton({ event, label, disabled, fromEdit, onDeleted, onError }: {
+    event: FinancialEvent; label: string; disabled?: boolean; fromEdit?: boolean; onDeleted: () => void; onError: (text: string | null) => void;
 }) {
     const [ask, setAsk] = useState(false);
     const run = (scope: ScopeEnum) => {
         onError(null);
         deleteEvent(event.id, scope).then(onDeleted, (err) => {
             console.error(err);
-            onError(fundMovementMessage(err) ?? DELETE_FAILED);
+            onError(fundMovementMessage(err) ?? planDeleteConflict(err, event) ?? DELETE_FAILED);
         });
     };
     return (
@@ -80,7 +79,8 @@ export function TrashButton({ event, label, disabled, onDeleted, onError }: {
                 onClick={() => { if (event.recurringRuleId) setAsk(true); else if (confirm('Удалить запись?')) run('THIS'); }}>
                 <Trash2 size={20} strokeWidth={1.7} />
             </IconButton>
-            <DeleteRecurringDialog open={ask} onClose={() => setAsk(false)} onConfirm={(s) => { setAsk(false); run(s); }} />
+            <DeleteRecurringDialog open={ask} event={event} fromEdit={fromEdit ?? label === 'Удалить план'}
+                onClose={() => setAsk(false)} onConfirm={(s) => { setAsk(false); run(s); }} />
         </>
     );
 }
@@ -130,7 +130,7 @@ export default function EventCard({ event: e, today, pay, held, onClose, onEdit,
         setError(null);
         run().then(done, (err) => {
             console.error(err);
-            setError(removes ? fundMovementMessage(err) ?? DELETE_FAILED : writeFailure(err));
+            setError(removes ? fundMovementMessage(err) ?? planDeleteConflict(err, e) ?? DELETE_FAILED : writeFailure(err));
         }).finally(() => setBusy(false));
     };
     const line = (k: string, v: string) => (
@@ -170,10 +170,14 @@ export default function EventCard({ event: e, today, pay, held, onClose, onEdit,
             <div className="flex flex-col">
                 {fact
                     ? [line('Категория', e.categoryName), line('Дата', e.date ? dayLabel(e.date, today) : '—'),
-                        line('Название', e.description || '—'), line('Вид', kind),
+                        e.type === 'FUND_TRANSFER'
+                            ? line('Комментарий', transferComment(e) || '—')
+                            : line('Название', e.description || '—'),
+                        line('Вид', kind),
                         // Срез 4, п. 18: отметка правится в той же форме, что строка.
                         ...(e.onCredit ? [line('Частями', 'да')] : [])]
-                    : [line('Дата', e.date ? dayLabel(e.date, today) : '—'), line('Категория', e.categoryName)]}
+                    : [line('Дата', e.date ? dayLabel(e.date, today) : '—'), line('Категория', e.categoryName),
+                        ...(e.type === 'FUND_TRANSFER' ? [line('Комментарий', transferComment(e) || '—')] : [])]}
             </div>
             {fact && factNote(e) && (opensPlan(e) && onOpenPlan
                 ? <button type="button" disabled={busy}

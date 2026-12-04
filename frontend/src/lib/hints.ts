@@ -38,7 +38,7 @@ export function numberHint(p: PocketResponse): string {
  * число. У склона — только на пейзаже. Плашка «Обычных трат в плане нет» от настроек не зависит (ANO-252): это ответ
  * о числе, а не помощь. Настройки не пришли — подсказок нет.
  */
-export function firstDay(p: PocketResponse, s: HintsSettings | null, view: 'land' | 'cells'): { hints: HintId[]; noUsual: boolean } {
+export function firstDay(p: PocketResponse, s: HintsSettings | null, view: 'land' | 'cells' | 'months'): { hints: HintId[]; noUsual: boolean } {
     const offered = ORDER.filter(id => id === 'number' ? pocketState(p) === 'ok' : id === 'slope' ? view === 'land' : true);
     return {
         hints: s == null || s.off ? [] : offered.filter(id => !s.closed.includes(id)),

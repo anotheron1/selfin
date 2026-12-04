@@ -87,17 +87,20 @@ describe('поиск на экране', () => {
         expect(page).toMatch(/const closeSearch = \(\) => \{[^}]*setSearching\(false\);[^}]*setCriteria\(NO_SEARCH\);[^}]*scrollTo\(0, scrollBefore\.current\)/);
         expect(page).toMatch(/<div className=\{cn\(searching && 'hidden'\)\}>\s*\{loading/);
         expect(page).toMatch(/onRetry=\{found\.retry\} onRow=\{setCard\}/);
-        expect(page).toMatch(/const inMonth = events\.find\(e => e\.id === card\.id\) \?\? after\.find\(e => e\.id === card\.id\);/);
+        expect(page).toMatch(/const inMonth = events\.find\(e => e\.id === card\.id\) \?\? after\.find\(e => e\.id === card\.id\) \?\? before\.find\(e => e\.id === card\.id\);/);
         expect(page).toMatch(/const inFound = found\.result\?\.rows\.find\(e => e\.id === card\.id\);\s*const live = inMonth \?\? inFound \?\?/);
         // Ревью Codex #237: строка только из найденного занята, пока поиск не перечитан после записи.
         expect(page).toMatch(/const held = guard\.held\(live\.id\) \|\| \(!inMonth && !\(inFound && found\.fresh\)\);/);
         expect(page).toMatch(/<EventCard key=\{live\.id\} event=\{live\} today=\{allowedToday\} pay=\{pay\} held=\{held\}/);
         expect(page).toMatch(/const plan = events\.find[^;]*\?\? found\.result\?\.rows\.find\(e => e\.id === factSheet\.planId\)/);
         expect(page).toMatch(/if \(placed\.current && !searchingNow\.current\) saveJournalPosition/);
-        // Телефон: пока ищем, строки месяца и кружков нет, поле — вместо них; на 1440 строка месяца стоит.
-        expect(page).toMatch(/<div className=\{cn\(searching && 'hidden lg:block'\)\}>\s*<MonthPicker/);
-        expect(page).toMatch(/\{!searching && !loading && header && \(/);
-        expect(page).toMatch(/className=\{cn\('flex-1 lg:max-w-\[440px\]', !searching && 'hidden lg:flex'\)\}/);
+        // Один живой picker и одно поле: телефон получает прежнюю отдельную строку, на компьютере tools встают рядом с вкладками.
+        expect(page.match(/<MonthPicker/g)).toHaveLength(1);
+        expect(page.match(/<SearchField/g)).toHaveLength(1);
+        expect(page).toMatch(/<SectionTrack tools=\{\(/);
+        expect(page).toMatch(/className=\{cn\('shrink-0', searching && 'hidden lg:block'\)\}>\s*<MonthPicker/);
+        expect(page).toMatch(/\{!searching && !loading && groups\.length > 0 && \(/);
+        expect(page).toMatch(/className=\{cn\('min-w-0 flex-1 lg:max-w-\[320px\] xl:max-w-\[440px\]', !searching && 'hidden lg:flex'\)\}/);
         // Повторное открытие (фокус в поле на 1440) не перетирает прокрутку месяца; лупа ставит фокус в поле.
         expect(page).toMatch(/const openSearch = \(\) => \{\s*if \(searchingNow\.current\) return;\s*scrollBefore\.current = window\.scrollY;/);
         // Открыт ссылкой «Открыть в журнале» (срез 5, п. 14) — без фокуса: клавиатура телефона не поднимается.

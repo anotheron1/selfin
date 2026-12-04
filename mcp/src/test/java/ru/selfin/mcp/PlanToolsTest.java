@@ -295,6 +295,38 @@ class PlanToolsTest {
     }
 
     @Test
+    void readsWeeklyRecurrenceFieldsAndProjectsWeeklyConflictsBeyondSavedHorizon() throws Exception {
+        UUID weeklyRuleId = UUID.randomUUID();
+        LocalDate wednesday = LocalDate.parse("2026-12-02"); // ISO Wednesday (3)
+        existing.add(new SelfinClient.PlanEvent(UUID.randomUUID(), wednesday, EXPENSE, "Связь",
+                "EXPENSE", new BigDecimal("1500"), null, "PLANNED", "HIGH", "Еженедельная подписка",
+                "PLAN", weeklyRuleId, null, "WEEKLY", 2, null, 3, wednesday, null, 0, null, false));
+
+        var context = tools.context(new PlanTools.ContextQuery("подписка", "EXPENSE", YearMonth.of(2026, 12), false));
+        var rows = (List<?>) context.get("existing");
+        assertEquals(1, rows.size());
+        var row = (Map<?, ?>) rows.getFirst();
+        assertEquals("WEEKLY", row.get("recurringFrequency"));
+        assertEquals(3, row.get("recurringDayOfWeek"));
+
+        // Projected conflict beyond materialized horizon (2030-12-04 is Wednesday; 2030-12-05 is Thursday)
+        indefiniteRules.add(Map.ofEntries(
+                Map.entry("id", weeklyRuleId), Map.entry("categoryId", EXPENSE),
+                Map.entry("type", "EXPENSE"), Map.entry("priority", "HIGH"),
+                Map.entry("description", "Другое имя"), Map.entry("plannedAmount", 1500),
+                Map.entry("frequency", "WEEKLY"), Map.entry("dayOfMonth", 2), Map.entry("dayOfWeek", 3),
+                Map.entry("startDate", "2026-12-02"), Map.entry("lastPlannedDate", "2029-12-05")));
+
+        assertEquals("clarify", tools.prepare(List.of(
+                expense("1500", LocalDate.parse("2030-12-04"), false, null))).get("status"));
+        assertEquals("prepared", tools.prepare(List.of(
+                expense("1500", LocalDate.parse("2030-12-05"), false, null))).get("status"));
+        assertEquals("prepared", tools.prepare(List.of(
+                expense("1500", LocalDate.parse("2028-12-06"), false, null))).get("status"));
+        assertTrue(posted.isEmpty());
+    }
+
+    @Test
     void refusesConfirmedListWhenAProjectedPaymentAppearsDuringApproval() throws Exception {
         var farDate = DECEMBER_12.plusYears(4);
         UUID draft = draftId(tools.prepare(List.of(expense("1500", farDate, false, null))));

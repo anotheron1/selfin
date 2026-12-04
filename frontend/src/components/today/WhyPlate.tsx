@@ -9,6 +9,7 @@ import { fmtDayShort, fmtRub } from '../../lib/format';
 import { pocketResult, pocketState } from '../../lib/gapMode';
 import { ruPlural } from '../../lib/plural';
 import { quickClose, type QuickClose } from '../../lib/quickClose';
+import { buildBreakdownDates } from '../../lib/todayForecast';
 import type { FinancialEvent, PocketResponse, UpcomingItem } from '../../types/api';
 
 /** Имена строк на «Сегодня» — с досок Zh2-390x и Zh2-1440-7t; «Цели» до среза 6 говорят по-старому. */
@@ -100,6 +101,7 @@ export function WhyPlate({ data, size, onNz, onReanchor, overdue, aside, initial
     const [open, setOpen] = useState(initialOpen ?? size === 'wide');
     const [overdueOpen, setOverdueOpen] = useState(initialOverdueOpen);
     const view = buildBreakdownView(data);
+    const dates = buildBreakdownDates(data);
     const ok = pocketState(data) === 'ok';
     const result = pocketResult(data);
     const free = Math.max(data.pocket, 0);
@@ -212,6 +214,13 @@ export function WhyPlate({ data, size, onNz, onReanchor, overdue, aside, initial
     );
     const body = open && (
         <div className="mt-2.5 flex flex-col">
+            <div className="mb-2 flex flex-col gap-0.5 rounded-sf-field bg-sf-page/80 px-3 py-2 text-sf-label text-sf-muted" data-breakdown-dates>
+                <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-sf-ink">
+                    {dates.horizonLine && <span data-breakdown-horizon>{dates.horizonLine}</span>}
+                    <span data-breakdown-min>{dates.minLine}</span>
+                </div>
+                <span data-breakdown-note>{dates.note}</span>
+            </div>
             {view.calc.map((r, i) => rowView(r, `c${i}`))}
             <div className="my-1.5 h-px bg-sf-rule" />
             {rowView(view.result, 'r')}

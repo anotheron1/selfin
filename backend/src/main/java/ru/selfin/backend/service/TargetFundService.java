@@ -543,10 +543,22 @@ public class TargetFundService {
     @Transactional
     public TargetFundDto transferToPocket(UUID fundId, UUID idempotencyKey, BigDecimal amount,
                                           boolean confirm, String scope, LocalDate date) {
+        return transferToPocket(fundId, idempotencyKey, amount, confirm, scope, date, null);
+    }
+
+    /**
+     * То же с необязательным комментарием к переводу: если задан непустой текст, он хранится
+     * в {@code description} факта {@code FUND_TRANSFER}, не подменяя имя копилки ({@code targetFundId}).
+     */
+    @Transactional
+    public TargetFundDto transferToPocket(UUID fundId, UUID idempotencyKey, BigDecimal amount,
+                                          boolean confirm, String scope, LocalDate date,
+                                          String description) {
         // Идемпотентность: повторный запрос с тем же ключом возвращает закэшированный результат
         return transactionRepository.findByIdempotencyKey(idempotencyKey)
-                .map(tx -> toDto(tx.getFund()))
-                .orElseGet(() -> doTransfer(fundId, idempotencyKey, amount, confirm, scope, date));
+                .map(tx -> toDto(tx.getFund(), eventRepository.findByIdempotencyKey(idempotencyKey)
+                        .map(FinancialEvent::getId).orElse(null)))
+                .orElseGet(() -> doTransfer(fundId, idempotencyKey, amount, confirm, scope, date, description));
     }
 
     /**
@@ -563,6 +575,12 @@ public class TargetFundService {
      */
     private TargetFundDto doTransfer(UUID fundId, UUID idempotencyKey, BigDecimal amount,
                                      boolean confirm, String scope, LocalDate date) {
+        return doTransfer(fundId, idempotencyKey, amount, confirm, scope, date, null);
+    }
+
+    private TargetFundDto doTransfer(UUID fundId, UUID idempotencyKey, BigDecimal amount,
+                                     boolean confirm, String scope, LocalDate date,
+                                     String description) {
         TargetFund fund = fundRepository.findById(fundId)
                 .filter(f -> !f.isDeleted())
                 .orElseThrow(() -> new ResourceNotFoundException("TargetFund", fundId));
@@ -571,6 +589,8 @@ public class TargetFundService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "Transfer amount must not be zero");
         }
+        // До любого движения денег проверяем длину комментария (V1: description VARCHAR(255)).
+        String comment = FinancialEventService.descriptionFor(EventType.FUND_TRANSFER, description);
         LocalDate today = LocalDate.now(clock);
         // ANO-169: факт перевода и движение копилки — одним днём, тем, что назвал человек.
         // Будущего перевода не бывает: деньги ещё не ушли, и в копилке их нет (ANO-155).
@@ -634,7 +654,7 @@ public class TargetFundService {
                 .date(day)
                 .category(category)
                 .targetFundId(fund.getId())
-                .description("В копилку: " + fund.getName())
+                .description(comment)
                 .idempotencyKey(idempotencyKey)
                 .build();
         eventRepository.save(transferEvent);
@@ -662,7 +682,7 @@ public class TargetFundService {
         log.info("fund_transfer fund_id={} amount={} balance_before={} balance_after={} key={}",
                 fundId, amount, oldBalance, newBalance, idempotencyKey);
 
-        return toDto(fund);
+        return toDto(fund, transferEvent.getId());
     }
 
     /**
@@ -794,13 +814,17 @@ public class TargetFundService {
      * @see #calcEstimatedCompletion(TargetFund, BigDecimal)
      */
     public TargetFundDto toDto(TargetFund f) {
+        return toDto(f, null);
+    }
+
+    private TargetFundDto toDto(TargetFund f, UUID transferEventId) {
         BigDecimal balance = accountBalanceService.fundBalanceAt(f, LocalDate.now(clock));
         return new TargetFundDto(
                 f.getId(), f.getName(), f.getTargetAmount(),
                 balance, f.getAccountId(), f.getStatus(), f.getPriority(),
                 f.getTargetDate(), calcEstimatedCompletion(f, balance),
                 f.getPurchaseType(), f.getCreditRate(), f.getCreditTermMonths(),
-                f.getWishlistStatus(), f.isReserve());
+                f.getWishlistStatus(), f.isReserve(), transferEventId);
     }
 
     /**

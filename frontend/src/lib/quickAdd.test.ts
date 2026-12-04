@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import {
     ON_MAIN_NOTE, SAVINGS_ID, afterLine, canSubmitQuickAdd, categoryChips, chipOf, effectLine, formButtons, freeEffect,
-    fundReserved, kindOf, repeatLabel, repeatOf, transferFundChoice,
+    fundReserved, isoDayOfWeek, kindOf, repeatLabel, repeatOf, transferFundChoice,
     CREDIT_ASK, CREDIT_EFFECT, CREDIT_OVER_NOTE, CREDIT_RETURNS_EFFECT, CREDIT_RETURNS_INCOMPLETE, CREDIT_RETURNS_PAST, returnsState,
     accountFundLine, addMonths, creditAsks, creditForm,
     creditOffered, creditWritten, firstReturn, formLine, returnsFailed, returnsLine, returnsOf, returnsRecurring, type Term,
@@ -47,6 +47,18 @@ describe('repeatOf', () => {
     it('подпись — с числом даты', () => {
         expect(repeatLabel('MONTHLY', '2026-11-19')).toBe('Каждый месяц, 19-го');
         expect(repeatLabel('YEARLY', '2026-11-19')).toBe('Каждый год, 19 нояб.');
+    });
+    it('неделя — день недели первой даты (ISO 1..7), подпись в меню и в чипе', () => {
+        // 2026-12-02 — среда (3), 2026-12-06 — воскресенье (7), 2026-12-07 — понедельник (1)
+        expect(isoDayOfWeek('2026-12-02')).toBe(3);
+        expect(isoDayOfWeek('2026-12-06')).toBe(7);
+        expect(isoDayOfWeek('2026-12-07')).toBe(1);
+        expect(repeatOf('WEEKLY', '2026-12-02', null)).toEqual({
+            frequency: 'WEEKLY', dayOfMonth: 2, monthOfYear: null, dayOfWeek: 3, endDate: null, startDate: '2026-12-02',
+        });
+        expect(repeatLabel('WEEKLY', '2026-12-02')).toBe('Каждую неделю, по средам');
+        expect(repeatLabel('WEEKLY', '2026-12-06')).toBe('Каждую неделю, по воскресеньям');
+        expect(repeatLabel('MONTHLY', '2026-11-19')).toBe('Каждый месяц, 19-го');
     });
     it('возвраты покупки 31-го: первый — 28 февр., а число повтора — 31 (мелочь 1 ревью #262)', () => {
         expect(repeatOf('MONTHLY', '2027-02-28', null, 31).dayOfMonth).toBe(31);
@@ -296,7 +308,7 @@ describe('форма «+» (срез 3 п. 12)', () => {
     });
 
     it('«Отложить» — перевод без вопроса и той датой, что в форме (ANO-169)', () => {
-        expect(src).toContain('transferToFund(attempts, fundId!, amount!, true, undefined, date)');
+        expect(src).toContain('transferToFund(attempts, fundId!, amount!, true, undefined, date, note)');
     });
 
     it('повтор — из даты формы при отправке; порядок категорий — сервера, без sort', () => {
@@ -317,8 +329,9 @@ describe('форма «+» (срез 3 п. 12)', () => {
         expect(src).toContain("line: action === 'record' ? lineNow : null");
     });
 
-    it('«Отменить» у перевода снимает запись, найденную сразу после перевода, — повтор её же (ревью Codex #235)', () => {
-        expect(src).toContain('const id = await transferEventId(fundId!, amount, date).catch(() => undefined)');
+    it('«Отменить» у перевода снимает точный факт из идемпотентного ответа, без поиска похожей записи', () => {
+        expect(src).toContain('const id = saved.transferEventId');
+        expect(src).not.toContain('transferEventId(');
         expect(src).toContain('trajectory: pocket.trajectory');
         expect(src).toContain('deleteEvent(id)');
         expect(src).toContain('e instanceof ApiError && e.status === 404');

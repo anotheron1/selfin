@@ -13,8 +13,15 @@ import java.time.LocalDate;
  */
 public record RecurringConfigDto(
         @NotNull RecurringFrequency frequency,
-        @NotNull @Min(1) @Max(31) Integer dayOfMonth,
+        @Min(1) @Max(31) Integer dayOfMonth,    // обязателен для MONTHLY/YEARLY; для WEEKLY допускается null (берётся число даты)
         @Min(1) @Max(12) Integer monthOfYear,   // только для YEARLY
         LocalDate startDate,                    // на edit игнорируется/отвергается
-        LocalDate endDate                       // null = бессрочно
-) {}
+        LocalDate endDate,                      // null = бессрочно
+        @Min(1) @Max(7) Integer dayOfWeek       // только для WEEKLY (ISO 1=Пн..7=Вс); на create можно опустить (берётся из startDate)
+) {
+    /** Обратная совместимость для MONTHLY/YEARLY вызовов без dayOfWeek. */
+    public RecurringConfigDto(RecurringFrequency frequency, Integer dayOfMonth, Integer monthOfYear,
+                              LocalDate startDate, LocalDate endDate) {
+        this(frequency, dayOfMonth, monthOfYear, startDate, endDate, null);
+    }
+}

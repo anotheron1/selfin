@@ -59,8 +59,8 @@ describe('формы журнала показывают отказ (ANO-169, AN
         expect(read('../components/Fab.tsx')).toMatch(/const save = async[\s\S]*?setError\(writeFailure\(err\)\)/);
         // Корзина карточки и формы, «Пропустить» — отказ сервера словами, иначе «Не удалилось».
         const card = read('../components/journal/EventCard.tsx');
-        expect(card).toContain('onError(fundMovementMessage(err) ?? DELETE_FAILED)');
-        expect(card).toContain('removes ? fundMovementMessage(err) ?? DELETE_FAILED : writeFailure(err)');
+        expect(card).toContain('onError(fundMovementMessage(err) ?? planDeleteConflict(err, event) ?? DELETE_FAILED)');
+        expect(card).toContain('removes ? fundMovementMessage(err) ?? planDeleteConflict(err, e) ?? DELETE_FAILED : writeFailure(err)');
         expect(card).toContain("act(() => deleteEvent(e.id, 'THIS'), onClose, true)");
         expect(card).toContain('{error && <p');
     });

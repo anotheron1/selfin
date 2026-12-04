@@ -2,6 +2,7 @@ import type { FinancialEvent } from '../types/api';
 import { PRIORITY_DOT_CONFIG } from './priority';
 import { byRecencyDesc, compareByRecency } from './eventOrder';
 import { fmtDayShort } from './format';
+import { transferComment } from './eventCard';
 import { ruPlural } from './plural';
 
 /**
@@ -78,9 +79,15 @@ export interface JournalWeek {
 export interface JournalAhead {
     title: string;
     count: number;
-    /** «Связь 15-го, Зарплата 25-го» — строка свёрнутого «Впереди». */
+    /** «Связь 15-го, Зарплата 25-го» — строка свёрнутого списка. */
     summary: string;
     groups: { label: string; rows: JournalRow[] }[];
+    /** Все даты месяца: лента остаётся навигацией и в пустой день. */
+    days: { iso: string; label: string; rows: JournalRow[] }[];
+    /** Сегодня в текущем месяце, иначе ближайшая к сегодня граница месяца. */
+    initialDate: string;
+    /** Точка «Сегодня» есть только в текущем месяце. */
+    todayDate: string | null;
 }
 
 export interface JournalView { ahead: JournalAhead | null; weeks: JournalWeek[] }
@@ -146,7 +153,7 @@ const fundWay = (amount: number | null) => ((amount ?? 0) < 0 ? 'из копил
 
 function recordRow(e: FinancialEvent, byId: Map<string, FinancialEvent>): JournalRow {
     const sub = e.type === 'FUND_TRANSFER'
-        ? `Накопление · ${fundWay(e.factAmount ?? e.plannedAmount)}`
+        ? ['Накопление', fundWay(e.factAmount ?? e.plannedAmount), transferComment(e) || null].filter(Boolean).join(' · ')
         : [e.description ? e.categoryName : null, e.eventKind === 'FACT' ? linkWord(e, byId) : null,
             // Срез 4, п. 18 (S4-K2), решение 72: «Жильё и быт · частями».
             e.onCredit ? 'частями' : null].filter(Boolean).join(' · ');
@@ -166,6 +173,7 @@ function planRow(e: FinancialEvent, today: string): JournalRow {
     const sub = [
         e.date! > today || e.date === today || e.date === shift(today, -1) ? word : null,
         e.type === 'FUND_TRANSFER' ? fundWay(e.plannedAmount) : PRIORITY_DOT_CONFIG[e.priority].name.toLowerCase(),
+        e.type === 'FUND_TRANSFER' ? (transferComment(e) || null) : null,
         paid > 0 ? `${income ? 'получено' : 'оплачено'} ${rub(paid)}` : null,
     ].filter(Boolean).join(' · ');
     return {
@@ -178,8 +186,12 @@ function planRow(e: FinancialEvent, today: string): JournalRow {
  * Журнал месяца по дням (срез 3, п. 6): будущее — свёрнутым «Впереди»; прошлое и сегодня — неделями, свежая первой,
  * в дне план блоком «по плану» над записями. Ожидания — не здесь: у них свой блок.
  */
-export function journalView(events: FinancialEvent[], year: number, month: number, today: string): JournalView {
-    const byId = new Map(events.filter((e) => e.eventKind === 'PLAN').map((e) => [e.id, e] as const));
+export function journalView(
+    events: FinancialEvent[], year: number, month: number, today: string, before: FinancialEvent[] = [],
+): JournalView {
+    // Планы из «хвоста» прошлого месяца (beforeMonth) нужны только для подписи связи («к ожиданию»)
+    // у записей начала месяца, привязанных к границе — сами планы прошлого месяца в список дней не попадают.
+    const byId = new Map([...before, ...events].filter((e) => e.eventKind === 'PLAN').map((e) => [e.id, e] as const));
     const rows = mainListEvents(events)
         .filter((e) => e.date != null && !(e.eventKind === 'PLAN' && settledByFacts(e)))
         .map((e) => (e.eventKind === 'FACT' || settledInPlace(e) ? recordRow(e, byId) : planRow(e, today)));
@@ -187,7 +199,12 @@ export function journalView(events: FinancialEvent[], year: number, month: numbe
     const weeks = monthWeeks(year, month);
     const weekOf = (date: string) => weeks.find((w) => w.start <= date && date <= w.end)!;
 
-    const future = rows.filter((r) => r.event.date! > today).sort((a, b) => compareByRecency(a.event, b.event));
+    const overdue = rows.filter((r) => !r.fact && r.event.priority === 'HIGH' && r.event.status === 'PLANNED'
+        && r.event.date! <= today && (r.amount ?? 0) > 0);
+    const future = rows.filter((r) => r.event.date! > today
+        && (r.event.eventKind === 'FACT' || r.event.status === 'PLANNED'))
+        .sort((a, b) => compareByRecency(a.event, b.event));
+    const timeline = [...overdue, ...future].sort((a, b) => compareByRecency(a.event, b.event));
     const groups: JournalAhead['groups'] = [];
     for (const r of future) {
         const w = weekOf(r.event.date!);
@@ -195,14 +212,27 @@ export function journalView(events: FinancialEvent[], year: number, month: numbe
         if (groups.at(-1)?.label !== label) groups.push({ label, rows: [] });
         groups.at(-1)!.rows.push(r);
     }
-    const ahead = future.length === 0 ? null : {
-        title: `Впереди в ${IN_MONTH[month]}`,
-        count: future.length,
-        summary: future.map((r) => `${r.name} ${parse(r.event.date!).getDate()}-го`).join(', '),
+    const first = iso(new Date(year, month, 1));
+    const last = iso(new Date(year, month + 1, 0));
+    const initialDate = today < first ? first : today > last ? last : today;
+    const days: JournalAhead['days'] = [];
+    for (let date = first; date <= last; date = shift(date, 1)) {
+        days.push({ iso: date, label: dayLabel(date), rows: timeline.filter((r) => r.event.date === date) });
+    }
+    const ahead = {
+        title: `Брони и планы в ${IN_MONTH[month]}`,
+        count: timeline.length,
+        summary: timeline.length > 0
+            ? timeline.map((r) => `${r.name} ${parse(r.event.date!).getDate()}-го`).join(', ')
+            : 'В этом месяце строк нет',
         groups,
+        days,
+        initialDate,
+        todayDate: first <= today && today <= last ? today : null,
     };
 
-    const past = rows.filter((r) => r.event.date! <= today);
+    const timelineIds = new Set(overdue.map((r) => r.event.id));
+    const past = rows.filter((r) => r.event.date! <= today && !timelineIds.has(r.event.id));
     const shown = weeks.filter((w) => w.start <= today).reverse();
     const hasCurrent = shown.some((w) => w.end >= today);
     return {
@@ -285,9 +315,16 @@ export interface ExpectationGroup {
 
 const EVERY = ['каждое воскресенье', 'каждый понедельник', 'каждый вторник', 'каждую среду', 'каждый четверг', 'каждую пятницу', 'каждую субботу'];
 
+/**
+ * Окно «своей недели» ожидания (ExpectationMatch.OWN_WEEK_DAYS_BACK = 6): фиксированные 7 дней
+ * `[plan.date, plan.date + 6]` от одной даты плана, а не произвольный пользовательский диапазон `[start, end]`.
+ * На границе месяца окно естественно задевает начало следующего, если `plan.date + 6 >= 1-е число`.
+ */
+export const OWN_WEEK_DAYS_BACK = 6;
+
 const datedExpectations = (events: FinancialEvent[]) => events
     .filter((e) => isExpectationPlan(e) && e.date != null)
-    .sort((a, b) => (a.date! < b.date! ? -1 : a.date! > b.date! ? 1 : 0));
+    .sort((a, b) => (a.date! < b.date! ? -1 : a.date! > b.date! ? 1 : a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : a.id.localeCompare(b.id)));
 
 const sumOf = (rows: FinancialEvent[]) => rows.reduce((s, e) => s + (e.plannedAmount ?? 0), 0);
 
@@ -295,51 +332,115 @@ const sumOf = (rows: FinancialEvent[]) => rows.reduce((s, e) => s + (e.plannedAm
 const isWeekly = (rows: FinancialEvent[]) => rows.length > 1
     && rows.every((e, i) => e.plannedAmount === rows[0].plannedAmount && (i === 0 || e.date === shift(rows[i - 1].date!, 7)));
 
+/** Полные календарные недели (пн–вс), пересекающие месяц; не обрезаются краями месяца. */
+function calendarWeeks(year: number, month: number): { start: string; end: string }[] {
+    const first = iso(new Date(year, month, 1));
+    const last = iso(new Date(year, month + 1, 0));
+    const weeks = [];
+    let monday = shift(first, -((parse(first).getDay() + 6) % 7));
+    while (monday <= last) {
+        weeks.push({ start: monday, end: shift(monday, 6) });
+        monday = shift(monday, 7);
+    }
+    return weeks;
+}
+
+/** «9–15 нояб.» внутри одного месяца, «30 нояб. – 6 дек.» на границе двух месяцев. */
+const rangeLabel = (start: string, end: string) =>
+    start === end ? fmtDayShort(end)
+        : start.slice(0, 7) === end.slice(0, 7) ? `${parse(start).getDate()}–${fmtDayShort(end)}`
+            : `${fmtDayShort(start)} – ${fmtDayShort(end)}`;
+
 /**
  * Дни после месяца, чьи записи могут встать к его строкам: правило «своей недели» (ExpectationMatch, шесть дней назад)
- * ставит запись 1 дек. к строке 30 нояб. Журнал читает их отдельно — только для ожиданий (ревью Codex на #233).
+ * ставит запись 1–6 дек. к строке 30 нояб. Журнал читает их отдельно — только для ожиданий (ревью Codex на #233).
  */
 export function afterMonth(year: number, month: number): { start: string; end: string } {
     const start = iso(new Date(year, month + 1, 1));
-    return { start, end: shift(start, 5) };
+    return { start, end: shift(start, OWN_WEEK_DAYS_BACK - 1) };
+}
+
+/**
+ * Дни до месяца, чьи планы ожидания пересекают его границу окном «своей недели» `[date, date + 6]`:
+ * для декабря — 25–30 нояб. (план 25.11 дотягивается до 01.12, соседний 24.11 кончается 30.11 и не попадает).
+ * Используется только для показа той же единственной плановой строки в следующем месяце без удвоения сумм.
+ */
+export function beforeMonth(year: number, month: number): { start: string; end: string } {
+    const first = iso(new Date(year, month, 1));
+    return { start: shift(first, -OWN_WEEK_DAYS_BACK), end: shift(first, -1) };
 }
 
 /**
  * Ожидания месяца по категориям; группы — по дате первой строки. `after` — чтение `afterMonth`: из него берутся только
- * записи к строкам месяца, планы следующего месяца ожиданиями этого не становятся.
+ * записи к строкам месяца, планы следующего месяца ожиданиями этого не становятся. `before` — чтение `beforeMonth`:
+ * из него берутся планы предыдущего месяца, чьё окно «своей недели» заходит в этот месяц, и факты к ним. Объёмы
+ * переходящих планов (`total`, заголовок месяца) в этом месяце не удваиваются — они уже учтены в своём месяце.
  */
 export function expectationGroups(
-    events: FinancialEvent[], year: number, month: number, today: string, after: FinancialEvent[] = [],
+    events: FinancialEvent[], year: number, month: number, today: string,
+    after: FinancialEvent[] = [], before: FinancialEvent[] = [],
 ): ExpectationGroup[] {
-    const groups = new Map<string, FinancialEvent[]>();
-    for (const e of datedExpectations(events)) {
+    const prev = beforeMonth(year, month);
+    const ownPlans = datedExpectations(events);
+    const ownIds = new Set(ownPlans.map((e) => e.id));
+    const carryPlans = datedExpectations(before)
+        .filter((e) => !ownIds.has(e.id) && e.date! >= prev.start && e.date! <= prev.end);
+
+    const groups = new Map<string, { own: FinancialEvent[]; carry: FinancialEvent[] }>();
+    const add = (e: FinancialEvent, bucket: 'own' | 'carry') => {
         const key = e.type === 'FUND_TRANSFER' ? `fund:${e.targetFundId ?? ''}` : e.categoryId;
-        groups.set(key, [...(groups.get(key) ?? []), e]);
+        const entry = groups.get(key) ?? { own: [], carry: [] };
+        entry[bucket].push(e);
+        groups.set(key, entry);
+    };
+    for (const e of [...carryPlans, ...ownPlans].sort((a, b) => (a.date! < b.date! ? -1 : a.date! > b.date! ? 1 : 0))) {
+        add(e, ownIds.has(e.id) ? 'own' : 'carry');
     }
-    const factsOf = (ids: Set<string>) => [...events, ...after]
-        .filter((f) => f.eventKind === 'FACT' && f.parentEventId != null && ids.has(f.parentEventId))
+
+    const factPool = new Map<string, FinancialEvent>();
+    for (const f of [...before, ...events, ...after]) {
+        if (f.eventKind === 'FACT' && f.parentEventId != null && !factPool.has(f.id)) factPool.set(f.id, f);
+    }
+    const factsOf = (ids: Set<string>) => [...factPool.values()]
+        .filter((f) => ids.has(f.parentEventId!))
         .sort(byRecencyDesc);
 
-    return [...groups].map(([key, rows]) => {
-        const first = rows[0];
+    const calWeeks = calendarWeeks(year, month);
+    return [...groups].map(([key, { own, carry }]) => {
+        const allRows = [...carry, ...own];
+        const first = own[0] ?? allRows[0];
         const income = first.type === 'INCOME';
         const fund = first.type === 'FUND_TRANSFER';
         const title = fund ? (first.targetFundName ?? first.categoryName) : first.categoryName;
-        const total = sumOf(rows);
-        const single = rows.length === 1;
-        const weekly = isWeekly(rows);
+        // Объём группы — только строки этого месяца: переходящий план прошлого месяца не удваивает сумму.
+        const total = sumOf(own);
+        const carryOnly = own.length === 0;
+        const single = allRows.length === 1;
+        const weekly = !carryOnly && isWeekly(own);
+        const noteOf = (e: FinancialEvent) => (fund ? transferComment(e) : (e.description?.trim() ?? ''));
         // Одно название у всех строк серии — имя ожидания, а не заметка: в подзаголовок один раз, не пять заметок.
-        const common = !single && rows.every((e) => e.description && e.description === first.description) ? first.description : null;
+        const firstNote = noteOf(allRows[0]);
+        const common = !single && firstNote && allRows.every((e) => noteOf(e) === firstNote) ? firstNote : null;
+        // Два и больше разных названий в одной категории — показываем их в подзаголовке листа, чтобы сразу отличать строки.
+        const distinctNames = [...new Set(allRows.map(noteOf).filter(Boolean))];
         const money = (n: number) => `${income ? '+' : ''}${rub(n)} ₽`;
         const dated = (d: string) => `${fmtDayShort(d)}, ${dow(d)}`;
 
-        const weeks = monthWeeks(year, month).flatMap((w): ExpectationWeek[] => {
-            const lines = rows.filter((e) => w.start <= e.date! && e.date! <= w.end);
+        const weeks = calWeeks.flatMap((w, wi): ExpectationWeek[] => {
+            const inWeek = own.filter((e) => w.start <= e.date! && e.date! <= w.end);
+            const lines = wi === 0 ? [...carry, ...inWeek] : inWeek;
             if (lines.length === 0) return [];
-            const current = w.start <= today && today <= w.end;
-            const past = w.end < today;
+            const allBeforeWeek = lines.every((e) => e.date! < w.start);
+            const maxWindowEnd = lines.reduce((m, e) => {
+                const end = shift(e.date!, OWN_WEEK_DAYS_BACK);
+                return end > m ? end : m;
+            }, allBeforeWeek ? '' : w.end);
+            const winStart = allBeforeWeek ? lines[0].date! : w.start;
+            const winEnd = maxWindowEnd;
+            const current = winStart <= today && today <= winEnd;
+            const past = winEnd < today;
             const amounts = lines.map((e) => e.plannedAmount ?? 0);
-            const range = single ? dated(first.date!) : weekLabel(w);
+            const range = single ? dated(allRows[0].date!) : rangeLabel(winStart, allBeforeWeek ? winEnd : w.end);
             return [{
                 start: w.start, end: w.end, current, past, lines, range,
                 label: single ? range : current ? `Эта неделя, ${range}` : past ? `${range}, прошла` : range,
@@ -354,35 +455,47 @@ export function expectationGroups(
         const ahead = weeks.findIndex((w) => !w.past);
         const who = income ? 'Поступления' : 'Траты';
         const prognosis = 'Вышло больше или меньше — ничего не краснеет: ожидание — это прогноз.';
+        const namesHead = common ? `«${common}» · `
+            : distinctNames.length > 1
+                ? `${distinctNames.slice(0, 3).join(', ')}${distinctNames.length > 3 ? ` и ещё ${distinctNames.length - 3}` : ''} · `
+                : '';
+        const subtitle = carryOnly
+            ? `ожидание с ${fmtDayShort(carry[0].date!)} · ${namesHead}около ${money(sumOf(carry))}`
+            : `ожидание · ${namesHead}${single ? `около ${money(total)} · ${dated(first.date!)}`
+                : weekly ? `${EVERY[parse(first.date!).getDay()]} по ${money(first.plannedAmount ?? 0)}`
+                    : `около ${money(total)} в ${IN_MONTH[month]}`}`;
         return {
             key, title, income, first, total, single, weeks,
             preset: fund ? { type: first.type, targetFundId: first.targetFundId } : { type: first.type, categoryId: first.categoryId },
-            caption: weekly ? `${money(first.plannedAmount ?? 0)} · неделя` : `≈ ${money(total)}`,
-            subtitle: `ожидание · ${common ? `«${common}» · ` : ''}${single ? `около ${money(total)} · ${dated(first.date!)}`
-                : weekly ? `${EVERY[parse(first.date!).getDay()]} по ${money(first.plannedAmount ?? 0)}`
-                    : `около ${money(total)} в ${IN_MONTH[month]}`}`,
+            caption: carryOnly ? `с ${fmtDayShort(carry[0].date!)}` : weekly ? `${money(first.plannedAmount ?? 0)} · неделя` : `≈ ${money(total)}`,
+            subtitle,
             open: ahead === -1 ? weeks.length - 1 : ahead,
-            notes: common ? [] : rows.filter((e) => e.description)
-                .map((e) => `${dayLabel(e.date!)} — ${money(e.plannedAmount ?? 0)} «${e.description}»`),
+            notes: common ? [] : allRows.filter((e) => noteOf(e))
+                .map((e) => `${dayLabel(e.date!)} — ${money(e.plannedAmount ?? 0)} «${noteOf(e)}»`),
             // Перевод к ожиданию сам не встаёт: правило привязки — у записей расхода и дохода (ExpectationMatch).
             footnote: fund ? prognosis
-                : single ? `${who} категории «${title}» встают к этой строке, даже если пришлись раньше ${parse(first.date!).getDate()}-го. ${prognosis}`
+                : single ? `${who} категории «${title}» встают к этой строке, даже если пришлись раньше ${parse(allRows[0].date!).getDate()}-го. ${prognosis}`
                     : `${who} категории «${title}» сами встают к ожиданию своей недели. Прошедшая неделя в число не входит — это был прогноз, а не долг.`,
         };
     });
 }
 
 /**
- * Куда пишет «Записать» и кружок с «+». Трата и доход — форма «+» с категорией: сервер ставит запись к строке своей
- * недели (ExpectationMatch). Перевод в копилку мимо этого правила — запись к строке (`createLinkedFact`), по умолчанию
- * к первой строке открытой недели (ревью Codex на #233). Так же — категория, которую форма «+» ожиданием не запишет
- * (`viaForm` — живые категории не «брони»): архивную форма не покажет и сервер не примет; у категории-брони форма
- * пишет бронь, а к строке ожидания встают только записи ожиданий. Запись к строке берёт категорию и характер строки.
+ * Куда пишет «Записать» и кружок с «+».
+ * * Явно выбранная строка в сетке или листе (`line` передан) всегда пишет к этой строке (`POST /events/{planId}/facts`),
+ *   чтобы сохранять конкретный `parentEventId`, когда в одной категории несколько названий или строк (включая доход,
+ *   архивную категорию и перевод в копилку).
+ * * Кружок с «+» без выбранной строки (`line` не передан) сохраняет действующее правило: трата и доход — форма «+»
+ *   с категорией (сервер подбирает строку по ExpectationMatch); перевод в копилку, архивная категория и категория-бронь
+ *   (`viaForm`) — запись к строке по умолчанию (первая строка открытой недели, ревью Codex на #233).
  */
-export const recordTo = (g: ExpectationGroup, line: FinancialEvent = g.weeks[g.open]?.lines[0] ?? g.first,
-    viaForm?: ReadonlySet<string>): { planId: string } | { preset: ExpectationGroup['preset'] } =>
-    g.preset.type === 'FUND_TRANSFER' || (viaForm && !viaForm.has(g.preset.categoryId ?? ''))
-        ? { planId: line.id } : { preset: g.preset };
+export const recordTo = (g: ExpectationGroup, line?: FinancialEvent,
+    viaForm?: ReadonlySet<string>): { planId: string } | { preset: ExpectationGroup['preset'] } => {
+    if (line) return { planId: line.id };
+    const fallback = g.weeks[g.open]?.lines[0] ?? g.first;
+    return g.preset.type === 'FUND_TRANSFER' || (viaForm && !viaForm.has(g.preset.categoryId ?? ''))
+        ? { planId: fallback.id } : { preset: g.preset };
+};
 
 /**
  * «14 строк · 53 100 ₽» — заголовок «Ожидания месяца». Счёт и сумма — по одному набору строк: есть доходные —

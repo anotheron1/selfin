@@ -24,7 +24,7 @@ public interface RecurringRuleRepository extends JpaRepository<RecurringRule, UU
     @Query("""
             SELECT new ru.selfin.backend.dto.IndefinitePlanRuleDto(
                 r.id, r.category.id, r.eventType, r.plannedAmount, r.priority, r.description, r.frequency,
-                r.dayOfMonth, r.monthOfYear, r.startDate,
+                r.dayOfMonth, r.monthOfYear, r.dayOfWeek, r.startDate,
                 (SELECT max(e.date) FROM FinancialEvent e
                  WHERE e.recurringRule.id = r.id AND e.deleted = false AND e.status IN ('PLANNED', 'EXECUTED'))
             )
