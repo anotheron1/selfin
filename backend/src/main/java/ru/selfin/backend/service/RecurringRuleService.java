@@ -99,6 +99,10 @@ public class RecurringRuleService {
                 ? locked.getEndDate()
                 : LocalDate.now(clock).plusMonths(36);
 
+        // Срез 6, п. 1: цель перевода помнят строки серии, не правило, а генератор её не ставит. Без неё взнос после
+        // правки серии в журнале вёл бы в никуда и «Оплачено» отвечало бы 400. Только у перевода: строки графика кредита
+        // после правки серии ссылки не несут, его опознают по удалённым (CreditPaymentsIT.editedRule_stillRecognized).
+        java.util.UUID fundId = fundOf(locked);
         eventRepo.softDeletePlanEventsByRuleFromDate(locked.getId(), from);
         java.util.Set<LocalDate> executed = eventRepo.findExecutedDatesByRule(locked.getId());
 
@@ -112,6 +116,7 @@ public class RecurringRuleService {
         List<FinancialEvent> fresh = generator.generate(attached, from, horizonEnd).stream()
                 .filter(e -> !executed.contains(e.getDate()))
                 .toList();
+        fresh.forEach(e -> e.setTargetFundId(fundId));
         eventRepo.saveAll(fresh);
     }
 
@@ -142,7 +147,17 @@ public class RecurringRuleService {
         LocalDate from = maxExisting != null ? maxExisting.plusDays(1) : rule.getStartDate();
         if (from.isAfter(through)) return List.of();
         var extra = generator.generate(rule, from, through);
+        // Ревью Gemini #270: бессрочная серия перевода продлевается в ту же цель, как и при правке.
+        java.util.UUID fundId = fundOf(rule);
+        extra.forEach(e -> e.setTargetFundId(fundId));
         return extra.isEmpty() ? List.of() : eventRepo.saveAll(extra);
+    }
+
+    /** Цель серии перевода: её помнят строки серии, не правило; у других серий — нет. */
+    private java.util.UUID fundOf(RecurringRule rule) {
+        return rule.getEventType() == EventType.FUND_TRANSFER
+                ? eventRepo.findTargetFundIdsByRule(rule.getId()).stream().findFirst().orElse(null)
+                : null;
     }
 
     @Transactional

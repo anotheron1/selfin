@@ -13,6 +13,7 @@ import ru.selfin.backend.model.enums.FundPurchaseType;
 import ru.selfin.backend.model.enums.WishlistStatus;
 import ru.selfin.backend.repository.CategoryRepository;
 import ru.selfin.backend.repository.FinancialEventRepository;
+import ru.selfin.backend.model.enums.EventStatus;
 import ru.selfin.backend.repository.TargetFundRepository;
 import ru.selfin.backend.testsupport.AccountFixtures;
 
@@ -92,6 +93,15 @@ class PocketInputAssemblerTest {
                 .build();
     }
 
+    /** Плановый перевод в цель — строка её взносов. */
+    private static ru.selfin.backend.model.FinancialEvent transfer(TargetFund to, LocalDate date, EventStatus status) {
+        return ru.selfin.backend.model.FinancialEvent.builder()
+                .id(UUID.randomUUID()).date(date).type(ru.selfin.backend.model.enums.EventType.FUND_TRANSFER)
+                .eventKind(ru.selfin.backend.model.EventKind.PLAN).status(status)
+                .priority(ru.selfin.backend.model.enums.Priority.MEDIUM).plannedAmount(BigDecimal.valueOf(1_000))
+                .targetFundId(to.getId()).build();
+    }
+
     private void fixedFunds(TargetFund... funds) {
         when(fundRepository.findByWishlistStatusAndDeletedFalse(WishlistStatus.FIXED))
                 .thenReturn(List.of(funds));
@@ -148,6 +158,29 @@ class PocketInputAssemblerTest {
         assertThat(contribs).hasSize(5);
         assertThat(contribs).extracting(EventSnapshot::plannedAmount)
                 .allSatisfy(x -> assertThat(x).isEqualByComparingTo("12000.00"));
+    }
+
+    @Test
+    @DisplayName("Срез 6, п. 3 (ANO-207): у цели плановые переводы вперёд — шаг 2а своих взносов не добавляет; "
+            + "у цели без них — как раньше")
+    void fundWithPlannedTransfers_notReservedTwice() {
+        TargetFund planned = fund("Отпуск", 64_000, 0, LocalDate.of(2026, 8, 10), FundPurchaseType.SAVINGS);
+        TargetFund old = fund("Египет", 80_000, 20_000, LocalDate.of(2026, 8, 10), FundPurchaseType.SAVINGS);
+        fixedFunds(planned, old);
+        when(eventRepository.findFundIdsWithPlannedTransfersFrom(TODAY)).thenReturn(java.util.Set.of(planned.getId()));
+        // Ревью #270: взносы цели — её строки в примерке; внесённый, прошедший и чужой перевод — не её.
+        ru.selfin.backend.model.FinancialEvent ahead = transfer(planned, TODAY.plusDays(5), EventStatus.PLANNED);
+        when(eventRepository.findAllByDeletedFalseAndDateBetween(any(), any())).thenReturn(List.of(ahead,
+                transfer(planned, TODAY, EventStatus.EXECUTED), transfer(planned, TODAY.minusDays(3), EventStatus.PLANNED),
+                transfer(old, TODAY.plusDays(5), EventStatus.PLANNED)));
+
+        PocketInputAssembler.Assembled a = assembler.build(MONTHS_6, TODAY);
+
+        assertThat(contributions(a)).hasSize(5)
+                .allSatisfy(e -> assertThat(e.description()).isEqualTo("Египет"));
+        assertThat(a.baselineRefs().get(SandboxRef.fund(planned.getId())))
+                .extracting(EventSnapshot::id).containsExactly(ahead.getId());
+        assertThat(a.plannedFunds()).contains(planned.getId(), old.getId());
     }
 
     @Test

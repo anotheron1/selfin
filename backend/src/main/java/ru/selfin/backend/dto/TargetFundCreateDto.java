@@ -22,6 +22,9 @@ import java.util.UUID;
  *                  остаток. Если задан, {@code currentBalance} перестаёт быть источником правды
  *                  и вычисляется из остатка счёта, а перевод в такую копилку запрещён — деньги
  *                  двигаются на самом счёте. Одна цель на счёт.
+ * @param contributions «Ставить взносы в план» (срез 6, пп. 1, 8): {@code true} — взносы по сумме и сроку, без срока
+ *                  их нет; {@code false} — взносы вперёд снимаются; {@code null} — как стоят, сменились сумма или
+ *                  срок — пересчитываются
  */
 public record TargetFundCreateDto(
                 @NotBlank String name,
@@ -31,7 +34,16 @@ public record TargetFundCreateDto(
                 FundPurchaseType purchaseType,
                 @DecimalMin("0.01") @DecimalMax("99.99") BigDecimal creditRate,
                 @Min(1) @Max(360) Integer creditTermMonths,
-                UUID accountId) {
+                UUID accountId,
+                Boolean contributions) {
+
+        /** Без «Ставить взносы в план» — как до среза 6. */
+        public TargetFundCreateDto(String name, BigDecimal targetAmount, Integer priority,
+                                   LocalDate targetDate, FundPurchaseType purchaseType,
+                                   BigDecimal creditRate, Integer creditTermMonths, UUID accountId) {
+                this(name, targetAmount, priority, targetDate, purchaseType, creditRate,
+                        creditTermMonths, accountId, null);
+        }
 
         /** Совместимость с местами, где копилка создаётся виртуальным конвертом. */
         public TargetFundCreateDto(String name, BigDecimal targetAmount, Integer priority,
