@@ -54,6 +54,8 @@ class GoalContributionsIT {
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper om;
     @Autowired JdbcTemplate jdbc;
+    @Autowired ru.selfin.backend.service.WishlistArtifactService artifacts;
+    @Autowired ru.selfin.backend.service.RecurringRuleService recurringRules;
 
     final LocalDate today = LocalDate.now();
     /** Срок — 1-е число через восемь месяцев: зарплата 25-го в месяц срока позже него. */
@@ -499,6 +501,74 @@ class GoalContributionsIT {
 
         assertThat(jdbc.queryForObject("SELECT current_balance FROM target_funds WHERE id = ?::uuid", BigDecimal.class, id))
                 .isEqualByComparingTo("0");
+    }
+
+    @Test
+    @DisplayName("ревью Gemini #270: хотелку вернули в обсуждение с удалением копилки — взносы копилки сняты")
+    void wishlistArtifactDeleted_dropsContributions() throws Exception {
+        salaryOn25th();
+        String id = goal("64000", target, true);
+
+        artifacts.deleteArtifact(null, UUID.fromString(id));
+
+        assertThat(contributions(id)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("ревью Gemini #270: цель переложили на счёт с деньгами — взносы пересчитаны по новому накопленному")
+    void accountLinked_recomputes() throws Exception {
+        salaryOn25th();
+        String id = goal("64000", target, true);
+        String deposit = json(mvc.perform(post("/api/v1/accounts").contentType(MediaType.APPLICATION_JSON).content("""
+                        {"name":"Вклад","purpose":"SAVINGS","balance":10000}"""))
+                .andExpect(status().isCreated())).get("id").asText();
+
+        mvc.perform(put("/api/v1/funds/" + id).contentType(MediaType.APPLICATION_JSON).content("""
+                        {"name":"Отпуск","targetAmount":64000,"targetDate":"%s","accountId":"%s"}""".formatted(target, deposit)))
+                .andExpect(status().isOk());
+
+        assertThat(sum(contributions(id))).isEqualByComparingTo("54000");
+    }
+
+    @Test
+    @DisplayName("ревью Gemini #270: цель на основной карте переводов не принимает — взносов нет, «Поставить взносы» — 400; "
+            + "цель больше остатка карты — иначе копить было бы нечего")
+    void mainCardGoal_noContributions() throws Exception {
+        salaryOn25th();
+        String id = json(mvc.perform(post("/api/v1/funds").contentType(MediaType.APPLICATION_JSON).content("""
+                        {"name":"Отпуск","targetAmount":900000,"targetDate":"%s","accountId":"%s","contributions":true}"""
+                        .formatted(target, mainCard())))
+                .andExpect(status().isOk())).get("id").asText();
+
+        assertThat(contributions(id)).isEmpty();
+        mvc.perform(post("/api/v1/funds/" + id + "/contributions")).andExpect(status().isBadRequest());
+    }
+
+    @Test
+    @DisplayName("ревью Gemini #270: серию взносов сделали бессрочной в журнале — продлённые строки ведут в ту же цель")
+    void indefiniteSeriesExtended_keepsGoal() throws Exception {
+        salaryOn25th();
+        String id = goal("64000", target, true);
+        Map<String, Object> first = contributions(id).get(0);
+        String ruleStart = ((java.sql.Date) first.get("date")).toLocalDate().toString();
+        mvc.perform(put("/api/v1/events/" + first.get("id")).param("scope", "FOLLOWING")
+                        .contentType(MediaType.APPLICATION_JSON).content("""
+                                {"date":"%s","type":"FUND_TRANSFER","plannedAmount":9000,"description":"Отпуск",
+                                 "targetFundId":"%s",
+                                 "recurring":{"frequency":"MONTHLY","dayOfMonth":25,"startDate":"%s"}}"""
+                                .formatted(ruleStart, id, ruleStart)))
+                .andExpect(status().isOk());
+
+        recurringRules.extendIndefiniteRules(today.plusMonths(40));
+
+        String rule = (String) first.get("rule");
+        assertThat(jdbc.queryForObject("""
+                SELECT max(date) FROM financial_events WHERE recurring_rule_id = ?::uuid AND NOT is_deleted""",
+                LocalDate.class, rule)).as("продлено").isAfter(today.plusMonths(37));
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM financial_events
+                WHERE recurring_rule_id = ?::uuid AND NOT is_deleted AND target_fund_id IS NULL""", Integer.class, rule))
+                .isZero();
     }
 
     private BigDecimal pocketSixMonths() throws Exception {

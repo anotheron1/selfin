@@ -102,9 +102,7 @@ public class RecurringRuleService {
         // Срез 6, п. 1: цель перевода помнят строки серии, не правило, а генератор её не ставит. Без неё взнос после
         // правки серии в журнале вёл бы в никуда и «Оплачено» отвечало бы 400. Только у перевода: строки графика кредита
         // после правки серии ссылки не несут, его опознают по удалённым (CreditPaymentsIT.editedRule_stillRecognized).
-        java.util.UUID fundId = locked.getEventType() == EventType.FUND_TRANSFER
-                ? eventRepo.findTargetFundIdsByRule(locked.getId()).stream().findFirst().orElse(null)
-                : null;
+        java.util.UUID fundId = fundOf(locked);
         eventRepo.softDeletePlanEventsByRuleFromDate(locked.getId(), from);
         java.util.Set<LocalDate> executed = eventRepo.findExecutedDatesByRule(locked.getId());
 
@@ -135,6 +133,9 @@ public class RecurringRuleService {
                 LocalDate from = (maxExisting != null) ? maxExisting.plusDays(1) : rule.getStartDate();
                 if (from.isAfter(requiredThrough)) continue;
                 List<FinancialEvent> extra = generator.generate(rule, from, requiredThrough);
+                // Ревью Gemini #270: бессрочная серия перевода продлевается в ту же цель, как и при правке.
+                java.util.UUID fundId = fundOf(rule);
+                extra.forEach(e -> e.setTargetFundId(fundId));
                 if (!extra.isEmpty()) {
                     eventRepo.saveAll(extra);
                 }
@@ -142,6 +143,13 @@ public class RecurringRuleService {
                 log.warn("Failed to extend indefinite rule {}: {}", ruleId, e.getMessage());
             }
         }
+    }
+
+    /** Цель серии перевода: её помнят строки серии, не правило; у других серий — нет. */
+    private java.util.UUID fundOf(RecurringRule rule) {
+        return rule.getEventType() == EventType.FUND_TRANSFER
+                ? eventRepo.findTargetFundIdsByRule(rule.getId()).stream().findFirst().orElse(null)
+                : null;
     }
 
     @Transactional

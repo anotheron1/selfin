@@ -119,7 +119,7 @@ public class TargetFundService {
         TargetFund saved = fundRepository.save(fund);
         recordAccountLink(saved.getId(), null, saved.getAccountId());
         // Срез 6, п. 1: цель с суммой и сроком сама ставит взносы; без срока их нет — строка листа это и говорит.
-        if (Boolean.TRUE.equals(dto.contributions()) && GoalContributionService.schedulable(saved)) {
+        if (Boolean.TRUE.equals(dto.contributions()) && contributions.canSchedule(saved)) {
             contributions.schedule(saved);
         }
         return toDto(saved);
@@ -198,10 +198,10 @@ public class TargetFundService {
      */
     private void applyContributions(TargetFund fund, CreditTerms before, Boolean wanted) {
         boolean on = wanted != null ? wanted
-                : (before.goalChangedIn(fund) || !GoalContributionService.schedulable(fund))
+                : (before.goalChangedIn(fund) || !contributions.canSchedule(fund))
                         && contributions.active(fund.getId());
         if (wanted == null && !on) return;
-        if (on && GoalContributionService.schedulable(fund)) {
+        if (on && contributions.canSchedule(fund)) {
             contributions.schedule(fund);
         } else {
             contributions.unschedule(fund.getId());
@@ -929,16 +929,17 @@ public class TargetFundService {
      * Условия кредита, от которых зависит его график (ANO-225). Суммы — по значению: 12 и 12.00 — одна
      * ставка, иначе правка имени переставила бы график и стёрла поправленные вручную будущие платежи.
      */
-    private record CreditTerms(BigDecimal amount, LocalDate purchase, BigDecimal rate, Integer term) {
+    private record CreditTerms(BigDecimal amount, LocalDate purchase, BigDecimal rate, Integer term, UUID account) {
 
         static CreditTerms of(TargetFund fund) {
             return new CreditTerms(fund.getTargetAmount(), fund.getTargetDate(),
-                    fund.getCreditRate(), fund.getCreditTermMonths());
+                    fund.getCreditRate(), fund.getCreditTermMonths(), fund.getAccountId());
         }
 
-        /** Цель или срок — то, из чего считаются взносы цели. */
+        /** Цель, срок или счёт — то, из чего считаются взносы цели: на счёте накопленное своё (ревью Gemini #270). */
         boolean goalChangedIn(TargetFund fund) {
-            return differ(amount, fund.getTargetAmount()) || !Objects.equals(purchase, fund.getTargetDate());
+            return differ(amount, fund.getTargetAmount()) || !Objects.equals(purchase, fund.getTargetDate())
+                    || !Objects.equals(account, fund.getAccountId());
         }
 
         boolean changedIn(TargetFund fund) {

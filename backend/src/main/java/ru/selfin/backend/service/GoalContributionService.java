@@ -71,6 +71,9 @@ public class GoalContributionService {
     @Transactional
     public SandboxLayout.GoalContributions schedule(TargetFund goal) {
         requireSchedulable(goal);
+        if (onMainCard(goal)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "a goal on the main card takes no transfers: no contributions");
+        }
         LocalDate from = resumeFrom(goal.getId());
         unscheduleFrom(goal.getId(), from);
         SandboxLayout.GoalContributions c = layout(goal.getTargetAmount(), goal.getTargetDate(), goal, from);
@@ -112,6 +115,19 @@ public class GoalContributionService {
         return goal.getTargetDate() != null && goal.getTargetAmount() != null && goal.getTargetAmount().signum() > 0
                 && goal.getPurchaseType() != FundPurchaseType.CREDIT && !goal.isReserve()
                 && goal.getWishlistStatus() != WishlistStatus.OPEN && goal.getWishlistStatus() != WishlistStatus.DISMISSED;
+    }
+
+    /**
+     * Взносы цели можно поставить: {@link #schedulable} и цель не на основной карте — её переводы не принимает
+     * (ревью Gemini #270), «Оплачено» у взноса отвечало бы 400.
+     */
+    public boolean canSchedule(TargetFund goal) {
+        return schedulable(goal) && !onMainCard(goal);
+    }
+
+    private boolean onMainCard(TargetFund goal) {
+        return goal.getAccountId() != null && accountBalanceService.defaultAccount()
+                .map(a -> a.getId().equals(goal.getAccountId())).orElse(false);
     }
 
     private static void requireSchedulable(TargetFund goal) {
