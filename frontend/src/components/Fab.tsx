@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ChevronDown, Copy, Repeat } from 'lucide-react';
 import {
-    createPlanWithFact, createStandaloneFact, deleteEvent, fetchAccounts, fetchCategories, fetchEvents, fetchFactPreview, fetchFunds,
+    createPlanWithFact, createStandaloneFact, deleteEvent, fetchAccounts, fetchCategories, fetchFactPreview, fetchFunds,
     fetchPocket, patchEventFact, transferToFund, updateEvent,
 } from '../api';
 import type {
@@ -11,13 +11,18 @@ import { Button, Choices, Chip, Field, Flag } from '@/ds';
 import { amountRawInput, amountValue } from './ui/amount-input';
 import { AmountField, DateChips } from './formParts';
 import FormSheet from './FormSheet';
+import FundPicker from './FundPicker';
 import UndoToast from './UndoToast';
 import { openUpdateBalances } from './frame/AppFrame';
 import { ApiError } from '../api/client';
 import { latestAllowedIso } from '../lib/factDate';
 import { fmtDayShort, fmtRub } from '../lib/format';
 import { PRIORITY_DOT_CONFIG, PRIORITY_ORDER, WISHLIST_CHARACTER_NOTE, characterLocked } from '../lib/priority';
-import { dayLabel, editChips, factEditPatch, planEditDto, seriesOf, withCurrent } from '../lib/eventCard';
+import {
+    TRANSFER_COMMENT_MAX, TRANSFER_COMMENT_TOO_LONG, dayLabel, editChips, eventName, factEditPatch, planEditDto, seriesOf,
+    transferComment, withCurrent,
+} from '../lib/eventCard';
+import { autoFundId } from '../lib/fundPicker';
 import { TrashButton, writeDuplicate } from './journal/EventCard';
 import {
     CREDIT_OVER_NOTE, ON_MAIN_NOTE, SAVINGS_ID, TERMS, addMonths, afterLine, canSubmitQuickAdd, categoryChips, chipOf, creditForm,
@@ -65,7 +70,7 @@ export default function QuickAddModal({ onClose, onSuccess, preset, edit }: {
     const [type, setType] = useState<'EXPENSE' | 'INCOME'>(from === 'INCOME' ? 'INCOME' : 'EXPENSE');
     const [categoryId, setCategoryId] = useState<string | undefined>(
         ev ? ev.categoryId : preset?.type === 'FUND_TRANSFER' ? SAVINGS_ID : preset?.categoryId);
-    const [fundId, setFundId] = useState<string | undefined>(ev?.targetFundId ?? preset?.targetFundId);
+    const [rawFundId, setFundId] = useState<string | undefined>(ev?.targetFundId ?? preset?.targetFundId);
     // ANO-33: сумма — сырой текст: в ней может быть выражение, число — парсером при отправке.
     const [amountRaw, setAmountRaw] = useState(() => {
         const a = fact ? ev?.factAmount : ev?.plannedAmount;
@@ -73,7 +78,7 @@ export default function QuickAddModal({ onClose, onSuccess, preset, edit }: {
         if (a != null && ev?.rawInput && amountValue(ev.rawInput) === a) return ev.rawInput;
         return a != null ? String(a) : '';
     });
-    const [description, setDescription] = useState(ev?.description ?? '');
+    const [description, setDescription] = useState(ev ? (ev.type === 'FUND_TRANSFER' ? transferComment(ev) : ev.description ?? '') : '');
     const [date, setDate] = useState(ev?.date ?? today);
     // Из кружка ожидания — ожидание: запись встаёт к его строке. Иначе — от категории.
     const [kind, setKind] = useState<Priority>(ev?.priority ?? 'MEDIUM');
@@ -101,6 +106,7 @@ export default function QuickAddModal({ onClose, onSuccess, preset, edit }: {
     const repeatDay = returnDay?.date === date ? returnDay.day : undefined;
     const [line, setLine] = useState<{ key: string; value: FactPreview | null } | null>(null);
     const [loading, setLoading] = useState(false);
+    const [fundPickerOpen, setFundPickerOpen] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [written, setWritten] = useState<Written | null>(null);
     // ANO-192, ревью #104: попытка живёт, пока открыт быстрый ввод — повтор после сбоя тот же.
@@ -118,7 +124,7 @@ export default function QuickAddModal({ onClose, onSuccess, preset, edit }: {
     const chips = ev ? editChips(categoryChips(categories ?? [], type), ev, type, categories != null) : categoryChips(categories ?? [], type);
     const all = [...chips.top, ...chips.rest];
     const chosen = chipOf(all, categoryId);
-    const transfer = chosen?.transfer ?? false;
+    const transfer = chosen?.transfer ?? ev?.type === 'FUND_TRANSFER';
     const category = categories?.find(c => c.id === categoryId);
     useEffect(() => {
         if (transfer && funds == null) Promise.all([fetchFunds(), fetchAccounts().catch(() => [])])
@@ -128,7 +134,12 @@ export default function QuickAddModal({ onClose, onSuccess, preset, edit }: {
     // Копилка на основной перевода не принимает — в списке её нет, под списком строка почему.
     const { choices: openFunds, onMain } = transferFundChoice(funds ?? [], accounts.find(a => a.isDefault)?.id);
     // Правка перевода в копилку, которой в списке нет (достигнута), — она остаётся выбранной.
-    const fundChoices = ev ? withCurrent(openFunds, funds ?? [], fundId) : openFunds;
+    const fundChoices = ev ? withCurrent(openFunds, funds ?? [], rawFundId) : openFunds;
+    // Автовыбор единственной доступной копилки; при нескольких — человек выбирает сам.
+    const fundId = fact ? rawFundId : autoFundId(fundChoices, rawFundId);
+    useEffect(() => {
+        if (transfer && !fact && fundId != null && rawFundId == null) setFundId(fundId);
+    }, [transfer, fact, fundId, rawFundId]);
     const fund = fundChoices.find(f => f.id === fundId);
     // Копилка на своём счёте (п. 20, S4-G4): деньги уходят с основной на её счёт.
     const fundAccount = fund?.accountId ? accounts.find(a => a.id === fund.accountId) : undefined;
@@ -189,6 +200,10 @@ export default function QuickAddModal({ onClose, onSuccess, preset, edit }: {
 
     const submit = async (action: FormAction) => {
         if (!canSubmit || amount == null) return;
+        if (transfer && description.trim().length > TRANSFER_COMMENT_MAX) {
+            setError(TRANSFER_COMMENT_TOO_LONG);
+            return;
+        }
         setLoading(true);
         setError(null);
         try {
@@ -198,11 +213,10 @@ export default function QuickAddModal({ onClose, onSuccess, preset, edit }: {
             if (transfer && action === 'record') {
                 // ANO-169: «Отложить» — тот же перевод, что «Пополнить»: одна запись, копилка растёт. Без вопроса
                 // «отложить всё равно?»: человек записывает то, что уже сделал (правило 5).
-                await transferToFund(attempts, fundId!, amount!, true, undefined, date);
-                // Запись ищется сразу и запоминается: повтор «Отменить» после потерянного ответа снимает её же,
-                // а не более ранний такой же перевод (ревью Codex #235).
-                // Перевод уже записан: сбой поиска не отправляет форму на повтор — иначе второй перевод (ревью Codex #235).
-                const id = await transferEventId(fundId!, amount, date).catch(() => undefined);
+                const note = description.trim() || undefined;
+                const saved = await transferToFund(attempts, fundId!, amount!, true, undefined, date, note);
+                // Ответ несёт точный факт по тому же ключу попытки; старый ответ без id не даёт удалять запись наугад.
+                const id = saved.transferEventId;
                 undo = () => (id ? deleteEvent(id) : Promise.reject(new Error('перевод не найден')));
             } else if (action === 'record') {
                 const made = await createStandaloneFact(attempts, {
@@ -236,7 +250,7 @@ export default function QuickAddModal({ onClose, onSuccess, preset, edit }: {
             } else {
                 // План; повтор — только у плана, число — из даты формы. У перевода повтора нет.
                 const plan = await createPlanWithFact(attempts, transfer
-                    ? { date, type: 'FUND_TRANSFER', targetFundId: fundId, plannedAmount: amount, priority: 'MEDIUM' }
+                    ? { date, type: 'FUND_TRANSFER', targetFundId: fundId, plannedAmount: amount, priority: 'MEDIUM', description: description.trim() || undefined }
                     : {
                         date, categoryId: chosen!.id, type, plannedAmount: amount, priority: kind,
                         description: description || undefined, rawInput,
@@ -262,6 +276,10 @@ export default function QuickAddModal({ onClose, onSuccess, preset, edit }: {
     // Правка (пп. 2, 16): запись — PATCH с датой, категорией и видом; план — PUT со своим scope.
     const save = async () => {
         if (!ev || !canSubmit || amount == null) return;
+        if (transfer && description.trim().length > TRANSFER_COMMENT_MAX) {
+            setError(TRANSFER_COMMENT_TOO_LONG);
+            return;
+        }
         setLoading(true);
         setError(null);
         try {
@@ -331,7 +349,8 @@ export default function QuickAddModal({ onClose, onSuccess, preset, edit }: {
     });
 
     return (
-        <FormSheet label={ev ? `${fact ? 'Запись' : 'План'} «${ev.description || ev.categoryName}»` : 'Записать'} onClose={onClose}>
+        <FormSheet label={ev ? `${fact ? 'Запись' : 'План'} «${ev.type === 'FUND_TRANSFER' ? eventName(ev) : (ev.description || ev.categoryName)}»` : 'Записать'} onClose={onClose}
+            onEscapeKeyDown={fundPickerOpen ? (e) => { e.preventDefault(); setFundPickerOpen(false); } : undefined}>
             {ev && (
                 <span className="px-1 pr-10 text-sf-note font-semibold text-sf-muted">
                     {fact ? 'Запись' : 'План'} · {series ? 'повторяется' : ev.date ? dayLabel(ev.date, today) : ''}
@@ -394,21 +413,16 @@ export default function QuickAddModal({ onClose, onSuccess, preset, edit }: {
             </div>
             {transfer && !fact && (
                 <>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="px-1 text-sf-note text-sf-muted">в копилку</span>
-                        {funds == null
-                            ? <span className="text-sf-note text-sf-muted">Загрузка…</span>
-                            : <Choices name="fund" label="В какую копилку" look="chip" className="contents" value={fundId ?? ''}
-                                options={fundChoices.map(f => ({ value: f.id, label: f.name }))} onChange={setFundId} />}
-                    </div>
+                    <FundPicker funds={funds} choices={fundChoices} accounts={accounts} value={fundId} onChange={setFundId}
+                        open={fundPickerOpen} onOpenChange={setFundPickerOpen} />
                     {onMain > 0 && <p className="-mt-1 px-1 text-sf-label text-sf-muted">{ON_MAIN_NOTE}</p>}
                 </>
             )}
-            {/* У перевода названия нет (ANO-169): журнал называет его именем копилки. */}
-            {!transfer && (
-                <Field aria-label="Название транзакции (необязательно)" placeholder="Название транзакции (необязательно)"
-                    value={description} onChange={(e) => setDescription(e.target.value)} />
-            )}
+            {/* У перевода имя в журнале — копилка, а поле хранит необязательный комментарий к переводу (до 255 знаков). */}
+            <Field aria-label={transfer ? 'Комментарий (необязательно)' : 'Название транзакции (необязательно)'}
+                placeholder={transfer ? 'Комментарий (необязательно)' : 'Название транзакции (необязательно)'}
+                maxLength={transfer ? TRANSFER_COMMENT_MAX : undefined}
+                value={description} onChange={(e) => setDescription(e.target.value)} />
             {/* Дата записи — не позже сегодня (ANO-155); у плана — любая. */}
             <DateChips value={date} today={today} onChange={setDate} max={fact ? today : undefined}>
                 {/* Повтор — только у плана: у прошлой даты и у перевода его нет (замечание 2.3); у правки — только у серии. */}
@@ -471,17 +485,6 @@ export default function QuickAddModal({ onClose, onSuccess, preset, edit }: {
     );
 }
 
-/**
- * Запись только что сделанного перевода: ручка перевода отвечает копилкой, а не записью, — запись ищется по копилке,
- * сумме и дню, последняя записанная. Удаление перевода забирает деньги и из копилки (ANO-201).
- */
-export async function transferEventId(fundId: string, amount: number, date: string): Promise<string | undefined> {
-    // ponytail: поиск сразу после записи; такой же перевод из другой вкладки в ту же секунду — ответ ручки без id записи
-    const mine = (await fetchEvents(date, date))
-        .filter((e: FinancialEvent) => e.type === 'FUND_TRANSFER' && e.targetFundId === fundId && e.factAmount === amount);
-    return mine.reduce<FinancialEvent | undefined>((a, e) => (!a || (e.createdAt ?? '') > (a.createdAt ?? '') ? e : a), undefined)?.id;
-}
-
 /** Меню повтора (S3-F8): не повторять, каждый месяц или год — число из даты; когда закончить. */
 function RepeatMenu({ date, value, onChange, onClose, fixed, day }: {
     date: string;
@@ -504,6 +507,7 @@ function RepeatMenu({ date, value, onChange, onClose, fixed, day }: {
             <Choices name="repeat" label="Повторять" look="chip" value={value?.frequency ?? 'none'} className="flex-col items-stretch"
                 options={[
                     { value: 'none', label: 'Не повторять' },
+                    { value: 'WEEKLY', label: repeatLabel('WEEKLY', date) },
                     { value: 'MONTHLY', label: repeatLabel('MONTHLY', date, day) },
                     { value: 'YEARLY', label: repeatLabel('YEARLY', date) },
                 ].filter(o => !fixed || o.value === value?.frequency)} onChange={pick} />

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { FinancialEvent } from '../types/api';
 import {
-    categoryLocked, dayLabel, duplicateOf, editChips, eventName, endSeriesDto, factEditPatch, factNote, nextDates, planEditDto, seriesOf,
-    opensPlan, paidNote, planWindow, withCurrent,
+    categoryLocked, dayLabel, deleteRecurringCopy, duplicateOf, editChips, eventName, endSeriesDto, factEditPatch, factNote, nextDates,
+    opensPlan, paidNote, planDeleteConflict, planEditDto, planWindow, seriesOf, transferComment, withCurrent,
 } from './eventCard';
 
 const ev = (over: Partial<FinancialEvent>): FinancialEvent => ({
@@ -37,6 +37,16 @@ describe('seriesOf', () => {
     it('строка 28 февр. серии 31-го — подпись по правилу: «31-го»', () => {
         expect(seriesOf(series({ date: '2027-02-28', recurringDayOfMonth: 31 }))?.title).toBe('Каждый месяц, 31-го');
     });
+    it('неделя: подпись по дню недели правила и три даты с переходом месяца и года', () => {
+        const w = series({
+            date: '2026-12-23', recurringFrequency: 'WEEKLY', recurringDayOfMonth: 23, recurringDayOfWeek: 3,
+            recurringStartDate: '2026-12-02', recurringEndDate: null,
+        });
+        expect(seriesOf(w)).toEqual({
+            title: 'Каждую неделю, по средам', since: 'с 2 дек. 2026', until: 'без конца',
+            next: ['2026-12-30', '2027-01-06', '2027-01-13'],
+        });
+    });
     it('не серия — нет блока', () => {
         expect(seriesOf(ev({}))).toBeNull();
     });
@@ -56,6 +66,17 @@ describe('nextDates', () => {
     it('годовая, строка сдвинута «Только этот» на апрель — дальше месяц правила, март', () => {
         expect(nextDates(series({ recurringFrequency: 'YEARLY', recurringMonthOfYear: 3, date: '2026-04-15' })))
             .toEqual(['2027-03-12', '2028-03-12', '2029-03-12']);
+    });
+    it('недельная серия: сдвинутая «Только этот» строка не меняет день недели в nextDates и endSeriesDto', () => {
+        // Правило по пятницам (5), строка сдвинута на среду 2026-12-16
+        const moved = series({
+            date: '2026-12-16', recurringFrequency: 'WEEKLY', recurringDayOfMonth: 4, recurringDayOfWeek: 5,
+            recurringStartDate: '2026-12-04', recurringEndDate: '2027-01-01',
+        });
+        expect(nextDates(moved)).toEqual(['2026-12-25', '2027-01-01']);
+        expect(endSeriesDto(moved).recurring).toEqual({
+            frequency: 'WEEKLY', dayOfMonth: 4, monthOfYear: null, dayOfWeek: 5, endDate: '2026-12-18',
+        });
     });
     it('последняя строка серии — дальше ничего', () => {
         expect(nextDates(series({ recurringEndDate: '2026-11-12' }))).toEqual([]);
@@ -113,6 +134,21 @@ describe('factEditPatch', () => {
         expect(factEditPatch(fact(), { ...form, onCredit: true }).onCredit).toBe(true);
         expect(factEditPatch(fact(), form).onCredit).toBeUndefined();
     });
+    it('перевод: комментарий обрезается, очистка шлёт пустую строку, без перемен поле не шлётся', () => {
+        const legacy = fact({ type: 'FUND_TRANSFER', description: 'В копилку: Отпуск' });
+        expect(factEditPatch(legacy, { ...form, description: '' }).description).toBe('');
+        expect(factEditPatch(legacy, { ...form, description: ' с премии ' }).description).toBe('с премии');
+        const noted = fact({ type: 'FUND_TRANSFER', description: 'с премии' });
+        expect(factEditPatch(noted, { ...form, description: 'с премии' }).description).toBeUndefined();
+    });
+});
+
+describe('transferComment', () => {
+    it('не скрывает пользовательский или исторический текст с префиксом «В копилку:»', () => {
+        expect(transferComment(fact({ type: 'FUND_TRANSFER', description: 'В копилку: подарок' }))).toBe('В копилку: подарок');
+        expect(transferComment(fact({ type: 'FUND_TRANSFER', description: ' с премии ' }))).toBe('с премии');
+        expect(transferComment(fact({ type: 'FUND_TRANSFER', description: null }))).toBe('');
+    });
 });
 
 /** У записи к брони и у перевода в копилку категория не правится (п. 2) — форма её не предлагает. */
@@ -155,6 +191,19 @@ describe('planEditDto', () => {
         expect(planEditDto(series({ date: '2027-02-28', recurringDayOfMonth: 31 }), { ...form, date: '2027-02-28', scope: 'ALL' }).recurring?.dayOfMonth)
             .toBe(31);
     });
+    it('неделя — при смене даты обновляет dayOfWeek, без смены держит день недели правила', () => {
+        const w = series({
+            date: '2026-12-16', recurringFrequency: 'WEEKLY', recurringDayOfMonth: 4, recurringDayOfWeek: 5,
+            recurringStartDate: '2026-12-04',
+        });
+        expect(planEditDto(w, { ...form, date: '2026-12-16', scope: 'FOLLOWING' }).recurring).toEqual({
+            frequency: 'WEEKLY', dayOfMonth: 4, monthOfYear: null, dayOfWeek: 5, endDate: null,
+        });
+        // Смена даты на понедельник 2026-12-14 -> dayOfWeek = 1
+        expect(planEditDto(w, { ...form, date: '2026-12-14', scope: 'FOLLOWING' }).recurring).toEqual({
+            frequency: 'WEEKLY', dayOfMonth: 14, monthOfYear: null, dayOfWeek: 1, endDate: null,
+        });
+    });
     it('год — месяц из даты; конец серии — из формы', () => {
         expect(planEditDto(series({ recurringFrequency: 'YEARLY', recurringMonthOfYear: 11 }),
             { ...form, date: '2026-12-01', endDate: '2030-12-01', scope: 'ALL' }).recurring)
@@ -163,9 +212,11 @@ describe('planEditDto', () => {
     it('копилка — только у перевода: у расхода её нет и с формой', () => {
         expect(planEditDto(ev({}), { ...form, fundId: 'f', scope: 'THIS' }).targetFundId).toBeUndefined();
     });
-    it('перевод — копилка из формы, тип прежний', () => {
-        expect(planEditDto(ev({ type: 'FUND_TRANSFER' }), { ...form, type: 'EXPENSE', fundId: 'f', scope: 'THIS' }))
-            .toMatchObject({ type: 'FUND_TRANSFER', targetFundId: 'f' });
+    it('перевод — копилка из формы, тип прежний, пробелы комментария обрезаются', () => {
+        expect(planEditDto(ev({ type: 'FUND_TRANSFER' }), { ...form, type: 'EXPENSE', fundId: 'f', description: '  на билеты  ', scope: 'THIS' }))
+            .toMatchObject({ type: 'FUND_TRANSFER', targetFundId: 'f', description: 'на билеты' });
+        expect(planEditDto(ev({ type: 'FUND_TRANSFER' }), { ...form, type: 'EXPENSE', fundId: 'f', description: '   ', scope: 'THIS' }).description)
+            .toBeUndefined();
     });
 });
 
@@ -262,5 +313,50 @@ describe('planWindow (решение 73, п. 11)', () => {
     it('год до записи и год после — через границы месяцев и года', () => {
         expect(planWindow(fact({ date: '2026-11-02' }))).toEqual({ from: '2025-11-01', to: '2027-11-03' });
         expect(planWindow(fact({ date: '2026-01-31' }))).toEqual({ from: '2025-01-30', to: '2027-02-01' });
+    });
+});
+
+describe('deleteRecurringCopy', () => {
+    it('называет фактически удаляемые открытые планы, предупреждает про прошлые открытые у ALL и сохранение записанных платежей', () => {
+        const copy = deleteRecurringCopy(series({ date: '2026-11-12', recurringStartDate: '2026-03-12' }), false);
+        expect(copy.title).toBe('Что удалить из серии?');
+        expect(copy.scopeNote).toBeNull();
+        expect(copy.options.map(o => o.value)).toEqual(['THIS', 'FOLLOWING', 'ALL']);
+        expect(copy.options[0].label).toContain('12 нояб.');
+        expect(copy.options[0].disabled).toBe(false);
+        expect(copy.options[1].detail).toContain('12 нояб.');
+        expect(copy.options[1].detail).toContain('Более ранние открытые планы останутся');
+        expect(copy.options[2].detail).toContain('прошлые без оплаты');
+        expect(copy.preservedNote).toContain('Уже записанные платежи сохранятся');
+        expect(copy.preservedNote).not.toMatch(/исполненн|правил|событ/i);
+    });
+
+    it('при открытии из формы правки объясняет независимость области удаления от «Изменить»', () => {
+        const copy = deleteRecurringCopy(series(), true);
+        expect(copy.scopeNote).toContain('отдельно');
+        expect(copy.scopeNote).toContain('Изменить');
+    });
+
+    it('при частичной оплате блокирует THIS и объясняет снятие открытого остатка при FOLLOWING', () => {
+        const copy = deleteRecurringCopy(series({ linkedFactsCount: 1, linkedFactsAmount: 5000 }), false);
+        expect(copy.options[0].disabled).toBe(true);
+        expect(copy.options[0].detail).toContain('уже есть записанная оплата');
+        expect(copy.options[1].detail).toContain('открытый остаток плана');
+        expect(copy.preservedNote).toContain('Уже записанные платежи сохранятся');
+    });
+
+    it('у перевода в копилку и у дохода называет свои записанные операции и остаток копилки', () => {
+        const transfer = deleteRecurringCopy(series({ type: 'FUND_TRANSFER' }), false);
+        expect(transfer.preservedNote).toContain('переводы в копилку и её остаток сохранятся');
+        const income = deleteRecurringCopy(series({ type: 'INCOME' }), false);
+        expect(income.preservedNote).toContain('поступления сохранятся');
+    });
+});
+
+describe('planDeleteConflict', () => {
+    it('409 на плане объясняет записанную оплату; на записи и других статусах — null', () => {
+        expect(planDeleteConflict({ status: 409 }, ev({}))).toContain('уже есть записанная оплата');
+        expect(planDeleteConflict({ status: 409 }, fact({}))).toBeNull();
+        expect(planDeleteConflict({ status: 500 }, ev({}))).toBeNull();
     });
 });

@@ -1,6 +1,6 @@
 import type { FinancialEvent, Priority, SearchResult } from '../types/api';
 import { fmtDayShort } from './format';
-import { paidNote } from './eventCard';
+import { paidNote, transferComment } from './eventCard';
 import { ruPlural } from './plural';
 import { signedFact } from './factSign';
 
@@ -143,7 +143,7 @@ function foundRow(e: FinancialEvent): FoundRow {
     const paid = paidNote(e);
     return {
         event: e, name,
-        sub: [fmtDayShort(e.date!), category, paid && 'бронь', paid].filter(Boolean).join(' · '),
+        sub: [fmtDayShort(e.date!), category, transfer ? (transferComment(e) || null) : null, paid && 'бронь', paid].filter(Boolean).join(' · '),
         amount: s == null ? '—' : `${s.sign === '+' ? '+' : ''}${rub(s.amount)}`,
     };
 }

@@ -19,6 +19,7 @@ public record IndefinitePlanRuleDto(
         RecurringFrequency frequency,
         Integer dayOfMonth,
         Integer monthOfYear,
+        Integer dayOfWeek,
         LocalDate startDate,
         LocalDate lastPlannedDate
 ) {}

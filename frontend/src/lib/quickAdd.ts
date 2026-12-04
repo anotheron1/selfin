@@ -24,19 +24,37 @@ export function formButtons(date: string, today: string, repeat: boolean): FormA
     return ['plan', 'record'];
 }
 
+/** ISO день недели по локальной дате YYYY-MM-DD: 1 = пн … 7 = вс. */
+export function isoDayOfWeek(iso: string): number {
+    const [y, m, d] = iso.split('-').map(Number);
+    const js = new Date(y, m - 1, d).getDay();
+    return js === 0 ? 7 : js;
+}
+
+export const WEEKDAYS_PLURAL = [
+    'по понедельникам', 'по вторникам', 'по средам', 'по четвергам', 'по пятницам', 'по субботам', 'по воскресеньям',
+] as const;
+
 /**
- * Повтор с числом из даты формы — берётся при отправке, поэтому смена даты меняет и число (ошибка Fab.tsx:51).
+ * Повтор с числом/днём недели из даты формы — берётся при отправке, поэтому смена даты меняет и день (ошибка Fab.tsx:51).
  *
  * @param day число помесячного повтора, если оно не из даты: возвраты покупки 31-го с первым 28 февр. (решение 72)
  */
 export function repeatOf(frequency: RecurringFrequency, date: string, endDate: string | null, day?: number): RecurringConfig {
     const [, m, d] = date.split('-').map(Number);
+    if (frequency === 'WEEKLY') {
+        return { frequency, dayOfMonth: d, monthOfYear: null, dayOfWeek: isoDayOfWeek(date), endDate, startDate: date };
+    }
     const dayOfMonth = frequency === 'MONTHLY' && day != null ? day : d;
     return { frequency, dayOfMonth, monthOfYear: frequency === 'YEARLY' ? m : null, endDate, startDate: date };
 }
 
-/** «Каждый месяц, 19-го», «Каждый год, 19 нояб.» (S3-F8). */
+/** «Каждую неделю, по средам», «Каждый месяц, 19-го», «Каждый год, 19 нояб.» (S3-F8). */
 export function repeatLabel(frequency: RecurringFrequency, date: string, day?: number): string {
+    if (frequency === 'WEEKLY') {
+        const dow = day != null && day >= 1 && day <= 7 ? day : isoDayOfWeek(date);
+        return `Каждую неделю, ${WEEKDAYS_PLURAL[dow - 1]}`;
+    }
     return frequency === 'YEARLY'
         ? `Каждый год, ${fmtDayShort(date)}`
         : `Каждый месяц, ${day ?? Number(date.split('-')[2])}-го`;

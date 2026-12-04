@@ -195,15 +195,28 @@ final class SelfinClient {
     record Category(UUID id, String name, String type, String priority, String systemKind) {}
 
     record IndefinitePlanRule(UUID id, UUID categoryId, String type, BigDecimal plannedAmount, String priority,
-                              String description, String frequency, int dayOfMonth, Integer monthOfYear,
-                              LocalDate startDate, LocalDate lastPlannedDate) {}
+                              String description, String frequency, Integer dayOfMonth, Integer monthOfYear,
+                              Integer dayOfWeek, LocalDate startDate, LocalDate lastPlannedDate) {}
 
     record PlanEvent(UUID id, LocalDate date, UUID categoryId, String categoryName, String type,
                      BigDecimal plannedAmount, BigDecimal factAmount, String status, String priority,
                      String description, String eventKind, UUID recurringRuleId, String wishlistStatus,
                      String recurringFrequency, Integer recurringDayOfMonth, Integer recurringMonthOfYear,
+                     Integer recurringDayOfWeek,
                      LocalDate recurringStartDate, LocalDate recurringEndDate,
-                     int linkedFactsCount, BigDecimal linkedFactsAmount, boolean onCredit) {}
+                     int linkedFactsCount, BigDecimal linkedFactsAmount, boolean onCredit) {
+        PlanEvent(UUID id, LocalDate date, UUID categoryId, String categoryName, String type,
+                  BigDecimal plannedAmount, BigDecimal factAmount, String status, String priority,
+                  String description, String eventKind, UUID recurringRuleId, String wishlistStatus,
+                  String recurringFrequency, Integer recurringDayOfMonth, Integer recurringMonthOfYear,
+                  LocalDate recurringStartDate, LocalDate recurringEndDate,
+                  int linkedFactsCount, BigDecimal linkedFactsAmount, boolean onCredit) {
+            this(id, date, categoryId, categoryName, type, plannedAmount, factAmount, status, priority,
+                    description, eventKind, recurringRuleId, wishlistStatus, recurringFrequency,
+                    recurringDayOfMonth, recurringMonthOfYear, null, recurringStartDate, recurringEndDate,
+                    linkedFactsCount, linkedFactsAmount, onCredit);
+        }
+    }
 
     private record AnalyticsReport(PlanFactReport planFact) {}
 

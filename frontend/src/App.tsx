@@ -25,9 +25,11 @@ import Wishlist from './pages/Wishlist';
  * пейзаж — во всю ширину окна. Остальные экраны раскладываются под ширину в своих срезах.
  */
 function Main({ children }: { children: React.ReactNode }) {
-  const path = useLocation().pathname;
+  const rawPath = useLocation().pathname;
+  const path = rawPath.length > 1 ? rawPath.replace(/\/+$/, '') : rawPath;
   const width = ['/', '/budget', '/analytics', '/capital', '/months'].includes(path) ? undefined : 'max-w-2xl mx-auto';
-  return <main className={width}><SectionTrack />{children}</main>;
+  // У журнала дорожка и его локальные инструменты делят одну строку на компьютере; остальные экраны используют общую дорожку как раньше.
+  return <main className={width}>{path !== '/budget' && <SectionTrack />}{children}</main>;
 }
 
 /**

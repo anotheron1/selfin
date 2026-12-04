@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ChevronRight, CreditCard, LayoutGrid, Mountain, RefreshCw, ShoppingBag } from 'lucide-react';
+import { CalendarRange, ChevronRight, CreditCard, LayoutGrid, Mountain, RefreshCw, ShoppingBag } from 'lucide-react';
 import { Button, Choices, Money, Plate, Tile } from '@/ds';
 import { cn } from '@/lib/utils';
 import { createLinkedFact, deleteEvent, fetchMe, fetchPocket } from '../api';
@@ -11,6 +11,7 @@ import { DaySheet } from '../components/today/DaySheet';
 import { MovePlate, WatchdogPlate } from '../components/today/GapPlate';
 import { DayHint } from '../components/today/HintBubble';
 import { Landscape, TightDot } from '../components/today/Landscape';
+import { LongHorizonChart, LongHorizonMonths } from '../components/today/LongHorizon';
 import { UsualSpendingForm } from '../components/today/UsualSpendingForm';
 import { WhyPlate } from '../components/today/WhyPlate';
 import NzSheet from '../components/pocket/NzSheet';
@@ -22,11 +23,15 @@ import { fmtDayShort } from '../lib/format';
 import { buildGapMode } from '../lib/gapMode';
 import { firstDay, loadHints, numberHint, PLUS_HINT, saveHints, SLOPE_HINT, type HintId } from '../lib/hints';
 import { buildLandscape, type LandscapeModel } from '../lib/landscape';
+import { buildLongChart, termTrajectory, type LongChartModel } from '../lib/longHorizon';
+import { LatestRequests } from '../lib/latestRequests';
 import type { QuickClose } from '../lib/quickClose';
 import { QuickCloseGuard } from '../lib/quickCloseGuard';
 import { buildBreakHint } from '../lib/reanchor';
 import { watchdogView } from '../lib/tightPoint';
 import { buildWatchdogAlert, withoutSameGap } from '../lib/watchdogAlert';
+import { buildHorizonSummary } from '../lib/todayForecast';
+import { createTodayPeriodLoader, type TodayPeriodState } from '../lib/todayPeriodLoader';
 import { buildTodayTiles, cardsTileLabel } from '../lib/todayTiles';
 import type { HintsSettings, PocketResponse, UpcomingItem } from '../types/api';
 
@@ -38,7 +43,7 @@ const PERIODS = [
     { value: 'MONTHS:6', label: '6 мес', scope: 'MONTHS:6' },
 ] as const;
 type Period = (typeof PERIODS)[number]['value'];
-type View = 'land' | 'cells';
+type View = 'land' | 'cells' | 'months';
 
 const num = (n: number) => Math.round(n).toLocaleString('ru-RU');
 /**
@@ -53,7 +58,7 @@ const LowRing = () => (
     <svg viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="5" fill="var(--sf-ring)" stroke="var(--sf-ring-rim)" strokeWidth="2" /></svg>
 );
 
-function Legend({ data, m, view }: { data: PocketResponse; m: LandscapeModel; view: View }) {
+function Legend({ data, m, longModel, view }: { data: PocketResponse; m: LandscapeModel; longModel: LongChartModel | null; view: View }) {
     const sw = (bg: string, extra = '') => <span aria-hidden="true" className={cn('inline-block h-3 w-3 rounded-[3px]', extra)} style={{ background: bg }} />;
     const item = (key: string, mark: React.ReactNode, text: string) => <span key={key} className="flex items-center gap-1.5">{mark}{text}</span>;
     // У клеток вода — только у остатка по плану; пейзаж считает и слой «с обычными».
@@ -65,14 +70,23 @@ function Legend({ data, m, view }: { data: PocketResponse; m: LandscapeModel; vi
             item('today', sw('transparent', 'border-[1.8px] border-sf-ink'), 'сегодня'),
             cellWater && item('water', sw('var(--sf-water)'), 'ниже нуля — вода'),
         ]
-        : [
-            item('slope', sw('var(--sf-slope)'), 'остаток'),
-            m.usualPath && item('usual', sw('var(--sf-usual)'), 'с обычными тратами'),
-            data.buffer > 0 && item('mist', sw('var(--sf-mist)', 'border border-dashed border-sf-muted'), 'ниже НЗ — туман'),
-            m.water && item('water', sw('linear-gradient(180deg,var(--sf-water),var(--sf-water-deep))'), 'ниже нуля — вода'),
-            (m.sun || m.smallSuns.length > 0) && item('sun', <span aria-hidden="true" className="h-2.5 w-2.5 rounded-full" style={{ background: 'var(--sf-orb)' }} />, 'доход'),
-            m.hazeX != null && item('haze', sw('var(--sf-chip)'), 'после срока — дымка'),
-        ];
+        : view === 'months'
+            ? [
+                item('slope', sw('var(--sf-slope)'), 'остаток'),
+                longModel?.usualLinePath && item('usual', sw('var(--sf-usual)'), 'с обычными тратами'),
+                data.buffer > 0 && item('mist', sw('var(--sf-mist)', 'border border-dashed border-sf-muted'), 'ниже НЗ — туман'),
+                longModel?.water && item('water', sw('linear-gradient(180deg,var(--sf-water),var(--sf-water-deep))'), 'ниже нуля — вода'),
+                item('low', <span className="inline-flex h-3.5 w-3.5"><LowRing /></span>, 'самый низкий'),
+                longModel?.end && item('end', <span aria-hidden="true" className="h-2.5 w-2.5 rounded-full bg-sf-accent" />, 'конец срока'),
+            ]
+            : [
+                item('slope', sw('var(--sf-slope)'), 'остаток'),
+                m.usualPath && item('usual', sw('var(--sf-usual)'), 'с обычными тратами'),
+                data.buffer > 0 && item('mist', sw('var(--sf-mist)', 'border border-dashed border-sf-muted'), 'ниже НЗ — туман'),
+                m.water && item('water', sw('linear-gradient(180deg,var(--sf-water),var(--sf-water-deep))'), 'ниже нуля — вода'),
+                (m.sun || m.smallSuns.length > 0) && item('sun', <span aria-hidden="true" className="h-2.5 w-2.5 rounded-full" style={{ background: 'var(--sf-orb)' }} />, 'доход'),
+                m.hazeX != null && item('haze', sw('var(--sf-chip)'), 'после срока — дымка'),
+            ];
     return <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-sf-label text-sf-muted">{items}</div>;
 }
 
@@ -84,39 +98,65 @@ function Legend({ data, m, view }: { data: PocketResponse; m: LandscapeModel; vi
  */
 export default function Today({ refreshSignal }: { refreshSignal?: number }) {
     const navigate = useNavigate();
-    const [period, setPeriod] = useState<Period>('NEXT');
+    const [periodState, setPeriodState] = useState<TodayPeriodState<Period>>({
+        period: 'NEXT', data: null, loadFailed: false, ready: false,
+    });
+    const { period, data, loadFailed, ready } = periodState;
     const [manualView, setManualView] = useState<View | null>(null);
-    const [data, setData] = useState<PocketResponse | null>(null);
-    const [loadFailed, setLoadFailed] = useState(false);
     // Сторож (ANO-14 §5) смотрит до 2-го дохода при любом периоде; сбой не стирает показанное предупреждение.
     const [watchdog, setWatchdog] = useState<PocketResponse | null>(null);
     const [watchdogFailed, setWatchdogFailed] = useState(false);
     const [lastVisit, setLastVisit] = useState<string | null>(null);
     const [day, setDay] = useState<string | null>(null);
+    const [daySource, setDaySource] = useState<'chart' | 'months'>('chart');
+    const dayTriggerRef = useRef<HTMLElement | null>(null);
     const [tightOpen, setTightOpen] = useState(false);
     const [sheet, setSheet] = useState<'nz' | 'usual' | null>(null);
     const [guard] = useState(() => new QuickCloseGuard());
+    const [reads] = useState(() => new LatestRequests());
     const [, guardChanged] = useReducer((n: number) => n + 1, 0);
     const [markFailed, setMarkFailed] = useState<string | null>(null);
+    const [loader] = useState(() => createTodayPeriodLoader({
+        initialPeriod: 'NEXT' as Period,
+        scopeOf: p => PERIODS.find(item => item.value === p)!.scope,
+        fetcher: fetchPocket,
+        onState: setPeriodState,
+        hooks: {
+            beforeRead: () => guard.readStarted(),
+            onSuccess: (ticket, p) => {
+                // Ни сверки, ни строк впереди — первый вход (срез 2, п. 11): пустого «Сегодня» нет.
+                if (needsFirstEntry(p)) { navigate('/start', { replace: true }); return false; }
+                guard.readSucceeded(ticket);
+                guardChanged();
+            },
+            onError: ticket => {
+                guard.readFailed(ticket);
+                guardChanged();
+            },
+        },
+    }));
     // Подсказки первого дня (п. 12): закрытые и выключатель — на сервере; не пришли — подсказок нет.
     const [hints, setHints] = useState<HintsSettings | null>(null);
     useEffect(() => { loadHints().then(setHints).catch(() => setHints(null)); }, []);
     const changeHints = (next: HintsSettings) => { setHints(next); saveHints(next); };
 
-    const scope = PERIODS.find(p => p.value === period)!.scope;
-    const load = useCallback(() => {
-        const read = guard.readStarted();
-        fetchPocket(scope)
-            .then(p => {
-                // Ни сверки, ни строк впереди — первый вход (срез 2, п. 11): пустого «Сегодня» нет.
-                if (needsFirstEntry(p)) { navigate('/start', { replace: true }); return; }
-                setData(p); setLoadFailed(false); guard.readSucceeded(read); guardChanged();
-            })
-            .catch(() => { setLoadFailed(true); guard.readFailed(read); guardChanged(); });
+    const loadWatchdog = useCallback(() => {
+        const watchdogReq = reads.start('watchdog');
         fetchPocket('SECOND_INCOME')
-            .then(w => { setWatchdog(w); setWatchdogFailed(false); })
-            .catch(() => setWatchdogFailed(true));
-    }, [scope, guard, navigate]);
+            .then(w => {
+                if (!reads.isLatest('watchdog', watchdogReq)) return;
+                setWatchdog(w); setWatchdogFailed(false);
+            })
+            .catch(() => {
+                if (!reads.isLatest('watchdog', watchdogReq)) return;
+                setWatchdogFailed(true);
+            });
+    }, [reads]);
+
+    const load = useCallback(() => {
+        void loader.reload();
+        loadWatchdog();
+    }, [loader, loadWatchdog]);
 
     useEffect(() => { load(); }, [load]);
     useEffect(() => { if (refreshSignal) load(); }, [refreshSignal, load]);
@@ -140,7 +180,28 @@ export default function Today({ refreshSignal }: { refreshSignal?: number }) {
         return () => document.removeEventListener('visibilitychange', resume);
     }, [load]);
 
-    const choosePeriod = (v: string) => { setPeriod(v as Period); setManualView(null); setDay(null); setTightOpen(false); };
+    const choosePeriod = (v: string) => {
+        dayTriggerRef.current = null;
+        setManualView(null); setDay(null); setDaySource('chart'); setTightOpen(false);
+        void loader.select(v as Period);
+        loadWatchdog();
+    };
+    const openChartDay = (d: string) => {
+        dayTriggerRef.current = null;
+        setDaySource('chart');
+        setDay(d);
+    };
+    const openMonthDay = (d: string) => {
+        dayTriggerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        setDaySource('months');
+        setDay(d);
+    };
+    const closeDay = () => {
+        const trigger = daySource === 'months' ? dayTriggerRef.current : null;
+        dayTriggerRef.current = null;
+        setDay(null);
+        if (trigger?.isConnected) requestAnimationFrame(() => trigger.focus({ preventScroll: true }));
+    };
 
     // Кружок «Отметить оплату» у прошедших броней — правило и занятость журнала (quickClose, QuickCloseGuard).
     // «Не было» (решение 73, п. 6) — та же занятость: бронь держится, пока число не перечитано.
@@ -173,24 +234,40 @@ export default function Today({ refreshSignal }: { refreshSignal?: number }) {
     const profile = profileLink('plain', '-mr-2.5 lg:hidden');
     if (!data) {
         return (
-            <div className="bg-[linear-gradient(180deg,var(--sf-sky-top)_0%,var(--sf-sky-bottom)_100%)] pb-10">
-                <div className="mx-auto flex h-11 max-w-[1180px] items-center justify-between px-sf-gutter">
-                    <span className="text-sf-control text-sf-muted">{loadFailed ? 'Не удалось загрузить свободные деньги' : 'Загрузка…'}</span>
-                    {profile}
-                </div>
-                {loadFailed && <div className="mx-auto max-w-[1180px] px-sf-gutter"><Button size="s" onClick={load}>Повторить</Button></div>}
+            <div>
+                <section className="bg-[linear-gradient(180deg,var(--sf-sky-top)_0%,var(--sf-sky-bottom)_100%)] pb-10">
+                    <div className="mx-auto flex h-11 max-w-[1180px] items-center justify-between px-sf-gutter">
+                        <span className="text-sf-control text-sf-muted">{loadFailed ? 'Не удалось загрузить свободные деньги' : 'Загрузка…'}</span>
+                        {profile}
+                    </div>
+                    {loadFailed && <div className="mx-auto max-w-[1180px] px-sf-gutter"><Button size="s" onClick={load}>Повторить</Button></div>}
+                </section>
+                {ready && (
+                    <section className="relative -mt-6 rounded-t-[28px] bg-sf-page lg:-mt-7 lg:rounded-t-[32px]">
+                        <div className="mx-auto flex max-w-[1180px] flex-col px-sf-gutter pb-6 pt-4 lg:pt-6">
+                            <Choices name="period" label="Период" look="chip" size="control" value={period} onChange={choosePeriod}
+                                options={PERIODS.map(p => ({ value: p.value, label: p.label }))} />
+                        </div>
+                    </section>
+                )}
             </div>
         );
     }
 
     const gap = buildGapMode(data);
+    const horizonSummary = buildHorizonSummary(data);
     const watch = watchdogView(watchdog, data);
     // «Впритык» на плитке — только когда день на графике: за краем срок «как обычно» не задет.
     const alert = withoutSameGap(buildWatchdogAlert(watchdog, data.horizon.endDate), data);
     const tiles = buildTodayTiles(data, alert && !alert.beyondChart ? alert : null);
-    const view: View = manualView ?? (period.startsWith('MONTHS') ? 'cells' : 'land');
+    const isLongPeriod = period.startsWith('MONTHS');
+    const view: View = manualView ?? (isLongPeriod ? 'months' : 'land');
     const wideModel = buildLandscape(data, 'wide');
     const narrowModel = buildLandscape(data, 'narrow');
+    const wideLongModel = view === 'months' ? buildLongChart(data, 'wide') : null;
+    const narrowLongModel = view === 'months' ? buildLongChart(data, 'narrow') : null;
+    // В «По месяцам» лист дня ограничен строго выбранным сроком (без хвоста §3.9); старые виды и короткие сроки не меняются.
+    const daySheetData = view === 'months' ? { ...data, trajectory: termTrajectory(data) } : data;
     const breakHint = buildBreakHint(lastVisit, data.checkpointDate, serverTodayIso(new Date()));
     // Плашка об обычных тратах — от числа, а не от выключателя подсказок (ANO-252).
     const { hints: shown, noUsual } = firstDay(data, hints, view);
@@ -199,8 +276,12 @@ export default function Today({ refreshSignal }: { refreshSignal?: number }) {
         <DayHint id={id} shown={shown} settings={hints} onChange={changeHints}
             text={text} arrow={arrow} arrowClass={arrowClass} className={className} />
     );
-    const selected = day && data.trajectory.some(t => t.date === day) ? day : null;
-    const dayX = selected ? (wideModel.points.find(p => p.date === selected)!.x / wideModel.w) * 100 : 50;
+    const selected = day && daySheetData.trajectory.some(t => t.date === day) ? day : null;
+    const dayX = selected
+        ? view === 'months' && wideLongModel
+            ? ((wideLongModel.points.find(p => p.date === selected)?.x ?? wideLongModel.w / 2) / wideLongModel.w) * 100
+            : (wideModel.points.find(p => p.date === selected)!.x / wideModel.w) * 100
+        : 50;
     const overlay = (m: LandscapeModel) => watch?.kind === 'dot'
         ? <TightDot m={m} date={watch.date} lines={watch.lines} open={tightOpen} onToggle={() => setTightOpen(v => !v)} />
         : null;
@@ -237,6 +318,17 @@ export default function Today({ refreshSignal }: { refreshSignal?: number }) {
                         {bubble('number', numberHint(data), 'left', 'top-[30px]', 'hidden lg:block left-full top-[18px] ml-[68px] w-[280px]')}
                     </div>
                     {gap && <p className="mt-2.5 text-sf-note text-sf-muted">{drivenBy}{gap.subline}</p>}
+                    {(horizonSummary.horizonNote || horizonSummary.endBalance) && (
+                        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sf-note text-sf-muted lg:max-w-[660px]" data-horizon-summary>
+                            {horizonSummary.horizonNote && <span data-horizon-date>{horizonSummary.horizonNote}</span>}
+                            {horizonSummary.endBalance && (
+                                <span data-horizon-balance>
+                                    {horizonSummary.endBalance.label} —{' '}
+                                    <span className="font-medium tabular-nums text-sf-ink">{horizonSummary.endBalance.amount}</span>
+                                </span>
+                            )}
+                        </div>
+                    )}
                     <div className="relative mt-3.5 flex gap-2 lg:mt-5 lg:max-w-[660px] lg:gap-2.5">
                         {bubble('number', numberHint(data), 'up', 'left-7', 'left-0 top-full mt-2.5 w-[226px] lg:hidden')}
                         {tiles.map(t => t.key === 'cards'
@@ -259,22 +351,32 @@ export default function Today({ refreshSignal }: { refreshSignal?: number }) {
                 {view === 'land'
                     ? <>
                         <div className="relative lg:hidden">
-                            <Landscape data={data} size="narrow" selectedDate={selected} onDay={setDay} overlay={overlay} />
+                            <Landscape data={data} size="narrow" selectedDate={selected} onDay={openChartDay} overlay={overlay} />
                             {bubble('slope', SLOPE_HINT, 'up', 'left-10', 'right-4 top-[46%] w-[210px]')}
                         </div>
                         <div className="relative hidden lg:block">
-                            <Landscape data={data} size="wide" selectedDate={selected} onDay={setDay} overlay={overlay} />
+                            <Landscape data={data} size="wide" selectedDate={selected} onDay={openChartDay} overlay={overlay} />
                             {bubble('slope', SLOPE_HINT, 'up', 'left-10', 'left-[36%] top-[57%] w-[280px]')}
-                            {selected && <DaySheet data={data} date={selected} size="wide" xPct={dayX} onDate={setDay} onClose={() => setDay(null)} />}
+                            {selected && <DaySheet data={daySheetData} date={selected} size="wide" xPct={dayX} onDate={setDay} onClose={closeDay} />}
                         </div>
                     </>
-                    : <div className="mx-auto max-w-[1180px] px-sf-gutter pb-10 pt-4">
-                        <div className="lg:hidden"><Cells data={data} size="narrow" onDay={setDay} /></div>
-                        <div className="relative hidden lg:block">
-                            <Cells data={data} size="wide" onDay={setDay} />
-                            {selected && <DaySheet data={data} date={selected} size="wide" xPct={50} onDate={setDay} onClose={() => setDay(null)} />}
+                    : view === 'months'
+                        ? <div className="mx-auto max-w-[1180px] px-sf-gutter pb-10 pt-3">
+                            <div className="lg:hidden"><LongHorizonChart data={data} size="narrow" model={narrowLongModel!} selectedDate={selected} onDay={openChartDay} /></div>
+                            <div className="relative hidden lg:block">
+                                <LongHorizonChart data={data} size="wide" model={wideLongModel!} selectedDate={selected} onDay={openChartDay} />
+                                {selected && daySource === 'chart' && (
+                                    <DaySheet data={daySheetData} date={selected} size="wide" xPct={dayX} onDate={setDay} onClose={closeDay} />
+                                )}
+                            </div>
                         </div>
-                    </div>}
+                        : <div className="mx-auto max-w-[1180px] px-sf-gutter pb-10 pt-4">
+                            <div className="lg:hidden"><Cells data={data} size="narrow" onDay={openChartDay} /></div>
+                            <div className="relative hidden lg:block">
+                                <Cells data={data} size="wide" onDay={openChartDay} />
+                                {selected && <DaySheet data={daySheetData} date={selected} size="wide" xPct={50} onDate={setDay} onClose={closeDay} />}
+                            </div>
+                        </div>}
             </section>
 
             <section className="relative -mt-6 rounded-t-[28px] bg-sf-page lg:-mt-7 lg:rounded-t-[32px]">
@@ -292,9 +394,13 @@ export default function Today({ refreshSignal }: { refreshSignal?: number }) {
                                 <span className="text-[16px] font-semibold leading-tight lg:text-[17px]">Кассовый календарь</span>
                                 <span className="text-sf-label text-sf-muted">остаток по дням</span>
                             </div>
-                            <Choices name="calendar-view" label="Вид календаря" value={view} onChange={v => setManualView(v as View)}
-                                className="w-[92px] shrink-0 lg:order-last lg:ml-auto"
+                            <Choices name="calendar-view" label="Вид календаря" value={view} onChange={v => { setManualView(v as View); setDaySource('chart'); }}
+                                className={cn(isLongPeriod ? 'w-[132px]' : 'w-[92px]', 'shrink-0 lg:order-last lg:ml-auto')}
                                 options={[
+                                    ...(isLongPeriod ? [{
+                                        value: 'months',
+                                        label: <><CalendarRange size={20} strokeWidth={1.7} aria-hidden="true" /><span className="sr-only">По месяцам</span></>,
+                                    }] : []),
                                     { value: 'land', label: <><Mountain size={20} strokeWidth={1.7} aria-hidden="true" /><span className="sr-only">Пейзажем</span></> },
                                     { value: 'cells', label: <><LayoutGrid size={20} strokeWidth={1.7} aria-hidden="true" /><span className="sr-only">Клетками по дням</span></> },
                                 ]} />
@@ -302,16 +408,27 @@ export default function Today({ refreshSignal }: { refreshSignal?: number }) {
                         <Choices name="period" label="Период" look="chip" size="control" value={period} onChange={choosePeriod}
                             options={PERIODS.map(p => ({ value: p.value, label: p.label }))} />
                     </div>
-                    <Legend data={data} m={narrowModel} view={view} />
+                    <Legend data={data} m={narrowModel} longModel={narrowLongModel} view={view} />
                     <span className="mt-0.5 text-sf-label text-sf-muted">
-                        {watch?.kind === 'dot' && view === 'land'
-                            ? 'Нажми на точку — где может не хватить. На день — что в нём.'
-                            : 'Нажми на день — что в этот день придёт и уйдёт.'}
+                        {view === 'months'
+                            ? 'Нажми на день на графике или раскрой месяц — что в этот день придёт и уйдёт.'
+                            : watch?.kind === 'dot' && view === 'land'
+                                ? 'Нажми на точку — где может не хватить. На день — что в нём.'
+                                : 'Нажми на день — что в этот день придёт и уйдёт.'}
                     </span>
+                    {view === 'months' && (
+                        <LongHorizonMonths key={data.horizon.endDate} data={data} selectedDate={selected} onDay={openMonthDay} />
+                    )}
                     <div className="mt-3 lg:mt-[18px]">
                         <div className="lg:hidden">{why('narrow')}</div>
                         <div className="hidden lg:block">{why('wide')}</div>
                     </div>
+                    {loadFailed && (
+                        <p role="alert" className="mt-2 text-sf-label text-sf-muted">
+                            Не удалось обновить прогноз —{' '}
+                            <button type="button" onClick={load} className="underline underline-offset-2">повторить</button>
+                        </p>
+                    )}
                     {markFailed && <p role="alert" className="mt-2 text-sf-label text-sf-muted">{markFailed}</p>}
                     {watchdogFailed && !watchdog && (
                         <p className="mt-3 text-center text-sf-label text-sf-muted">Не удалось проверить кассовый разрыв — обнови страницу</p>
@@ -321,7 +438,10 @@ export default function Today({ refreshSignal }: { refreshSignal?: number }) {
 
             {/* «+» на телефоне — в капсуле снизу: пузырь над ней, уголок вниз. */}
             {bubble('plus', PLUS_HINT, 'down', 'left-[112px]', 'fixed bottom-[92px] left-1/2 z-40 -ml-[118px] w-[236px] lg:hidden')}
-            {selected && <DaySheet data={data} date={selected} size="narrow" onDate={setDay} onClose={() => setDay(null)} />}
+            {selected && <DaySheet data={daySheetData} date={selected} size="narrow" onDate={setDay} onClose={closeDay} />}
+            {selected && view === 'months' && daySource === 'months' && (
+                <DaySheet data={daySheetData} date={selected} size="wide" floating onDate={setDay} onClose={closeDay} />
+            )}
             <NzSheet open={sheet === 'nz'} onOpenChange={o => setSheet(o ? 'nz' : null)} onSuccess={load} />
             <Dialog open={sheet === 'usual'} onOpenChange={o => setSheet(o ? 'usual' : null)}>
                 <DialogContent>

@@ -7,8 +7,10 @@ import ru.selfin.backend.model.RecurringRule;
 import ru.selfin.backend.model.enums.EventStatus;
 import ru.selfin.backend.model.enums.RecurringFrequency;
 
+import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.YearMonth;
+import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -38,6 +40,9 @@ public class RecurringEventGenerator {
     }
 
     private LocalDate firstOnOrAfter(RecurringRule rule, LocalDate from) {
+        if (rule.getFrequency() == RecurringFrequency.WEEKLY) {
+            return from.with(TemporalAdjusters.nextOrSame(effectiveDayOfWeek(rule)));
+        }
         if (rule.getFrequency() == RecurringFrequency.MONTHLY) {
             YearMonth ym = YearMonth.from(from);
             int day = Math.min(rule.getDayOfMonth(), ym.lengthOfMonth());
@@ -52,6 +57,9 @@ public class RecurringEventGenerator {
     }
 
     private LocalDate next(RecurringRule rule, LocalDate cursor) {
+        if (rule.getFrequency() == RecurringFrequency.WEEKLY) {
+            return cursor.plusWeeks(1);
+        }
         if (rule.getFrequency() == RecurringFrequency.MONTHLY) {
             YearMonth ym = YearMonth.from(cursor).plusMonths(1);
             int day = Math.min(rule.getDayOfMonth(), ym.lengthOfMonth());
@@ -60,6 +68,12 @@ public class RecurringEventGenerator {
         YearMonth ym = YearMonth.of(cursor.getYear() + 1, rule.getMonthOfYear());
         int day = Math.min(rule.getDayOfMonth(), ym.lengthOfMonth());
         return ym.atDay(day);
+    }
+
+    private static DayOfWeek effectiveDayOfWeek(RecurringRule rule) {
+        return rule.getDayOfWeek() != null
+                ? DayOfWeek.of(rule.getDayOfWeek())
+                : rule.getStartDate().getDayOfWeek();
     }
 
     private FinancialEvent buildEvent(RecurringRule rule, LocalDate date) {
