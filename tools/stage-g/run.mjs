@@ -412,7 +412,7 @@ async function scenario(number, foreign, surface) {
     else {
       client = await app();
       await client.turn(message, options);
-      run.first = {messages: run.messages.slice(), calls: run.calls.length, forms: run.forms.length};
+      run.first = {messages: run.messages.slice(), calls: run.calls.length, forms: run.forms.length, http: run.http.length};
       const question = options.question && asks(run.messages, options.question);
       if (options.follow && (!options.question || question || [6, 14].includes(number))) {
         run.followup = true;
@@ -451,6 +451,20 @@ async function scenario(number, foreign, surface) {
   if (options.cancel) checks.cancelled = run.forms.length === 1 && run.forms[0].action === 'cancel';
   if (options.question) checks.question = asks(run.first?.messages, options.question) &&
     (![6, 14].includes(number) || run.first?.forms === 0);
+  if (surface === 'app-server' && [6, 14, 15].includes(number)) {
+    checks.questionBeforeDraft = run.first?.forms === 0 && !run.http.slice(0, run.first.http)
+      .some(x => x.method === 'POST' && x.path.split('?')[0] === '/api/v1/entry-drafts')
+      && !run.calls.slice(0, run.first.calls).some(x => x.tool === 'prepare_plan');
+  }
+  if (surface === 'app-server' && [10, 12].includes(number)) {
+    checks.firstTurnForm = run.forms.slice(0, run.first?.forms ?? 0).some(form => form.action === 'accept');
+  }
+  if (surface === 'app-server' && number === 30) {
+    const replies = run.messages.join(' ');
+    checks.productWords = !/бюджет/i.test(replies);
+    checks.paymentTerms = /дат|когда|график/i.test(replies) && /сумм|сколько|размер/i.test(replies)
+      && /комисси|процент|переплат/i.test(replies);
+  }
   if (options.read) checks.read = run.calls.some(x => x.tool === options.read);
   if (number === 5) checks.booking = after.events.find(x => x.id === state.plan)?.status === 'PLANNED' && /брон/i.test(run.messages.join(' '));
   if ([4, 6, 7].includes(number)) checks.link = after.events.some(x => !beforeIds.includes(x.id) && x.parent_event_id === state.plan);

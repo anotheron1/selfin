@@ -221,6 +221,20 @@ class SelfinMcpStdioTest {
     }
 
     @Test
+    void readsLinkedFundAccountOnTheRequestedContextPage() throws Exception {
+        try (var mcp = new StdioMcp(baseUrl)) {
+            mcp.initialize();
+            mcp.call(2, "get_entry_context", Map.of("section", "funds", "offset", 1, "limit", 1));
+            var context = structured(mcp, 2);
+            assertEquals(Map.of("total", 2, "truncated", false,
+                    "items", List.of(Map.of("id", EntryApiFixture.REF, "name", "Ремонт", "linkedAccount",
+                            Map.of("id", EntryApiFixture.CARD, "name", "Накопительный счёт")))), context.get("funds"));
+            assertFalse(context.containsKey("cards"));
+            assertEquals(0, writes.get());
+        }
+    }
+
+    @Test
     void showsAllPagesInOneFormAndRecoversLostMixedReceiptAfterRestart() throws Exception {
         entries.losePrepare = true;
         entries.loseCommit = true;

@@ -150,8 +150,14 @@ final class EntryApiFixture {
             }
         } else if (path.equals("/context")) {
             assertEquals("GET", exchange.getRequestMethod());
-            json(exchange, 200, Map.of("today", today, "cards", Map.of("total", 1, "truncated", false,
-                    "items", List.of(Map.of("id", CARD, "name", "Основная")))));
+            if ("offset=1&limit=1&section=funds".equals(query)) {
+                json(exchange, 200, Map.of("today", today, "funds", Map.of("total", 2, "truncated", false,
+                        "items", List.of(Map.of("id", REF, "name", "Ремонт",
+                                "linkedAccount", Map.of("id", CARD, "name", "Накопительный счёт"))))));
+            } else {
+                json(exchange, 200, Map.of("today", today, "cards", Map.of("total", 1, "truncated", false,
+                        "items", List.of(Map.of("id", CARD, "name", "Основная")))));
+            }
         } else if (path.equals("/" + DRAFT) || path.equals("/by-ref/" + REF)) {
             assertEquals("GET", exchange.getRequestMethod());
             gets.incrementAndGet();

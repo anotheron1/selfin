@@ -32,6 +32,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest
@@ -181,6 +182,43 @@ class EntryDraftIT {
         assertThat(again.path("status").asText()).isEqualTo("nothing_to_save");
         assertThat(again.path("items").get(0).path("reason").asText()).isEqualTo("possible_duplicate");
         assertThat(financeCounts()).containsExactly(1L, 0L, 0L);
+    }
+
+    @Test
+    void contextShowsOnlyCurrentOwnedFundAccountName() throws Exception {
+        UUID linked = fund("Repair");
+        UUID envelope = fund("Travel");
+        var account = read(mvc.perform(post("/api/v1/accounts").contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"name":"Private savings account","purpose":"SAVINGS"}
+                        """)), 201);
+        UUID accountId = UUID.fromString(account.path("id").asText());
+        read(mvc.perform(put("/api/v1/funds/" + linked).contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"name":"Repair","targetAmount":1000,"priority":1,"accountId":"%s"}
+                        """.formatted(accountId))), 200);
+
+        var context = get(API + "/context").param("section", "funds");
+        JsonNode items = read(mvc.perform(context), 200).path("funds").path("items");
+        assertThat(items.findValues("linkedAccount")).containsExactly(
+                json.createObjectNode().put("id", accountId.toString()).put("name", "Private savings account"));
+        assertThat(items.findValuesAsText("name")).contains("Repair", "Travel");
+        assertThat(items.findValuesAsText("id")).contains(linked.toString(), envelope.toString());
+        JsonNode allSections = read(mvc.perform(get(API + "/context")), 200);
+        assertThat(allSections.path("funds").path("items")).isEqualTo(items);
+        assertThat(allSections.path("cards").path("items").findValuesAsText("id")).contains(accountId.toString());
+
+        owners.resolve("draft-fund-elsewhere", Consent.current(clock));
+        JsonNode foreign = read(mvc.perform(get(API + "/context").param("section", "funds")
+                .with(jwt().jwt(j -> j.subject("draft-fund-elsewhere")))), 200);
+        assertThat(foreign.findValuesAsText("id")).doesNotContain(linked.toString(), accountId.toString());
+        assertThat(foreign.findValuesAsText("name")).doesNotContain("Repair", "Private savings account");
+
+        jdbc.update("UPDATE fund_account_links SET linked_from = ? WHERE fund_id = ?", today.plusDays(1), linked);
+        assertThat(read(mvc.perform(context), 200).findValues("linkedAccount")).isEmpty();
+        jdbc.update("UPDATE fund_account_links SET linked_from = ? WHERE fund_id = ?", today, linked);
+        jdbc.update("UPDATE accounts SET is_deleted = TRUE WHERE id = ?", accountId);
+        assertThat(read(mvc.perform(context), 200).findValues("linkedAccount")).isEmpty();
     }
 
     @Test

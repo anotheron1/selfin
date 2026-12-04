@@ -36,8 +36,9 @@ class McpTextTest {
     @Test
     void usesProductWordsInTheCentralCopy() throws IOException {
         var texts = Files.readString(Path.of("src/main/java/ru/selfin/mcp/McpText.java"))
-                // These occurrences instruct the model to avoid imposing spending caps.
+                // These occurrences are explicit instructions to avoid the vocabulary they quote.
                 .replace("Не предлагай категорийных бюджетов, лимитов или потолков трат.", "")
+                .replace("Не употребляй слово «бюджет», даже в коротких сообщениях перед вызовом инструмента.", "")
                 .replace("Описывай суммы без оценок и лимитов.", "")
                 .replace("Для категорий не назначай лимиты и не оценивай их соблюдение.", "")
                 // The app calls the forecast minimum this, independently of plan character.

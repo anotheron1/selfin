@@ -271,9 +271,18 @@ class EntryDraftRows {
             result.set("categories", page(list, offset, limit));
         }
         if (section == null || section.equals("funds")) {
+            var activeAccounts = accounts.active().stream().collect(Collectors.toMap(Account::getId, Function.identity()));
+            var links = accounts.fundLinks();
             var list = funds.findAllByDeletedFalseOrderByPriorityAscCreatedAtAscIdAsc().stream()
                     .filter(f -> f.getWishlistStatus() == null)
-                    .map(f -> json.createObjectNode().put("id", f.getId().toString()).put("name", f.getName())).toList();
+                    .map(f -> {
+                        var item = json.createObjectNode().put("id", f.getId().toString()).put("name", f.getName());
+                        var account = activeAccounts.get(f.getAccountId());
+                        if (account != null && account.getId().equals(links.accountOn(f.getId(), today))) {
+                            item.putObject("linkedAccount").put("id", account.getId().toString()).put("name", account.getName());
+                        }
+                        return item;
+                    }).toList();
             result.set("funds", page(list, offset, limit));
         }
         if (section == null || section.equals("cards")) {
