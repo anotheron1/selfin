@@ -53,6 +53,7 @@ public class WishlistConversionService {
     private final FinancialEventRepository eventRepository;
     private final TargetFundRepository fundRepository;
     private final CreditPaymentService creditPayments;
+    private final GoalContributionService contributions;
     private final AccountBalanceService accountBalanceService;
     /** ANO-39: «сегодня» приходит извне — иначе календарную логику не проверить детерминированно. */
     private final Clock clock;
@@ -195,6 +196,8 @@ public class WishlistConversionService {
         src.setWishlistStatus(WishlistStatus.FIXED);
         fundRepository.save(src);
         UUID ruleId = credit ? creditPayments.schedule(src) : null;
+        // Срез 6 (ревью #270): у решённой цели со взносами шаг 2а своих не держит — новые сумма и срок пересчитывают взносы.
+        contributions.refresh(src);
         return new ConvertWishlistResponseDto(itemId, "FIXED", null, "FUND_PARAMS", ruleId);
     }
 
@@ -325,6 +328,7 @@ public class WishlistConversionService {
 
         src.setWishlistStatus(WishlistStatus.FIXED);
         fundRepository.save(src);
+        contributions.refresh(src); // ревью #270, второй круг: стала кредитом — взносы сняты, новый срок — пересчитаны
         return new ConvertWishlistResponseDto(itemId, "FIXED", convertedTo, artifactKind, recurringRuleId);
     }
 

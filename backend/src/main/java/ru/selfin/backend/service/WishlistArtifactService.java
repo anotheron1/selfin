@@ -39,6 +39,7 @@ public class WishlistArtifactService {
     private final TargetFundRepository fundRepository;
     /** Старая копия-кредит из конверсии уходит вместе с будущими платежами своего графика (Р2-Б). */
     private final CreditPaymentService creditPayments;
+    private final GoalContributionService contributions;
 
     /**
      * Мягко удаляет артефакт, на который ссылается хотелка. Ссылку очищает вызывающий.
@@ -95,6 +96,8 @@ public class WishlistArtifactService {
         // Р2-Б: раньше копия-кредит уходила, а брони её графика оставались в плане — «Свободно»
         // держало платежи кредита, который вернули в обсуждение.
         creditPayments.unschedule(fundId);
+        // Срез 6 (ревью Gemini #270): и взносы копилки — перевод в удалённую копилку держал бы «Свободно».
+        contributions.unschedule(fundId);
         fund.setDeleted(true);
         fundRepository.save(fund);
         log.info("wishlist_artifact_deleted kind=FUND id={}", fundId);

@@ -182,4 +182,151 @@ class SandboxLayoutTest {
                 LocalDate.of(2026, 10, 31),
                 LocalDate.of(2026, 11, 30));
     }
+
+    // ── goalContributions (срез 6, п. 1, решение 79) ───────────────────────
+
+    private static final List<LocalDate> SALARY_25 = List.of(
+            LocalDate.of(2026, 11, 25), LocalDate.of(2026, 12, 25), LocalDate.of(2027, 1, 25));
+
+    @Test
+    @DisplayName("взносы цели: 64 000 к 1 июля при зарплате 25-го — по 8 000, 8 взносов до 25 июня")
+    void goal_specExample() {
+        SandboxLayout.GoalContributions c = SandboxLayout.goalContributions(
+                new BigDecimal("64000.00"), LocalDate.of(2027, 7, 1), LocalDate.of(2026, 11, 18), SALARY_25);
+
+        assertThat(c.monthly()).isEqualByComparingTo("8000.00");
+        assertThat(c.lastAmount()).isEqualByComparingTo("8000.00");
+        assertThat(c.day()).isEqualTo(25);
+        assertThat(c.onIncomeDay()).isTrue();
+        assertThat(c.count()).isEqualTo(8);
+        assertThat(c.first()).isEqualTo(LocalDate.of(2026, 11, 25));
+        assertThat(c.last()).isEqualTo(LocalDate.of(2027, 6, 25));
+    }
+
+    @Test
+    @DisplayName("взносы цели: копейки остатка — у последнего, сумма взносов равна остатку")
+    void goal_kopecksGoToLast() {
+        SandboxLayout.GoalContributions c = SandboxLayout.goalContributions(
+                new BigDecimal("10000.00"), LocalDate.of(2027, 1, 31), LocalDate.of(2026, 11, 18), SALARY_25);
+
+        assertThat(c.count()).isEqualTo(3);
+        assertThat(c.monthly()).isEqualByComparingTo("3333.33");
+        assertThat(c.lastAmount()).isEqualByComparingTo("3333.34");
+        assertThat(c.monthly().multiply(BigDecimal.valueOf(c.count() - 1)).add(c.lastAmount()))
+                .isEqualByComparingTo("10000.00");
+    }
+
+    @Test
+    @DisplayName("взносы цели: доход в день срока — взнос в этот день входит")
+    void goal_incomeOnTargetDayCounts() {
+        SandboxLayout.GoalContributions c = SandboxLayout.goalContributions(
+                new BigDecimal("3000.00"), LocalDate.of(2027, 1, 25), LocalDate.of(2026, 11, 18), SALARY_25);
+
+        assertThat(c.count()).isEqualTo(3);
+        assertThat(c.last()).isEqualTo(LocalDate.of(2027, 1, 25));
+    }
+
+    @Test
+    @DisplayName("взносы цели: доход раньше начала не берётся — день следующего дохода, с него и первый взнос")
+    void goal_incomeBeforeFromSkipped() {
+        SandboxLayout.GoalContributions c = SandboxLayout.goalContributions(
+                new BigDecimal("2000.00"), LocalDate.of(2027, 1, 31), LocalDate.of(2026, 11, 26),
+                List.of(LocalDate.of(2026, 11, 25), LocalDate.of(2026, 12, 10)));
+
+        assertThat(c.day()).isEqualTo(10);
+        assertThat(c.first()).isEqualTo(LocalDate.of(2026, 12, 10));
+        assertThat(c.count()).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("взносы цели: два дохода в месяц — день первого дохода месяца, как у шага 2а; "
+            + "с какого дня ни считать — тот же")
+    void goal_twoIncomes_firstOfMonthAndStable() {
+        List<LocalDate> incomes = List.of(LocalDate.of(2026, 12, 15), LocalDate.of(2026, 12, 28),
+                LocalDate.of(2027, 1, 15), LocalDate.of(2027, 1, 28), LocalDate.of(2027, 2, 15));
+
+        SandboxLayout.GoalContributions fromStart = SandboxLayout.goalContributions(
+                new BigDecimal("3000.00"), LocalDate.of(2027, 2, 20), LocalDate.of(2026, 12, 2), incomes);
+        SandboxLayout.GoalContributions afterFirst = SandboxLayout.goalContributions(
+                new BigDecimal("2000.00"), LocalDate.of(2027, 2, 20), LocalDate.of(2026, 12, 16), incomes);
+
+        assertThat(fromStart.day()).isEqualTo(15);
+        assertThat(fromStart.first()).isEqualTo(LocalDate.of(2026, 12, 15));
+        assertThat(afterFirst.day()).as("не 28-е: следующий доход после начала — не день взноса").isEqualTo(15);
+        assertThat(afterFirst.first()).isEqualTo(LocalDate.of(2027, 1, 15));
+        assertThat(afterFirst.count()).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("взносы цели: срок в этом месяце, дохода следующего нет — день ближайшего дохода не раньше начала")
+    void goal_noIncomeNextMonth_nearestFromStart() {
+        SandboxLayout.GoalContributions c = SandboxLayout.goalContributions(
+                new BigDecimal("2000.00"), LocalDate.of(2026, 12, 31), LocalDate.of(2026, 12, 2),
+                List.of(LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 20)));
+
+        assertThat(c.day()).isEqualTo(20);
+        assertThat(c.first()).isEqualTo(LocalDate.of(2026, 12, 20));
+        assertThat(c.count()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("ревью #270: крошечный остаток на много месяцев — ни отрицательного, ни нулевого взноса; сумма — остаток")
+    void goal_tinyRemainder_noNegativeOrZero() {
+        // 10,00 на 60 взносов: HALF_UP дал бы 0,17 × 59 = 10,03 и последний −0,03.
+        SandboxLayout.GoalContributions c = SandboxLayout.goalContributions(
+                new BigDecimal("10.00"), LocalDate.of(2031, 12, 31), LocalDate.of(2026, 12, 2), List.of());
+        assertThat(c.count()).isEqualTo(60);
+        assertThat(c.monthly()).isEqualByComparingTo("0.16");
+        assertThat(c.lastAmount()).isEqualByComparingTo("0.56");
+
+        // 0,20 на 60: копеек меньше, чем взносов, — взносов по копейке.
+        SandboxLayout.GoalContributions k = SandboxLayout.goalContributions(
+                new BigDecimal("0.20"), LocalDate.of(2031, 12, 31), LocalDate.of(2026, 12, 2), List.of());
+        assertThat(k.count()).isEqualTo(20);
+        assertThat(k.monthly()).isEqualByComparingTo("0.01");
+        assertThat(k.lastAmount()).isEqualByComparingTo("0.01");
+        assertThat(k.last()).isEqualTo(LocalDate.of(2028, 8, 1));
+
+        // Меньше копейки — копить нечего, а не деление на ноль (ревью #270, второй круг).
+        assertThat(SandboxLayout.goalContributions(
+                new BigDecimal("0.004"), LocalDate.of(2031, 12, 31), LocalDate.of(2026, 12, 2), List.of()).count())
+                .isZero();
+    }
+
+    @Test
+    @DisplayName("взносы цели: дохода в плане нет — 1-го числа, не «в день зарплаты»")
+    void goal_noIncome_firstOfMonth() {
+        SandboxLayout.GoalContributions c = SandboxLayout.goalContributions(
+                new BigDecimal("6000.00"), LocalDate.of(2027, 3, 15), LocalDate.of(2026, 11, 18), List.of());
+
+        assertThat(c.day()).isEqualTo(1);
+        assertThat(c.onIncomeDay()).isFalse();
+        assertThat(c.first()).isEqualTo(LocalDate.of(2026, 12, 1));
+        assertThat(c.last()).isEqualTo(LocalDate.of(2027, 3, 1));
+        assertThat(c.count()).isEqualTo(4);
+        assertThat(c.monthly()).isEqualByComparingTo("1500.00");
+    }
+
+    @Test
+    @DisplayName("взносы цели: 31-го в коротком месяце — последним днём месяца, как у повтора")
+    void goal_dayClampedToMonthLength() {
+        SandboxLayout.GoalContributions c = SandboxLayout.goalContributions(
+                new BigDecimal("3000.00"), LocalDate.of(2027, 2, 28), LocalDate.of(2026, 12, 1),
+                List.of(LocalDate.of(2026, 12, 31)));
+
+        assertThat(c.day()).isEqualTo(31);
+        assertThat(c.count()).isEqualTo(3);
+        assertThat(c.last()).isEqualTo(LocalDate.of(2027, 2, 28));
+    }
+
+    @Test
+    @DisplayName("взносы цели: до срока ни одного дня взноса или копить нечего — взносов нет")
+    void goal_nothingToSchedule() {
+        assertThat(SandboxLayout.goalContributions(new BigDecimal("5000.00"), LocalDate.of(2026, 11, 24),
+                LocalDate.of(2026, 11, 18), SALARY_25).count()).isZero();
+        assertThat(SandboxLayout.goalContributions(BigDecimal.ZERO, LocalDate.of(2027, 7, 1),
+                LocalDate.of(2026, 11, 18), SALARY_25).count()).isZero();
+        assertThat(SandboxLayout.goalContributions(new BigDecimal("-1.00"), LocalDate.of(2027, 7, 1),
+                LocalDate.of(2026, 11, 18), SALARY_25).count()).isZero();
+    }
 }

@@ -168,9 +168,9 @@ public class PocketInputAssembler {
                 .flatMap(a -> accountBalanceService.anchorAt(a, asOfDate));
         LocalDate from = checkpoint.map(BalanceCheckpoint::getDate).orElse(EPOCH);
         FundLinks links = accountBalanceService.fundLinks();
-        List<EventSnapshot> events = new ArrayList<>(eventRepository
-                .findAllByDeletedFalseAndDateBetween(from, PocketEngine.trajectoryEnd(asOfDate, horizonEnd))
-                .stream().map(e -> EventSnapshot.from(e, links.leavesCard(e))).toList());
+        List<FinancialEvent> found = eventRepository
+                .findAllByDeletedFalseAndDateBetween(from, PocketEngine.trajectoryEnd(asOfDate, horizonEnd));
+        List<EventSnapshot> events = new ArrayList<>(found.stream().map(e -> EventSnapshot.from(e, links.leavesCard(e))).toList());
 
         // Операциональные refs baseline (§9 sandbox): датированные FIXED-неконвертированные
         // события-хотелки, реально сидящие в траектории. Фильтр обязан зеркалить движковый
@@ -201,7 +201,23 @@ public class PocketInputAssembler {
         List<LocalDate> allIncomes = eventRepository.findPlannedIncomeDates(
                 asOfDate, PocketEngine.trajectoryEnd(asOfDate, horizonEnd),
                 onlyPrimary, Pageable.unpaged());
+        // Срез 6, п. 3 (ловушка ANO-207): у цели стоят плановые переводы вперёд — взносы уже в плане, ядро держит
+        // их строками; своих поверх — «Свободно» уменьшилось бы дважды. Старые решённые без переводов — как раньше.
+        Set<UUID> plannedByTransfers = eventRepository.findFundIdsWithPlannedTransfersFrom(asOfDate);
+        // Ревью #270: взносы такой цели — её строки и в примерке, как платежи кредита в 2б: исключить цель — убрать
+        // их, примерить — только с парным исключением. Иначе цель выпадала из основы: исключить — 400, примерить —
+        // синтетика поверх переводов.
+        Map<UUID, UUID> fundByTransfer = found.stream()
+                .filter(e -> e.getType() == ru.selfin.backend.model.enums.EventType.FUND_TRANSFER && e.getTargetFundId() != null)
+                .collect(java.util.stream.Collectors.toMap(FinancialEvent::getId, FinancialEvent::getTargetFundId));
         for (TargetFund f : reservable) {
+            if (plannedByTransfers.contains(f.getId())) {
+                baselineRefs.put(SandboxRef.fund(f.getId()), events.stream()
+                        .filter(e -> f.getId().equals(fundByTransfer.get(e.id())) && pendingPlan.test(e)
+                                && !e.date().isBefore(asOfDate))
+                        .toList());
+                continue;
+            }
             // fundBalanceAt, а не getCurrentBalance(): у копилки со счётом накопленное лежит
             // на счёте, и её собственное поле навсегда осталось бы нулём (§3.3) — резервировали
             // бы взносы на всю цель поверх уже отложенных денег.
