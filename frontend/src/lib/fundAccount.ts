@@ -28,7 +28,7 @@ export const WHERE_TITLE = 'Где будут лежать деньги';
 export const WHERE_OWN_SUB = 'Накопительный или вклад. В банке на карте будет столько же, сколько в selfin.';
 export const WHERE_MAIN_SUB = 'Тоже работает, но банк покажет на карте больше, чем «Свободно».';
 
-export const ENVELOPE = 'Копилка держит свой баланс на основной карте: перевод откладывает деньги '
+export const ENVELOPE = 'Цель без своего счёта держит деньги на основной карте: «Отложить» откладывает их '
     + 'из свободных, а с карты они не уходят.';
 
 /**
@@ -43,7 +43,7 @@ export function fundAccountHint(p: { linked: boolean; wasLinked: boolean; holdsO
         return p.wasLinked || !p.holdsOwnMoney
             ? [ON_ACCOUNT, ON_ACCOUNT_MOVES]
             : [ON_ACCOUNT, ON_ACCOUNT_MOVES,
-                'То, что уже переведено в копилку, пока она на счёте, снова свободно на основной карте — '
+                'То, что уже отложено в цель, пока она на счёте, снова свободно на основной карте — '
                 + 'отложится обратно, если отвязать.'];
     }
     return p.wasLinked
@@ -89,7 +89,7 @@ export function accountChoices(
         .map(a => {
             const holder = funds.find(f => f.accountId === a.id && f.id !== selfId);
             return holder
-                ? { id: a.id, label: `${a.name} — здесь копилка «${holder.name}»`, taken: true }
+                ? { id: a.id, label: `${a.name} — здесь цель «${holder.name}»`, taken: true }
                 : { id: a.id, label: a.name, taken: false };
         });
 }

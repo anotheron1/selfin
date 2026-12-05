@@ -30,14 +30,13 @@ describe('карточка копилки берёт цель из fundTarget (A
     // рисовал отдельный «0».
     const src = readFileSync(new URL('../pages/Funds.tsx', import.meta.url), 'utf8');
 
-    it('процент и строка «Накоплено» — из fundTarget', () => {
-        expect(src).toContain('fundTarget(fund)');
-        expect(src).toContain('{amountLine}');
+    it('доля — из fundTarget (срез 6: процент — длиной полосы, Ц11)', () => {
+        expect(src).toContain('const { pct } = fundTarget(fund);');
     });
 
-    it('процент и полоса — только когда цель есть', () => {
-        expect(src).toMatch(/pct != null && \(\s*<span[^>]*>\{pct\}%<\/span>/);
-        expect(src).toMatch(/pct != null && \(\s*<Progress/);
+    it('«из» и полоса — только когда цель есть', () => {
+        expect(src).toContain('{pct != null && <span className="text-sf-label text-sf-muted">{` из ${fmtNum(Number(fund.targetAmount))}`}</span>}');
+        expect(src).toMatch(/pct != null && \(\s*<span aria-hidden="true"[^>]*>\s*<span className="bg-sf-accent" style=\{\{ width: `\$\{pct\}%` \}\} \/>/);
     });
 
     it('своего расчёта процента в карточке нет', () => {

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { fetchHintsSettings, updateHintsSettings } from '../api';
 import {
-    closeHint, firstDay, firstJournal, hideAllHints, JOURNAL_PAID_HINT, JOURNAL_PLUS_HINT, journalCircleHint, loadHints, numberHint,
+    closeHint, firstDay, firstGoals, firstJournal, hideAllHints, JOURNAL_PAID_HINT, JOURNAL_PLUS_HINT, journalCircleHint, loadHints, numberHint,
     saveHints, switchHints,
 } from './hints';
 import type { FinancialEvent, HintsSettings, PocketResponse, UpcomingItem } from '../types/api';
@@ -173,5 +173,24 @@ describe('подсказки первого журнала (срез 3, п. 6; A
         expect(journalCircleHint('Продукты')).toBe('Купил — нажми на кружок «Продукты»: трата встанет к ожиданию своей недели.');
         expect(JOURNAL_PAID_HINT).toBe('Заплатил — «Оплачено». Сумма другая — «своё».');
         expect(JOURNAL_PLUS_HINT).toBe('Остальные траты и доходы — через «+».');
+    });
+});
+
+describe('подсказка первых «Целей» (срез 6, п. 9; ANO-269; S6-G3)', () => {
+    const s = (over: Partial<HintsSettings> = {}): HintsSettings => ({ off: false, closed: [], ...over });
+
+    it('видна, пока целей нет и подсказки не выключены', () => {
+        expect(firstGoals(true, s())).toBe(true);
+    });
+
+    it('нет: цели есть, закрыта крестиком или «Не сейчас», все выключены, настройки не пришли', () => {
+        expect(firstGoals(false, s())).toBe(false);
+        expect(firstGoals(true, s({ closed: ['goals'] }))).toBe(false);
+        expect(firstGoals(true, s({ off: true }))).toBe(false);
+        expect(firstGoals(true, null)).toBe(false);
+    });
+
+    it('«Не сейчас» закрывает её одну', () => {
+        expect(closeHint(s(), 'goals')).toEqual({ off: false, closed: ['goals'] });
     });
 });

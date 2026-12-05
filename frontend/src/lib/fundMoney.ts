@@ -11,7 +11,7 @@ import type { FundMoney } from '../types/api';
  * Суммы в вопросе нет: сервер двигает записанные движения копилки, а не поле накопленного
  * (ANO-156), и число на экране могло бы с ними разойтись.
  */
-export const FUND_MONEY_QUESTION = 'В копилке лежат деньги. Что с ними?';
+export const FUND_MONEY_QUESTION = 'На цели лежат деньги. Что с ними?';
 
 /** Ответы по порядку. Строка под ответом — его следствие, таблица §4.3 той же спеки словами экрана. */
 export const FUND_MONEY_ANSWERS: readonly { money: FundMoney; label: string; effect: string }[] = [

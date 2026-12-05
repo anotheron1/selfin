@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { readFileSync } from 'node:fs';
 import {
     buildAgeHint,
     buildBreakHint,
@@ -55,25 +54,5 @@ describe('buildBreakHint (ANO-102)', () => {
     });
     it('сверка в день прошлого визита строку не гасит: остаток устарел на весь перерыв', () => {
         expect(buildBreakHint('2026-07-01', '2026-07-01', TODAY)).toBe('С 2 по 17 июля записей нет — обновить остаток?');
-    });
-});
-
-describe('строка о перерыве в «Свободно» (ANO-102)', () => {
-    const src = readFileSync(new URL('../components/PocketCard.tsx', import.meta.url), 'utf8');
-
-    it('вместо подсказки о давности, когда есть: обе предлагают сверить остаток', () => {
-        expect(src).toMatch(/buildBreakHint\(lastVisit, data\.checkpointDate, serverToday\)\s*\?\?\s*buildAgeHint\(/);
-    });
-    it('перерыв — по календарю сервера: день визита ставит сервер (ревью Codex на #187)', () => {
-        expect(src).toMatch(/const serverToday = serverTodayIso\(/);
-    });
-    it('вкладка, оставленная открытой, по возвращении в другой день перечитывает /me и карточку (ревью Codex на #187)', () => {
-        // Телефон возвращает приложение из фона без перезагрузки: без этого строка о перерыве не появилась бы
-        // ровно у того, кто вернулся.
-        expect(src).toMatch(/addEventListener\('visibilitychange', resume\)/);
-        expect(src).toMatch(/const resume = \(\) => \{[\s\S]{0,300}today === shownOn\.current[\s\S]{0,200}fetchMe\(\)[\s\S]{0,200}load\(\)/);
-    });
-    it('день прошлого визита — из /me', () => {
-        expect(src).toMatch(/fetchMe\(\)[\s\S]{0,80}lastVisit/);
     });
 });

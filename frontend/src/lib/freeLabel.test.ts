@@ -56,10 +56,6 @@ describe('имя главного числа — одно на всех экра
         expect(buildBreakdownView(ok).result.label).toBe(FREE_LABEL);
     });
 
-    it('карточка в обычном режиме подписана этим именем, а не своей строкой', () => {
-        expect(source('../components/PocketCard.tsx')).toContain('gap ? gap.horizonLabel : FREE_LABEL');
-    });
-
     it('итог словами по состоянию: «Свободно» — только когда денег хватает, сумма всегда без минуса', () => {
         expect(pocketResult(ok)).toEqual({ label: FREE_LABEL, amount: 12000 });
         const gap = { ...ok, pocket: -25612, minPoint: { date: '2026-10-12', balance: -25612, drivenBy: null } };

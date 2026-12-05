@@ -223,7 +223,7 @@ describe('buildBreakdownView (ANO-77): число и пояснение', () => 
 
 describe('слова карты (правило 13)', () => {
     it('«планки» нет: в листе карты и в «Добавить карту» она — «возвращаю до» (срез 4, опись 23)', () => {
-        for (const f of ['./breakdownRows.ts', './help.ts', '../components/PocketCard.tsx']) {
+        for (const f of ['./breakdownRows.ts', './help.ts', '../pages/Funds.tsx']) {
             expect(readFileSync(new URL(f, import.meta.url), 'utf8'), f).not.toMatch(/планк/i);
         }
     });
