@@ -127,7 +127,7 @@ class StrategyFromCoreIT {
     @DisplayName("Срез 6: будущий капитал движется с планами; взносы в копилку остаются капиталом")
     void futureCapital_movesWithPlans_contributionsStayCapital() throws Exception {
         checkpoint(today.minusDays(10), 100_000);
-        plan("EXPENSE", today.minusDays(3), 7_000, "MEDIUM", "Бронь IT");
+        plan("EXPENSE", today.minusDays(3), 7_000, "HIGH", "Бронь IT");
         plan("EXPENSE", today.plusDays(40), 20_000, "MEDIUM", "Ремонт IT");
         plan("INCOME", today.plusDays(45), 50_000, "HIGH", "Доход IT");
         createFixedSavingsFund("Копилка IT", 30_000, 0, current.plusMonths(3).atEndOfMonth());

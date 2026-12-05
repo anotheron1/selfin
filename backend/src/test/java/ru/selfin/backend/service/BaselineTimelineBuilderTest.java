@@ -219,11 +219,13 @@ class BaselineTimelineBuilderTest {
                 EventKind.PLAN, EventStatus.PLANNED, Priority.MEDIUM, BigDecimal.valueOf(10_000), null, null,
                 false, "Отпуск", SyntheticKind.SAVINGS_CONTRIBUTION);
         final SandboxRef fundRef = SandboxRef.fund(UUID.randomUUID());
+        /** Строки сверх набора — тесту, которому нужна своя. */
+        final List<EventSnapshot> more = new ArrayList<>();
 
         void stub(LocalDate asOf, BigDecimal currentMonthForecast) {
             PocketScope scope = new PocketScope(PocketScope.Type.DATE, null, LocalDate.of(2026, 6, 30));
             PocketInput input = new PocketInput(asOf, BigDecimal.valueOf(100_000), LocalDate.of(2026, 3, 1), null,
-                    List.of(factSnap, salary, mortgage, contrib), List.of(), List.of(overdue), List.of(),
+                    events(), List.of(), List.of(overdue), List.of(),
                     scope, LocalDate.of(2026, 6, 30), FallbackKind.NONE, BigDecimal.ZERO,
                     currentMonthForecast, List.of("Продукты"), Map.of(APRIL, BigDecimal.valueOf(4_000)),
                     null, null, null, null);
@@ -244,6 +246,12 @@ class BaselineTimelineBuilderTest {
             when(capitalService.findEarliestRevaluationDate()).thenReturn(Optional.empty());
             when(categoryRepo.findAllByForecastEnabledTrueAndDeletedFalse()).thenReturn(List.of());
             when(capitalService.trajectory(any(), any())).thenReturn(new CapitalTrajectoryDto(List.of()));
+        }
+
+        private List<EventSnapshot> events() {
+            List<EventSnapshot> events = new ArrayList<>(List.of(factSnap, salary, mortgage, contrib));
+            events.addAll(more);
+            return events;
         }
     }
 
@@ -293,6 +301,21 @@ class BaselineTimelineBuilderTest {
 
         assertThat(snap.capitalFlow().get(MARCH)).isEqualByComparingTo("-10000");
         assertThat(snap.capitalFlow().get(APRIL)).isEqualByComparingTo("16000");
+        assertThat(snap.capitalFlow().get(MAY)).isEqualByComparingTo("16000");
+        assertThat(snap.capitalFlow().get(YearMonth.of(2026, 6))).isEqualByComparingTo("16000");
+    }
+
+    /** Взнос в цель — плановый перевод (срез 6, PR 1): с карт уходит, капиталом остаётся. */
+    @Test
+    @DisplayName("Срез 6: плановый взнос в цель уменьшает «на картах», капитал — нет")
+    void build_capitalFlow_goalTransferStaysCapital() {
+        CoreCase c = new CoreCase();
+        c.more.add(plan(UUID.randomUUID(), EventType.FUND_TRANSFER, LocalDate.of(2026, 5, 10), 5_000, "Взнос в цель"));
+        c.stub(TODAY, BigDecimal.valueOf(3_000));
+
+        TimelineSnapshot snap = builder.build(3, false);
+
+        assertThat(snap.points().get(2).balance()).as("перевод ядро держит").isEqualByComparingTo("99000");
         assertThat(snap.capitalFlow().get(MAY)).isEqualByComparingTo("16000");
         assertThat(snap.capitalFlow().get(YearMonth.of(2026, 6))).isEqualByComparingTo("16000");
     }

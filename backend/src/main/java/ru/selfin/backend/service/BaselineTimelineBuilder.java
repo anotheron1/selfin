@@ -159,7 +159,7 @@ public class BaselineTimelineBuilder {
      */
     private static Map<YearMonth, BigDecimal> capitalFlow(PocketResultDto result, Map<YearMonth, CoreMonth> months) {
         PocketResultDto.TrajectoryPoint t0 = result.trajectory().get(0);
-        BigDecimal today = t0.balance().add(t0.expense()).subtract(t0.income());
+        BigDecimal today = t0.balance().add(t0.expense());
         BigDecimal kept = BigDecimal.ZERO;
         Map<YearMonth, BigDecimal> flow = new LinkedHashMap<>();
         for (Map.Entry<YearMonth, CoreMonth> e : months.entrySet()) {

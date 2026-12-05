@@ -44,7 +44,7 @@ public class StrategyTimelineService {
     /** Будущая точка — капитал плюс изменение по ядру; прошлое и текущий месяц — как есть. */
     private static StrategyTimelinePointDto forward(StrategyTimelinePointDto p, Map<YearMonth, BigDecimal> flow) {
         BigDecimal delta = flow.get(p.yearMonth());
-        if (p.phase() != StrategyPointPhase.FUTURE || delta == null || p.capital() == null) return p;
+        if (p.phase() != StrategyPointPhase.FUTURE || delta == null) return p;
         return new StrategyTimelinePointDto(
                 p.yearMonth(), p.phase(),
                 p.balance(), p.income(), p.expense(), p.nettoFlow(),
