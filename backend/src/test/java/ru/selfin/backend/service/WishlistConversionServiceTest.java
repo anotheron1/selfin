@@ -36,11 +36,12 @@ class WishlistConversionServiceTest {
             mock(ru.selfin.backend.repository.AccountRepository.class);
     private final ru.selfin.backend.repository.BalanceCheckpointRepository checkpointRepo =
             mock(ru.selfin.backend.repository.BalanceCheckpointRepository.class);
+    private final GoalContributionService contributions = mock(GoalContributionService.class);
     /** Настоящий сервис графика поверх моков: проверяется, какое правило он заводит и на какую копилку. */
     private final WishlistConversionService service =
             new WishlistConversionService(eventRepo, fundRepo,
                     new CreditPaymentService(eventRepo, recurringRuleService,
-                            new CategoryService(categoryRepo, eventRepo, mock(AccountService.class), Clock.systemDefaultZone()), Clock.systemDefaultZone()), mock(GoalContributionService.class),
+                            new CategoryService(categoryRepo, eventRepo, mock(AccountService.class), Clock.systemDefaultZone()), Clock.systemDefaultZone()), contributions,
                     new AccountBalanceService(accountRepo, checkpointRepo, eventRepo, mock(FundTransactionRepository.class), org.mockito.Mockito.mock(ru.selfin.backend.repository.FundAccountLinkRepository.class)),
                     Clock.systemDefaultZone());
 
@@ -517,7 +518,7 @@ class WishlistConversionServiceTest {
 
         LocalDate tweaked = LocalDate.of(2026, 4, 15);
         var resp = service.applyAndFix(id, new SandboxFixRequestDto(
-                "WISHLIST", new BigDecimal("175000"), tweaked, 0, null, null), TODAY);
+                "WISHLIST", new BigDecimal("175000"), tweaked, 0, null, null, null), TODAY);
 
         assertThat(src.getPlannedAmount()).isEqualByComparingTo("175000");
         assertThat(src.getDate()).isEqualTo(tweaked);
@@ -540,7 +541,7 @@ class WishlistConversionServiceTest {
         stubFundSave();
 
         var resp = service.applyAndFix(id, new SandboxFixRequestDto(
-                "WISHLIST", new BigDecimal("175000"), LocalDate.of(2026, 12, 1), 3, null, null), TODAY);
+                "WISHLIST", new BigDecimal("175000"), LocalDate.of(2026, 12, 1), 3, null, null, null), TODAY);
 
         ArgumentCaptor<TargetFund> cap = ArgumentCaptor.forClass(TargetFund.class);
         verify(fundRepo).save(cap.capture());
@@ -565,7 +566,7 @@ class WishlistConversionServiceTest {
         stubFundSave();
 
         service.applyAndFix(id, new SandboxFixRequestDto(
-                "SAVINGS", new BigDecimal("60000"), null, 2, null, null), TODAY);
+                "SAVINGS", new BigDecimal("60000"), null, 2, null, null, null), TODAY);
 
         assertThat(src.getTargetAmount()).isEqualByComparingTo("80000");
         assertThat(src.getCurrentBalance()).isEqualByComparingTo("20000");
@@ -593,7 +594,7 @@ class WishlistConversionServiceTest {
         stubFundSave();
 
         service.applyAndFix(id, new SandboxFixRequestDto(
-                "SAVINGS", new BigDecimal("700000"), null, 2, null, null), TODAY);
+                "SAVINGS", new BigDecimal("700000"), null, 2, null, null, null), TODAY);
 
         // 700 000 (докопить) + 300 000 (уже лежит на счёте) = 1 000 000, цель не сдвинулась
         assertThat(src.getTargetAmount()).isEqualByComparingTo("1000000");
@@ -609,7 +610,7 @@ class WishlistConversionServiceTest {
         stubFundSave();
 
         service.applyAndFix(id, new SandboxFixRequestDto(
-                "SAVINGS", new BigDecimal("60000"), LocalDate.of(2026, 11, 20), 2, null, null), TODAY);
+                "SAVINGS", new BigDecimal("60000"), LocalDate.of(2026, 11, 20), 2, null, null, null), TODAY);
 
         assertThat(src.getTargetDate()).isEqualTo(LocalDate.of(2026, 3, 31));
         assertThat(SandboxLayout.maxStretchMonths(TODAY, src.getTargetDate())).isEqualTo(2);
@@ -623,7 +624,7 @@ class WishlistConversionServiceTest {
         stubFundSave();
 
         service.applyAndFix(id, new SandboxFixRequestDto(
-                "SAVINGS", new BigDecimal("60000"), LocalDate.of(2026, 11, 20), 0, null, null), TODAY);
+                "SAVINGS", new BigDecimal("60000"), LocalDate.of(2026, 11, 20), 0, null, null, null), TODAY);
 
         assertThat(src.getTargetDate()).isEqualTo(LocalDate.of(2026, 11, 20));
     }
@@ -646,7 +647,7 @@ class WishlistConversionServiceTest {
 
         var resp = service.applyAndFix(id, new SandboxFixRequestDto(
                 "CREDIT", new BigDecimal("2200000"), LocalDate.of(2026, 7, 31), 0,
-                new BigDecimal("18.0"), 48), TODAY);
+                new BigDecimal("18.0"), 48, null), TODAY);
 
         assertThat(src.getTargetAmount()).isEqualByComparingTo("2200000");
         assertThat(src.getCreditRate()).isEqualByComparingTo("18.0");
@@ -669,7 +670,7 @@ class WishlistConversionServiceTest {
         when(fundRepo.findById(id)).thenReturn(Optional.of(src));
 
         assertThatThrownBy(() -> service.applyAndFix(id, new SandboxFixRequestDto(
-                "CREDIT", new BigDecimal("2000000"), LocalDate.of(2026, 7, 31), 0, null, 60), TODAY))
+                "CREDIT", new BigDecimal("2000000"), LocalDate.of(2026, 7, 31), 0, null, 60, null), TODAY))
                 .isInstanceOf(org.springframework.web.server.ResponseStatusException.class)
                 .satisfies(ex -> assertThat(((org.springframework.web.server.ResponseStatusException) ex)
                         .getStatusCode().value()).isEqualTo(400));
@@ -686,18 +687,18 @@ class WishlistConversionServiceTest {
         // Дата в прошлом: событие не попало бы в резерв (date > asOfDate) — тот же
         // невидимый финал, ради которого задача и заведена.
         assertThatThrownBy(() -> service.applyAndFix(id, new SandboxFixRequestDto(
-                "WISHLIST", new BigDecimal("1000"), TODAY.minusDays(1), 0, null, null), TODAY))
+                "WISHLIST", new BigDecimal("1000"), TODAY.minusDays(1), 0, null, null, null), TODAY))
                 .isInstanceOf(org.springframework.web.server.ResponseStatusException.class)
                 .satisfies(ex -> assertThat(((org.springframework.web.server.ResponseStatusException) ex)
                         .getStatusCode().value()).isEqualTo(400));
 
         // Сегодняшняя дата тоже не годится: нужен строго будущий день
         assertThatThrownBy(() -> service.applyAndFix(id, new SandboxFixRequestDto(
-                "WISHLIST", new BigDecimal("1000"), TODAY, 0, null, null), TODAY))
+                "WISHLIST", new BigDecimal("1000"), TODAY, 0, null, null, null), TODAY))
                 .isInstanceOf(org.springframework.web.server.ResponseStatusException.class);
 
         assertThatThrownBy(() -> service.applyAndFix(id, new SandboxFixRequestDto(
-                "WISHLIST", new BigDecimal("1000"), null, 0, null, null), TODAY))
+                "WISHLIST", new BigDecimal("1000"), null, 0, null, null, null), TODAY))
                 .isInstanceOf(org.springframework.web.server.ResponseStatusException.class);
 
         verify(eventRepo, never()).save(any());
@@ -712,7 +713,7 @@ class WishlistConversionServiceTest {
         when(eventRepo.findById(id)).thenReturn(Optional.of(src));
 
         assertThatThrownBy(() -> service.applyAndFix(id, new SandboxFixRequestDto(
-                "WISHLIST", new BigDecimal("1000"), TODAY.plusMonths(1), 0, null, null), TODAY))
+                "WISHLIST", new BigDecimal("1000"), TODAY.plusMonths(1), 0, null, null, null), TODAY))
                 .isInstanceOf(org.springframework.web.server.ResponseStatusException.class)
                 .satisfies(ex -> assertThat(((org.springframework.web.server.ResponseStatusException) ex)
                         .getStatusCode().value()).isEqualTo(409));
@@ -722,13 +723,13 @@ class WishlistConversionServiceTest {
     void fix_unknownSourceKindOrHugeStretch_throws400() {
         UUID id = UUID.randomUUID();
         assertThatThrownBy(() -> service.applyAndFix(id, new SandboxFixRequestDto(
-                "NONSENSE", new BigDecimal("1000"), TODAY.plusMonths(1), 0, null, null), TODAY))
+                "NONSENSE", new BigDecimal("1000"), TODAY.plusMonths(1), 0, null, null, null), TODAY))
                 .isInstanceOf(org.springframework.web.server.ResponseStatusException.class)
                 .satisfies(ex -> assertThat(((org.springframework.web.server.ResponseStatusException) ex)
                         .getStatusCode().value()).isEqualTo(400));
 
         assertThatThrownBy(() -> service.applyAndFix(id, new SandboxFixRequestDto(
-                "SAVINGS", new BigDecimal("1000"), null, 61, null, null), TODAY))
+                "SAVINGS", new BigDecimal("1000"), null, 61, null, null, null), TODAY))
                 .isInstanceOf(org.springframework.web.server.ResponseStatusException.class);
 
         verify(eventRepo, never()).save(any());
@@ -740,7 +741,238 @@ class WishlistConversionServiceTest {
         UUID id = UUID.randomUUID();
         when(fundRepo.findById(id)).thenReturn(Optional.empty());
         assertThatThrownBy(() -> service.applyAndFix(id, new SandboxFixRequestDto(
-                "SAVINGS", new BigDecimal("1000"), TODAY.plusMonths(1), 0, null, null), TODAY))
+                "SAVINGS", new BigDecimal("1000"), TODAY.plusMonths(1), 0, null, null, null), TODAY))
                 .isInstanceOf(ResourceNotFoundException.class);
+    }
+
+    // ====== Срез 6, п. 4: способ «Решить» — разом, копить, частями ======
+
+    private static final LocalDate PURCHASE = LocalDate.now().plusMonths(1).withDayOfMonth(10);
+
+    private SandboxFixRequestDto byMethod(String kind, String amount, LocalDate date, int stretch,
+                                          String rate, Integer term, SandboxFixRequestDto.Method method) {
+        return new SandboxFixRequestDto(kind, new BigDecimal(amount), date, stretch,
+                rate != null ? new BigDecimal(rate) : null, term, method);
+    }
+
+    /** Платёж, с которым график кредита заведён: сумма правила — аргумент createFromDto. */
+    private BigDecimal scheduledPayment() {
+        ArgumentCaptor<BigDecimal> pmt = ArgumentCaptor.forClass(BigDecimal.class);
+        verify(recurringRuleService).createFromDto(any(), eq(EventType.EXPENSE), pmt.capture(), eq(Priority.HIGH),
+                any(), any(), any(), any());
+        return pmt.getValue();
+    }
+
+    private void stubRule() {
+        when(recurringRuleService.createFromDto(any(), any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(new RecurringRuleService.CreateResult(
+                        RecurringRule.builder().id(UUID.randomUUID()).build(), java.util.List.of()));
+    }
+
+    private static void assert400(org.assertj.core.api.ThrowableAssert.ThrowingCallable call) {
+        assertThatThrownBy(call).isInstanceOf(org.springframework.web.server.ResponseStatusException.class)
+                .satisfies(ex -> assertThat(((org.springframework.web.server.ResponseStatusException) ex)
+                        .getStatusCode().value()).isEqualTo(400));
+    }
+
+    @Test
+    @org.junit.jupiter.api.DisplayName("разом: хотелка — трата на дату, растяжка не заводит копилку")
+    void fixOnce_wishlist_isSpendOnDate_evenWithStretch() {
+        UUID id = UUID.randomUUID();
+        FinancialEvent src = openWishlist(id);
+        when(eventRepo.findById(id)).thenReturn(Optional.of(src));
+        stubEventSave();
+
+        var resp = service.applyAndFix(id, byMethod("WISHLIST", "30000", PURCHASE, 3, null, null,
+                SandboxFixRequestDto.Method.ONCE), TODAY);
+
+        assertThat(resp.artifactKind()).isEqualTo("EVENT_PARAMS");
+        assertThat(src.getDate()).isEqualTo(PURCHASE);
+        assertThat(src.getWishlistStatus()).isEqualTo(WishlistStatus.FIXED);
+        verify(fundRepo, never()).save(any());
+        verifyNoInteractions(contributions);
+    }
+
+    @Test
+    @org.junit.jupiter.api.DisplayName("копить: хотелка — цель к дате с взносами планом, хотелка решена")
+    void fixSave_wishlist_createsGoalWithContributions() {
+        UUID id = UUID.randomUUID();
+        FinancialEvent src = openWishlist(id);
+        when(eventRepo.findById(id)).thenReturn(Optional.of(src));
+        stubEventSave();
+        stubFundSave();
+
+        var resp = service.applyAndFix(id, byMethod("WISHLIST", "30000", PURCHASE, 0, null, null,
+                SandboxFixRequestDto.Method.SAVE), TODAY);
+
+        ArgumentCaptor<TargetFund> cap = ArgumentCaptor.forClass(TargetFund.class);
+        verify(fundRepo).save(cap.capture());
+        TargetFund goal = cap.getValue();
+        assertThat(goal.getPurchaseType()).isEqualTo(FundPurchaseType.SAVINGS);
+        assertThat(goal.getTargetAmount()).isEqualByComparingTo("30000");
+        assertThat(goal.getTargetDate()).isEqualTo(PURCHASE);
+        verify(contributions).schedule(goal);
+        assertThat(src.getConvertedToFundId()).isEqualTo(goal.getId());
+        assertThat(src.getWishlistStatus()).isEqualTo(WishlistStatus.FIXED);
+        assertThat(resp.artifactKind()).isEqualTo("FUND");
+    }
+
+    @Test
+    @org.junit.jupiter.api.DisplayName("копить: растяжка задаёт срок цели")
+    void fixSave_wishlist_stretchSetsTarget() {
+        UUID id = UUID.randomUUID();
+        when(eventRepo.findById(id)).thenReturn(Optional.of(openWishlist(id)));
+        stubEventSave();
+        stubFundSave();
+
+        service.applyAndFix(id, byMethod("WISHLIST", "30000", PURCHASE, 3, null, null,
+                SandboxFixRequestDto.Method.SAVE), TODAY);
+
+        ArgumentCaptor<TargetFund> cap = ArgumentCaptor.forClass(TargetFund.class);
+        verify(fundRepo).save(cap.capture());
+        assertThat(cap.getValue().getTargetDate()).isEqualTo(LocalDate.of(2026, 4, 30));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest(name = "{0} % → {1}")
+    @CsvSource({"18, 2750.40", "0, 2500.00"})
+    @org.junit.jupiter.api.DisplayName("частями: хотелка — копилка-кредит с графиком бронью; 30 000 на 12 мес.")
+    void fixParts_wishlist_createsCreditWithSchedule(String rate, String pmt) {
+        UUID id = UUID.randomUUID();
+        FinancialEvent src = openWishlist(id);
+        when(eventRepo.findById(id)).thenReturn(Optional.of(src));
+        stubEventSave();
+        stubFundSave();
+        stubRule();
+
+        var resp = service.applyAndFix(id, byMethod("WISHLIST", "30000", PURCHASE, 3, rate, 12,
+                SandboxFixRequestDto.Method.PARTS), TODAY);
+
+        ArgumentCaptor<TargetFund> cap = ArgumentCaptor.forClass(TargetFund.class);
+        verify(fundRepo).save(cap.capture());
+        TargetFund credit = cap.getValue();
+        assertThat(credit.getPurchaseType()).isEqualTo(FundPurchaseType.CREDIT);
+        assertThat(credit.getTargetDate()).as("дата покупки — из поля даты, растяжка не в счёт").isEqualTo(PURCHASE);
+        assertThat(credit.getCreditRate()).isEqualByComparingTo(rate);
+        assertThat(credit.getCreditTermMonths()).isEqualTo(12);
+        assertThat(scheduledPayment()).isEqualByComparingTo(pmt);
+        assertThat(src.getConvertedToFundId()).isEqualTo(credit.getId());
+        assertThat(resp.artifactKind()).isEqualTo("FUND_WITH_CREDIT");
+        assertThat(resp.recurringRuleId()).isNotNull();
+        verify(contributions, never()).schedule(any());
+    }
+
+    @Test
+    @org.junit.jupiter.api.DisplayName("частями без ставки или срока — 400 до любой записи")
+    void fixParts_withoutRateOrTerm_throws400_savesNothing() {
+        UUID id = UUID.randomUUID();
+        FinancialEvent src = openWishlist(id);
+        when(eventRepo.findById(id)).thenReturn(Optional.of(src));
+
+        assert400(() -> service.applyAndFix(id, byMethod("WISHLIST", "30000", PURCHASE, 0, null, 12,
+                SandboxFixRequestDto.Method.PARTS), TODAY));
+        assert400(() -> service.applyAndFix(id, byMethod("WISHLIST", "30000", PURCHASE, 0, "18", null,
+                SandboxFixRequestDto.Method.PARTS), TODAY));
+
+        verify(eventRepo, never()).save(any());
+        verify(fundRepo, never()).save(any());
+        assertThat(src.getWishlistStatus()).isEqualTo(WishlistStatus.OPEN);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.EnumSource(value = SandboxFixRequestDto.Method.class, names = {"ONCE", "PARTS"})
+    @org.junit.jupiter.api.DisplayName("п. 5: разом и частями без даты, с сегодняшней или прошедшей — 400, растяжка дату не заменяет")
+    void fixOnceOrParts_dateFromTomorrow(SandboxFixRequestDto.Method method) {
+        UUID id = UUID.randomUUID();
+        FinancialEvent src = openWishlist(id);
+        TargetFund fund = openSavings(UUID.randomUUID(), "80000", "0");
+        when(eventRepo.findById(id)).thenReturn(Optional.of(src));
+        when(fundRepo.findById(fund.getId())).thenReturn(Optional.of(fund));
+
+        for (LocalDate bad : java.util.Arrays.asList(null, TODAY, TODAY.minusDays(1))) {
+            assert400(() -> service.applyAndFix(id, byMethod("WISHLIST", "30000", bad, 3, "0", 12, method), TODAY));
+            assert400(() -> service.applyAndFix(fund.getId(), byMethod("SAVINGS", "30000", bad, 3, "0", 12, method), TODAY));
+        }
+
+        verify(eventRepo, never()).save(any());
+        verify(fundRepo, never()).save(any());
+        assertThat(src.getWishlistStatus()).isEqualTo(WishlistStatus.OPEN);
+        assertThat(fund.getWishlistStatus()).isEqualTo(WishlistStatus.OPEN);
+    }
+
+    @Test
+    @org.junit.jupiter.api.DisplayName("копить: кредит-хотелка становится целью, график снят, взносы поставлены")
+    void fixSave_creditFund_becomesGoalWithContributions() {
+        UUID id = UUID.randomUUID();
+        TargetFund src = openSavings(id, "80000", "0");
+        src.setPurchaseType(FundPurchaseType.CREDIT);
+        src.setCreditRate(new BigDecimal("12"));
+        src.setCreditTermMonths(12);
+        when(fundRepo.findById(id)).thenReturn(Optional.of(src));
+        stubFundSave();
+        when(contributions.canSchedule(src)).thenReturn(true);
+        UUID oldRule = UUID.randomUUID();
+        when(eventRepo.findCreditPaymentRuleIds(id)).thenReturn(java.util.List.of(oldRule));
+
+        service.applyAndFix(id, byMethod("SAVINGS", "80000", PURCHASE, 0, null, null,
+                SandboxFixRequestDto.Method.SAVE), TODAY);
+
+        assertThat(src.getPurchaseType()).isEqualTo(FundPurchaseType.SAVINGS);
+        assertThat(src.getWishlistStatus()).isEqualTo(WishlistStatus.FIXED);
+        verify(eventRepo).findFirstByRecurringRuleIdAndDeletedFalseAndStatusAndDateGreaterThanEqualOrderByDateAsc(
+                eq(oldRule), eq(EventStatus.PLANNED), any());
+        verify(contributions).schedule(src);
+        verify(recurringRuleService, never()).createFromDto(any(), any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    @org.junit.jupiter.api.DisplayName("копить: цель на основной карте взносов не принимает — решена без них, не 400")
+    void fixSave_goalOnMainCard_fixedWithoutContributions() {
+        UUID id = UUID.randomUUID();
+        TargetFund src = openSavings(id, "80000", "0");
+        when(fundRepo.findById(id)).thenReturn(Optional.of(src));
+        stubFundSave();
+        when(contributions.canSchedule(src)).thenReturn(false);
+
+        service.applyAndFix(id, byMethod("SAVINGS", "80000", PURCHASE, 0, null, null,
+                SandboxFixRequestDto.Method.SAVE), TODAY);
+
+        assertThat(src.getWishlistStatus()).isEqualTo(WishlistStatus.FIXED);
+        verify(contributions, never()).schedule(any());
+    }
+
+    @Test
+    @org.junit.jupiter.api.DisplayName("разом: цель — на дату, взносы сняты, растяжка дату не задаёт")
+    void fixOnce_fund_dropsContributions() {
+        UUID id = UUID.randomUUID();
+        TargetFund src = openSavings(id, "80000", "0");
+        when(fundRepo.findById(id)).thenReturn(Optional.of(src));
+        stubFundSave();
+
+        service.applyAndFix(id, byMethod("SAVINGS", "80000", PURCHASE, 3, null, null,
+                SandboxFixRequestDto.Method.ONCE), TODAY);
+
+        assertThat(src.getTargetDate()).isEqualTo(PURCHASE);
+        assertThat(src.getPurchaseType()).isEqualTo(FundPurchaseType.SAVINGS);
+        verify(contributions).unschedule(id);
+        verify(contributions, never()).schedule(any());
+    }
+
+    @Test
+    @org.junit.jupiter.api.DisplayName("частями: цель-хотелка становится кредитом со ставкой 0 — платёж сумма на срок")
+    void fixParts_savingsFund_becomesCreditZeroRate() {
+        UUID id = UUID.randomUUID();
+        TargetFund src = openSavings(id, "30000", "0");
+        when(fundRepo.findById(id)).thenReturn(Optional.of(src));
+        stubFundSave();
+        stubRule();
+
+        var resp = service.applyAndFix(id, byMethod("SAVINGS", "30000", PURCHASE, 0, "0", 12,
+                SandboxFixRequestDto.Method.PARTS), TODAY);
+
+        assertThat(src.getPurchaseType()).isEqualTo(FundPurchaseType.CREDIT);
+        assertThat(src.getCreditRate()).isEqualByComparingTo("0");
+        assertThat(src.getCreditTermMonths()).isEqualTo(12);
+        assertThat(scheduledPayment()).isEqualByComparingTo("2500.00");
+        assertThat(resp.recurringRuleId()).isNotNull();
     }
 }
