@@ -133,32 +133,6 @@ public class WishlistSimulationService {
         return new RecomputeResponseDto(delta, null, null);
     }
 
-    /**
-     * Суммарный delta-вектор FIXED WISHLIST-items БЕЗ конверсии, для наложения на капитал /strategy.
-     *
-     * <p>Счёт такая хотелка уже двигает в остатке Стратегии — его держит ядро (ANO-108, Р1). Капитал
-     * за планами не следует, поэтому Стратегия берёт отсюда только капитал.
-     *
-     * <p>Копилки здесь не собираются: их взносы остаток Стратегии держит через ядро, а покупку на
-     * дату цели график капитала Стратегии не показывает — это вопрос капитала, а не остатка (карта
-     * C1). Блок «Что с капиталом» накладывает и капитал копилок — там это примерка.
-     */
-    public List<MonthDeltaDto> computeDeltaForFixedItems(YearMonth current, int horizonMonths) {
-        List<FinancialEvent> fixedEvents = eventRepository
-                .findByWishlistStatusAndDeletedFalse(WishlistStatus.FIXED).stream()
-                .filter(e -> e.getConvertedToEventId() == null
-                        && e.getConvertedToFundId() == null
-                        && e.getDate() != null)
-                .toList();
-
-        List<MonthDeltaDto> all = new ArrayList<>();
-        for (FinancialEvent e : fixedEvents) {
-            if (e.getPlannedAmount() == null) continue;
-            all.addAll(computeWishlistDelta(e.getPlannedAmount(), e.getDate(), current, horizonMonths));
-        }
-        return all;
-    }
-
     // ====== Основа и зафиксированное из ядра (Р1) ======
 
     /**

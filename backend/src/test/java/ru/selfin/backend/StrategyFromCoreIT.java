@@ -119,6 +119,28 @@ class StrategyFromCoreIT {
         assertThat(expenseLine(next, "Взносы в копилки")).isEqualByComparingTo("10000");
     }
 
+    /**
+     * Срез 6, ANO-131: капитал вперёд — сегодняшний плюс изменение «на картах». Бронь с прошедшей датой 7 000, трата
+     * 20 000, доход 50 000 — капитал двигают; взносы 30 000 в копилку — нет: деньги остаются своими. Итого +23 000.
+     */
+    @Test
+    @DisplayName("Срез 6: будущий капитал движется с планами; взносы в копилку остаются капиталом")
+    void futureCapital_movesWithPlans_contributionsStayCapital() throws Exception {
+        checkpoint(today.minusDays(10), 100_000);
+        plan("EXPENSE", today.minusDays(3), 7_000, "HIGH", "Бронь IT");
+        plan("EXPENSE", today.plusDays(40), 20_000, "MEDIUM", "Ремонт IT");
+        plan("INCOME", today.plusDays(45), 50_000, "HIGH", "Доход IT");
+        createFixedSavingsFund("Копилка IT", 30_000, 0, current.plusMonths(3).atEndOfMonth());
+
+        JsonNode strategy = strategy(36);
+
+        BigDecimal now = dec(point(strategy, current), "capital");
+        assertThat(dec(point(strategy, current.plusMonths(4)), "capital")).as("+50 000 − 20 000 − 7 000")
+                .isEqualByComparingTo(now.add(BigDecimal.valueOf(23_000)));
+        assertThat(dec(point(strategy, current.plusMonths(36)), "capital")).isEqualByComparingTo(
+                now.add(BigDecimal.valueOf(23_000)));
+    }
+
     @Test
     @DisplayName("Р1: частично оплаченный план будущего месяца — непогашенным остатком, факт — в текущем месяце")
     void partiallyPaidFuturePlan_heldAsRemainder() throws Exception {
