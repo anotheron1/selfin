@@ -31,7 +31,7 @@ export function calcPMT(principal: number, annualRate: number, termMonths: numbe
 
 /**
  * Накладывает delta всех активных items на baseline. Delta трактуется как поток (flow),
- * применяемый начиная с monthIndex и накапливающийся вперёд — зеркалит backend applyDeltas.
+ * применяемый начиная с monthIndex и накапливающийся вперёд.
  */
 export function composeTimeline(baseline: BaselinePoint[], items: ActiveItem[]): BaselinePoint[] {
     const accountCum = new Array(baseline.length).fill(0);
