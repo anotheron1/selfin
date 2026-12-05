@@ -13,7 +13,7 @@ import { noExpectationsNote } from './noExpectationsNote';
  * Тексты — абзацы справки «Как считаются свободные деньги», вставшие на место (спека среза 2, «Справка → подача»).
  */
 
-export type HintId = 'number' | 'slope' | 'plus' | 'journal-circle' | 'journal-paid' | 'journal-plus' | 'totals' | 'totals-row';
+export type HintId = 'number' | 'slope' | 'plus' | 'journal-circle' | 'journal-paid' | 'journal-plus' | 'totals' | 'totals-row' | 'goals';
 
 /** Сверху вниз по экрану: «Скрыть все подсказки» стоит у первой видимой. */
 const ORDER: HintId[] = ['number', 'slope', 'plus'];
@@ -87,6 +87,18 @@ export const TOTALS_ROW_HINT = 'Нажми на категорию — что в
 export function firstTotals(recorded: boolean, s: HintsSettings | null): HintId[] {
     if (s == null || s.off || !recorded) return [];
     return (['totals', 'totals-row'] as HintId[]).filter(id => !s.closed.includes(id));
+}
+
+// ── Первые «Цели» (срез 6, п. 9; ANO-269; доска S6-G3) ─────────────────────────────────────────────────
+
+export const GOALS_HINT = 'Часть можно откладывать на цель — selfin сам поставит взносы в план, в день зарплаты.';
+
+/**
+ * Подсказка «После плана до … остаётся …» на «Целях» — только пока целей нет (спека среза 6, «Решения, которых нет на
+ * досках»). Ключ `hints` и выключатель — те же, что у «Сегодня»: «Не сейчас» закрывает её одну, «Скрыть все» — все.
+ */
+export function firstGoals(noGoals: boolean, s: HintsSettings | null): boolean {
+    return noGoals && s != null && !s.off && !s.closed.includes('goals');
 }
 
 export const closeHint = (s: HintsSettings, id: HintId): HintsSettings =>

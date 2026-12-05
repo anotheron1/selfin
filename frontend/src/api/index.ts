@@ -1,5 +1,6 @@
 import { get, post, postRead, put, patch, del } from './client';
 import type { AttemptKeys } from '../lib/attemptKey';
+import type { GoalContributions } from '../lib/fundPlan';
 import type {
     EventWishlistParams,
     EventType,
@@ -213,12 +214,26 @@ export const updateHintsSettings = (body: HintsSettings) => put<HintsSettings>('
 export const fetchFunds = () => get<FundsOverview>('/funds');
 
 /** Создаёт новый целевой фонд (копилку). */
-export const createFund = (body: { name: string; targetAmount?: number; priority?: number; targetDate?: string; purchaseType?: PurchaseType; creditRate?: number; creditTermMonths?: number; accountId?: string | null }) =>
+export const createFund = (body: { name: string; targetAmount?: number; priority?: number; targetDate?: string; purchaseType?: PurchaseType; creditRate?: number; creditTermMonths?: number; accountId?: string | null; contributions?: boolean }) =>
     post<TargetFund>('/funds', body);
 
 /** Обновляет целевой фонд (название, целевую сумму, срок достижения). */
-export const updateFund = (id: string, body: { name: string; targetAmount?: number; priority?: number; targetDate?: string; purchaseType?: PurchaseType; creditRate?: number; creditTermMonths?: number; accountId?: string | null }) =>
+export const updateFund = (id: string, body: { name: string; targetAmount?: number; priority?: number; targetDate?: string; purchaseType?: PurchaseType; creditRate?: number; creditTermMonths?: number; accountId?: string | null; contributions?: boolean | null }) =>
     put<TargetFund>(`/funds/${id}`, body);
+
+/**
+ * Строка взносов листа цели (срез 6, п. 1): те же числа, что запишут взносы. Новая цель — сумма, срок и счёт;
+ * существующая — fundId: накопленное и внесённые взносы — её.
+ */
+export const previewContributions = (q: { amount: number; targetDate: string; accountId?: string | null; fundId?: string }) => {
+    const p = new URLSearchParams({ amount: String(q.amount), targetDate: q.targetDate });
+    if (q.accountId) p.set('accountId', q.accountId);
+    if (q.fundId) p.set('fundId', q.fundId);
+    return get<GoalContributions>(`/funds/contributions/preview?${p}`);
+};
+
+/** «Поставить взносы» у цели без них (срез 6, п. 2): по нынешнему остатку и сроку. Без срока — 400. */
+export const scheduleContributions = (id: string) => post<GoalContributions>(`/funds/${id}/contributions`, {});
 
 /** Загружает данные планировщика копилок: доходы и расходы по месяцам. */
 export const fetchPlannerData = (): Promise<FundPlannerData> =>

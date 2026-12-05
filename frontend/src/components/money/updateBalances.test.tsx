@@ -157,8 +157,8 @@ describe('входы — все открывают этот лист (п. 16)', 
     it('шапка, «Деньги» и карточка «Целей»', () => {
         expect(read('../frame/AppFrame.tsx')).toContain('onReanchor={() => setBalances(true)}');
         expect(read('../../pages/Capital.tsx')).toContain('onUpdate={openUpdateBalances}');
-        const pocket = read('../PocketCard.tsx');
-        expect(pocket.match(/onClick=\{openUpdateBalances\}/g)).toHaveLength(2);
-        expect(pocket).not.toContain('ReanchorSheet');
+        const goals = read('../../pages/Funds.tsx');
+        expect(goals.match(/onClick=\{openUpdateBalances\}/g)).toHaveLength(2);
+        expect(goals).not.toContain('ReanchorSheet');
     });
 });

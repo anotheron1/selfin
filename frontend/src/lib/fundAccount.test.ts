@@ -13,7 +13,7 @@ import type { Account } from '../types/api';
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
 // Р10-А (ANO-212): деньги копилки без счёта лежат на основной карте — привязка их не уничтожает.
-const MOVED = 'То, что уже переведено в копилку, пока она на счёте, снова свободно на основной карте — '
+const MOVED = 'То, что уже отложено в цель, пока она на счёте, снова свободно на основной карте — '
     + 'отложится обратно, если отвязать.';
 const UNLINKED = 'Накопленное снова покажет только то, что в неё переводили.';
 
@@ -22,7 +22,7 @@ describe('слова копилки на счёте (ANO-164, ANO-174)', () => {
         expect(ON_ACCOUNT).toBe('Накопленное берётся с остатка счёта.');
         expect(ON_ACCOUNT_MOVES).toBe('«Отложить» уводит деньги с основной карты на этот счёт; остаток счёта обновляй, '
             + 'когда заглядываешь в банк.');
-        expect(ENVELOPE).toBe('Копилка держит свой баланс на основной карте: перевод откладывает деньги '
+        expect(ENVELOPE).toBe('Цель без своего счёта держит деньги на основной карте: «Отложить» откладывает их '
             + 'из свободных, а с карты они не уходят.');
     });
 
@@ -59,10 +59,10 @@ describe('выбор счёта: счёт с другой копилкой ви�
     const fund = (id: string, name: string, accountId: string | null) => ({ id, name, accountId });
     const accounts = [account('card', 'Основная карта'), account('deposit', 'Вклад сбер')];
 
-    it('счёт, где лежит другая копилка, — с припиской «здесь копилка» и недоступен', () => {
+    it('счёт, где лежит другая копилка, — с припиской «здесь цель» и недоступен', () => {
         expect(accountChoices(accounts, [fund('f1', 'уке', 'deposit')])).toEqual([
             { id: 'card', label: 'Основная карта', taken: false },
-            { id: 'deposit', label: 'Вклад сбер — здесь копилка «уке»', taken: true },
+            { id: 'deposit', label: 'Вклад сбер — здесь цель «уке»', taken: true },
         ]);
     });
 
@@ -87,17 +87,17 @@ describe('карточка и выбор счёта берут слова из l
     // Компонентных тестов во фронте нет; убрать строку с карточки — правка в одну строку.
     const PAGE = '../pages/Funds.tsx';
 
-    it('карточка копилки на счёте — где лежит, «Отложить» и «Обновить остаток» (срез 4, п. 20; S4-G1)', () => {
+    it('карточка цели на счёте — где лежит, «Отложить» и «Обновить остаток» (срез 4, п. 20; S4-G1; срез 6 — S6-G1)', () => {
         const src = read(PAGE);
-        expect(src).toContain('{fund.accountId && (\n                        <p className="text-xs" style={{ color: \'var(--color-text-muted)\' }}>{onAccountWhere(account)}</p>'
-            .replace(/\n/g, src.includes('\r\n') ? '\r\n' : '\n'));
-        expect(src).toMatch(/\{fund\.accountId && \([\s\S]*?onSave\(fund\)\}>Отложить<[\s\S]*?onClick=\{openUpdateBalances\}>Обновить остаток</);
+        expect(src).toContain('<Where onAccount={!!fund.accountId} text={fund.accountId ? onAccountWhere(account) : ON_MAIN_WHERE} />');
+        expect(src).toContain('onClick={() => (fund.accountId ? onSave(fund) : onTransfer(fund))}>Отложить');
+        expect(src).toContain('{fund.accountId && <Button variant="soft" size="s" onClick={openUpdateBalances}>Обновить остаток</Button>}');
     });
 
     it('выбор счёта строит подсказку из fundAccountHint, своих строк у него нет', () => {
         const src = read(PAGE);
         expect(src).toMatch(/fundAccountHint\(\{ linked: !!value, wasLinked, holdsOwnMoney \}\)\.map\(/);
-        expect(src).not.toMatch(/Накопленное берётся с остатка счёта|Копилка держит свой баланс/);
+        expect(src).not.toMatch(/Накопленное берётся с остатка счёта|Цель без своего счёта держит/);
     });
 
     it('лист правки передаёт, была ли копилка на счёте и лежат ли в ней деньги (ANO-164)', () => {
@@ -116,7 +116,7 @@ describe('новая цель и НЗ: свой счёт — без основн
 
     it('занятый другой копилкой — виден, но недоступен; своя копилка свой счёт не занимает', () => {
         const funds = [{ id: 'f1', name: 'Отпуск', accountId: 'dep' }];
-        expect(ownAccountChoices([acc('dep', 'Вклад')], funds)).toEqual([{ id: 'dep', label: 'Вклад — здесь копилка «Отпуск»', taken: true }]);
+        expect(ownAccountChoices([acc('dep', 'Вклад')], funds)).toEqual([{ id: 'dep', label: 'Вклад — здесь цель «Отпуск»', taken: true }]);
         expect(ownAccountChoices([acc('dep', 'Вклад')], funds, 'f1')).toEqual([{ id: 'dep', label: 'Вклад', taken: false }]);
     });
 

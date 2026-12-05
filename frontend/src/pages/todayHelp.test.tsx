@@ -50,7 +50,6 @@ const why = (p: PocketResponse, size: 'narrow' | 'wide' = 'narrow') => renderToS
     <WhyPlate data={p} size={size} initialOpen onNz={() => {}} onReanchor={() => {}} overdue={{ busy: () => false, onMark: () => {}, onSkip: () => {} }} />,
 ).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
 const short = (balance: number) => fresh({ pocket: balance, minPoint: { date: '2026-11-24', balance, drivenBy: null } });
-const pocketCard = src('../components/PocketCard.tsx');
 
 /** Ключ — «раздел справки, номер абзаца»; проверка — что абзац на своём месте. */
 const PLACES: Record<string, () => void> = {
@@ -70,8 +69,8 @@ const PLACES: Record<string, () => void> = {
         expect(why(noOverdue)).not.toContain('держится');
         expect(HELP.pocket.sections[0].paragraphs[2]).toContain('не отметишь «Не было»');
         expect(src('../components/today/WhyPlate.tsx')).toContain('Не было');
-        // Хотелки с датой — «Цели», срез 6: там справка пока целиком.
-        expect(pocketCard).toContain('<HelpDialog topic="pocket"');
+        // Хотелки с датой (срез 6): «Цели» говорят это у цели из «Примерить покупку», которую не решили.
+        expect(src('../lib/fundPlan.ts')).toContain('пока обсуждается, вне плана');
     },
     'Сначала взнос, остальное твоё 1': () => expect(why(fresh())).toContain('Взносы в копилки -5 000 ₽ Отпуск; сначала взнос, остальное твоё'),
     'Сначала взнос, остальное твоё 2': () => expect(why(fresh())).toContain('сначала взнос, остальное твоё'),
@@ -88,7 +87,11 @@ const PLACES: Record<string, () => void> = {
         expect(why(fresh())).toContain('НЗ не задан');
         expect(src('../components/pocket/NzSheet.tsx')).toContain('{NZ_MEANING}');
     },
-    'НЗ 2': () => expect(pocketCard).toContain('<HelpDialog topic="pocket"'),
+    // НЗ на примерке говорит сам экран: подпись графика и метка риска (срез 6 — справка ушла вместе с карточкой «Свободно» на «Целях»).
+    'НЗ 2': () => {
+        expect(src('../components/wishlist/wishlistUtils.ts')).toContain('Жёлтым — месяцы, где остаток ниже НЗ');
+        expect(src('../components/wishlist/WishlistRiskBadge.tsx')).toContain('Впритык: в каком-то месяце остаток ниже НЗ');
+    },
     'Когда денег не хватает 1': () => {
         const gap = buildGapMode(short(-5_000))!;
         expect([gap.lead, gap.shortfall]).toEqual(['24 ноября по плану не хватит', 5_000]);
