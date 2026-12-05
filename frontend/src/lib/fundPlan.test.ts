@@ -114,15 +114,16 @@ describe('строки карточки цели (срез 6, Ц11–Ц15; S6-G1
         expect(sp(planLines(fund({}), { ...plan, onIncomeDay: false }).note)).toBe('следующий взнос — 25 нояб.; стоит в плане');
     });
 
-    it('без взносов — «взносов в плане нет» и темп, если он есть', () => {
+    it('без взносов — срок, «взносов в плане нет» и темп, если он есть', () => {
         expect(lines(planLines(fund({ estimatedCompletionDate: '2028-03-10' }), null)))
-            .toEqual({ accent: null, note: 'взносов в плане нет · в нынешнем темпе — к марту 2028' });
-        expect(lines(planLines(fund({}), null))).toEqual({ accent: null, note: 'взносов в плане нет' });
+            .toEqual({ accent: null, note: 'до 1 июля · взносов в плане нет · в нынешнем темпе — к марту 2028' });
+        expect(lines(planLines(fund({ targetDate: null }), null))).toEqual({ accent: null, note: 'взносов в плане нет' });
     });
 
-    it('без суммы цели — строки о взносах нет: копить не к чему', () => {
-        expect(lines(planLines(fund({ targetAmount: null }), null))).toEqual({ accent: null, note: null });
-        expect(lines(planLines(fund({ targetAmount: 0 }), null))).toEqual({ accent: null, note: null });
+    it('без суммы цели — о взносах молчит, срок остаётся (старая карточка писала «Срок: …» всегда)', () => {
+        expect(lines(planLines(fund({ targetAmount: null }), null))).toEqual({ accent: null, note: 'до 1 июля' });
+        expect(lines(planLines(fund({ targetAmount: 0, targetDate: null, estimatedCompletionDate: '2028-03-10' }), null)))
+            .toEqual({ accent: null, note: null });
     });
 
     it('достигнута — «Цель достигнута»; вне плана — пометка «Примерить покупку», даже со взносами', () => {
@@ -133,18 +134,21 @@ describe('строки карточки цели (срез 6, Ц11–Ц15; S6-G1
 
 describe('«Поставить взносы» у карточки (срез 6, п. 2)', () => {
     it('у цели в плане с суммой и без взносов', () => {
-        expect(canContribute(fund({}), null)).toBe(true);
-        expect(canContribute(fund({ targetDate: null }), null)).toBe(true); // без срока — лист правки спросит срок
+        expect(canContribute(fund({}), null, 'main')).toBe(true);
+        expect(canContribute(fund({ targetDate: null }), null, 'main')).toBe(true); // без срока — лист правки спросит срок
+        expect(canContribute(fund({ accountId: 'deposit' }), null, 'main')).toBe(true);
+        expect(canContribute(fund({ accountId: null }), null, null)).toBe(true); // счета не пришли — без счёта не «основная»
     });
 
-    it('нет: взносы уже стоят, достигнута, вне плана, кредит, НЗ, без суммы', () => {
-        expect(canContribute(fund({}), { monthly: 1, day: 1, next: '2026-12-25', onIncomeDay: false })).toBe(false);
-        expect(canContribute(fund({ status: 'REACHED' }), null)).toBe(false);
-        expect(canContribute(fund({ wishlistStatus: 'DISMISSED' }), null)).toBe(false);
-        expect(canContribute(fund({ purchaseType: 'CREDIT' }), null)).toBe(false);
-        expect(canContribute(fund({ reserve: true }), null)).toBe(false);
-        expect(canContribute(fund({ targetAmount: null }), null)).toBe(false);
-        expect(canContribute(fund({ targetAmount: 0 }), null)).toBe(false);
+    it('нет: взносы уже стоят, достигнута, вне плана, кредит, НЗ, без суммы, на основной карте', () => {
+        expect(canContribute(fund({}), { monthly: 1, day: 1, next: '2026-12-25', onIncomeDay: false }, 'main')).toBe(false);
+        expect(canContribute(fund({ status: 'REACHED' }), null, 'main')).toBe(false);
+        expect(canContribute(fund({ wishlistStatus: 'DISMISSED' }), null, 'main')).toBe(false);
+        expect(canContribute(fund({ purchaseType: 'CREDIT' }), null, 'main')).toBe(false);
+        expect(canContribute(fund({ reserve: true }), null, 'main')).toBe(false);
+        expect(canContribute(fund({ targetAmount: null }), null, 'main')).toBe(false);
+        expect(canContribute(fund({ targetAmount: 0 }), null, 'main')).toBe(false);
+        expect(canContribute(fund({ accountId: 'main' }), null, 'main')).toBe(false); // бэк ответил бы 400
     });
 });
 
@@ -198,6 +202,7 @@ describe('строка о «Свободно» у новой цели (срез 
 
     it('взносов нет — строки нет', () => {
         expect(sp(freeLine(c({ count: 0, first: null }), '2026-11-25', '2026-12-25'))).toBeNull();
+        expect(sp(freeLine(c({ count: 0 }), '2026-11-25', '2026-12-25'))).toBeNull();
     });
 });
 
@@ -218,6 +223,8 @@ describe('подсказка «Целей» у нового человека (с
 
     it('нехватка — подсказки нет: откладывать не из чего', () => {
         expect(sp(emptyHint(p(-1_600)))).toBeNull();
+        // до дохода плюс, а дальше провал — откладывать тоже не из чего
+        expect(sp(emptyHint({ ...p(17_000), minPoint: { balance: -500 } } as PocketResponse))).toBeNull();
         expect(sp(emptyHint(null))).toBeNull();
     });
 });

@@ -70,7 +70,7 @@ describe('карточка НЗ — первой в «Целях» (п. 19; S4-G
 
 describe('цель на своём счёте (п. 20; S4-G1)', () => {
     it('где лежит и когда обновлён; «Отложить» и «Обновить остаток»; прежнего запрета перевода нет', () => {
-        const t = text(renderToStaticMarkup(<FundCard fund={otpuskSav} account={sav} plan={null} onTransfer={noop} onSave={noop} onEdit={noop} onContribute={noop} />));
+        const t = text(renderToStaticMarkup(<FundCard fund={otpuskSav} account={sav} plan={null} mainId="main" onTransfer={noop} onSave={noop} onEdit={noop} onContribute={noop} />));
         expect(t).toContain('лежит на «Накопительный» · обновлён 1 нояб.');
         expect(t).toContain('Отложить');
         expect(t).toContain('Обновить остаток');
@@ -79,13 +79,13 @@ describe('цель на своём счёте (п. 20; S4-G1)', () => {
 
     it('цель достигнута — «Отложить» нет, остаток обновить можно', () => {
         const t = text(renderToStaticMarkup(
-            <FundCard fund={{ ...otpuskSav, status: 'REACHED' }} account={sav} plan={null} onTransfer={noop} onSave={noop} onEdit={noop} onContribute={noop} />));
+            <FundCard fund={{ ...otpuskSav, status: 'REACHED' }} account={sav} plan={null} mainId="main" onTransfer={noop} onSave={noop} onEdit={noop} onContribute={noop} />));
         expect(t).not.toContain('Отложить');
         expect(t).toContain('Обновить остаток');
     });
 
     it('цель без счёта: «Отложить» — лист суммы, «Обновить остаток» нет; лежит на основной карте', () => {
-        const t = text(renderToStaticMarkup(<FundCard fund={fund({})} account={undefined} plan={null} onTransfer={noop} onSave={noop} onEdit={noop} onContribute={noop} />));
+        const t = text(renderToStaticMarkup(<FundCard fund={fund({})} account={undefined} plan={null} mainId="main" onTransfer={noop} onSave={noop} onEdit={noop} onContribute={noop} />));
         expect(t).toContain('Отложить');
         expect(t).toContain('лежит на основной карте');
         expect(t).not.toContain('Обновить остаток');
@@ -210,7 +210,7 @@ describe('лист НЗ (п. 19; S4-G2) — оба «Где лежит»', () =>
 // ── Срез 6 «Цели» (пп. 6–9; S6-G1, S6-G2, S6-G3, S6-X1) ─────────────────────────────────────────────
 
 const card = (f: TargetFund, plan: Parameters<typeof FundCard>[0]['plan']) => renderToStaticMarkup(
-    <FundCard fund={f} account={sav} plan={plan} onTransfer={noop} onSave={noop} onEdit={noop} onContribute={noop} />);
+    <FundCard fund={f} account={sav} plan={plan} mainId="main" onTransfer={noop} onSave={noop} onEdit={noop} onContribute={noop} />);
 const goal = fund({ accountId: 'sav', currentBalance: 16_000, targetDate: '2027-07-01' });
 
 describe('карточка цели (срез 6, Ц11–Ц18; S6-G1)', () => {
@@ -231,8 +231,13 @@ describe('карточка цели (срез 6, Ц11–Ц18; S6-G1)', () => {
 
     it('без взносов: «взносов в плане нет · в нынешнем темпе — к …» и «Поставить взносы»', () => {
         const t = text(card({ ...goal, estimatedCompletionDate: '2028-03-01' }, null));
-        expect(t).toContain('взносов в плане нет · в нынешнем темпе — к марту 2028');
+        expect(t).toContain('до 1 июля · взносов в плане нет · в нынешнем темпе — к марту 2028');
         expect(t).toContain('Поставить взносы');
+    });
+
+    it('на основной карте — «Поставить взносы» нет: бэк туда переводов не ставит', () => {
+        expect(text(card({ ...goal, accountId: 'main' }, null))).not.toContain('Поставить взносы');
+        expect(read('./Funds.tsx')).toContain('mainId={accounts.find(a => a.isDefault)?.id ?? null}');
     });
 
     it('журнал не прочитан — о взносах карточка молчит', () => {
@@ -256,15 +261,21 @@ describe('карточка цели (срез 6, Ц11–Ц18; S6-G1)', () => {
         expect(t).not.toContain('Отложить');
     });
 
-    it('без суммы цели — одна сумма, без полосы и без строки о взносах', () => {
+    it('без суммы цели — одна сумма, без полосы и без строки о взносах; срок виден', () => {
         const html = card({ ...goal, targetAmount: null }, null);
         expect(html).not.toContain('style="width:');
         expect(text(html)).not.toContain(' из ');
         expect(text(html)).not.toContain('взнос');
+        expect(text(html)).toContain('до 1 июля');
     });
 
-    it('«Поставить взносы» у цели без срока открывает правку — там срок; со сроком — лист взносов', () => {
-        expect(read('./Funds.tsx')).toContain('onContribute={f => (f.targetDate ? setContributeFund(f) : setEditFund(f))}');
+    it('«Поставить взносы» у цели без срока открывает правку с включёнными взносами; со сроком — лист взносов', () => {
+        expect(read('./Funds.tsx'))
+            .toContain('onContribute={f => (f.targetDate ? setContributeFund(f) : setEdit({ fund: f, contributions: true }))}');
+        // Вписал срок и сохранил — взносы встали: выключатель включён с открытия, уходит contributions: true.
+        const html = renderToStaticMarkup(<EditFundModal fund={goal} plan={null} startContributions accounts={[main, sav]}
+            funds={[goal]} onClose={noop} onSuccess={noop} />);
+        expect(html).toMatch(/role="switch"[^>]*checked/);
     });
 });
 
@@ -316,13 +327,13 @@ describe('лист новой цели (срез 6, п. 7; S6-G2)', () => {
     it('строка взносов — с бэка, строка о «Свободно» — по ней и по концам «до дохода» и «2-й доход»', () => {
         const page = read('./Funds.tsx');
         expect(page).toContain('const preview = usePreview(contributions ? { amount: amount!, targetDate, accountId: placeId } : null);');
-        expect(page).toContain('const free = contributions && preview && ends.next ? freeLine(preview, ends.next, ends.second) : null;');
+        expect(page).toContain("const free = contributions && preview && preview !== 'failed' && ends.next ? freeLine(preview, ends.next, ends.second) : null;");
         expect(page).toContain("fetchPocket('SECOND_INCOME')");
         expect(page).toMatch(/createFund\(\{[\s\S]{0,300}contributions,\s*\}\)/);
     });
 
     it('ответ на прошлые сумму и срок не применяется', () => {
-        expect(read('./Funds.tsx')).toContain('previewContributions(q).then(r => { if (seq.current === n) setC(r); })');
+        expect(read('./Funds.tsx')).toContain('.then(r => { if (seq.current === n) setC(r); })');
     });
 });
 
@@ -346,6 +357,18 @@ describe('правка цели (срез 6, п. 8; Ц19, Ц20)', () => {
 
     it('без срока — выключатель не нажимается: «Без срока взносы не посчитать.»', () => {
         expect(edit({ ...goal, targetDate: null })).toContain('Без срока взносы не посчитать.');
+    });
+
+    it('на основной карте — выключатель не нажимается: бэк взносы туда не ставит', () => {
+        expect(edit({ ...goal, accountId: 'main' })).toContain('На основной карте взносы не ставятся');
+        expect(edit(goal)).not.toContain('На основной карте взносы не ставятся');
+    });
+
+    it('журнал не прочитан — выключателя нет: не врать «взносов нет», когда они, может, стоят', () => {
+        expect(text(renderToStaticMarkup(<EditFundModal fund={goal} plan={undefined} accounts={[main, sav]} funds={[goal]}
+            onClose={noop} onSuccess={noop} />))).not.toContain('Ставить взносы в план');
+        const html = renderToStaticMarkup(<EditFundModal fund={goal} plan={null} accounts={[main, sav]} funds={[goal]} onClose={noop} onSuccess={noop} />);
+        expect(html).not.toMatch(/role="switch"[^>]*checked/);
     });
 
     it('не трогали выключатель — null: взносы вперёд пересчитывает бэк; выключили — false', () => {
@@ -389,8 +412,14 @@ describe('правка цели: строка взносов не расходи
         expect(t).not.toContain('Считаю взносы');
     });
 
-    it('пересчёт с бэка — только когда сумма или срок другие или взносов не было', () => {
-        expect(read('./Funds.tsx')).toContain('const preview = usePreview(contributions && !standing ? { amount: amount!, targetDate, fundId: fund.id } : null);');
+    it('пересчёт с бэка — только когда сумма, срок или счёт другие или взносов не было; сменили счёт — по новому', () => {
+        const page = read('./Funds.tsx');
+        expect(page).toContain("targetDate === (fund.targetDate ?? '') && !accountChanged");
+        expect(page).toContain('? accountChanged ? { amount: amount!, targetDate, accountId: accountId || null } : { amount: amount!, targetDate, fundId: fund.id }');
+    });
+
+    it('предпросмотр не посчитался — так и говорит, а не «Считаю взносы…» навсегда', () => {
+        expect(read('./Funds.tsx')).toContain(".catch(() => { if (seq.current === n) setC('failed'); });");
     });
 
     it('выбор счёта: без своего счёта — «Без своего счёта», не путается с «Основная карта»', () => {

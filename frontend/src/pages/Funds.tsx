@@ -26,7 +26,7 @@ import type { Account, FinancialEvent, FundMoney, FundsOverview, HintsSettings, 
 import { CreditCard, Pencil, PiggyBank, Plus, Repeat, Trash2, X } from 'lucide-react';
 import { fundTarget } from '../lib/fundTarget';
 import {
-    canContribute, contributionsOf, emptyHint, freeLine, goalOrder, outOfPlanNote, planLines, previewLine, termDate,
+    canContribute, contributionsOf, emptyHint, freeLine, goalOrder, onMain, outOfPlanNote, planLines, previewLine, termDate,
     type GoalContributions, type GoalPlan,
 } from '../lib/fundPlan';
 import { AttemptKeys } from '../lib/attemptKey';
@@ -156,7 +156,7 @@ function ContributionsToggle({ on, onChange, can, why, preview, standing = null,
     can: boolean;
     /** Почему нельзя: «Без срока взносы не посчитать». */
     why: string | null;
-    preview: GoalContributions | null;
+    preview: Preview;
     /** Взносы, что уже стоят и не меняются, — строкой карточки вместо пересчёта. */
     standing?: string | null;
     name: string;
@@ -175,7 +175,7 @@ function ContributionsToggle({ on, onChange, can, why, preview, standing = null,
             {active && (
                 <>
                     <span className="text-sf-note leading-[1.45]">
-                        {standing ?? (preview ? previewLine(preview) : 'Считаю взносы…')}
+                        {standing ?? previewText(preview)}
                     </span>
                     <span className="text-sf-label leading-[1.4] text-sf-muted">
                         {`В журнале — строкой «${name.trim() || 'цель'}» с «Оплачено», как любой платёж.`}
@@ -190,12 +190,18 @@ function ContributionsToggle({ on, onChange, can, why, preview, standing = null,
 const whyNoContributions = (amount: number | null, date: string): string | null =>
     !date ? 'Без срока взносы не посчитать.' : amount == null || amount <= 0 ? 'Без суммы взносы не посчитать.' : null;
 
+/** Строка взносов: посчитана, считается (`null`) или не посчиталась. */
+type Preview = GoalContributions | null | 'failed';
+
+const previewText = (p: Preview) =>
+    p === 'failed' ? 'Не получилось посчитать взносы. Закрой лист и открой ещё раз.' : p ? previewLine(p) : 'Считаю взносы…';
+
 /**
  * Строка взносов с бэка (п. 1): лист сам не считает. Ответ на прошлые сумму и срок не применяется — только последний.
  * `null` в запросе — строки нет.
  */
-function usePreview(q: { amount: number; targetDate: string; accountId?: string | null; fundId?: string } | null): GoalContributions | null {
-    const [c, setC] = useState<GoalContributions | null>(null);
+function usePreview(q: { amount: number; targetDate: string; accountId?: string | null; fundId?: string } | null): Preview {
+    const [c, setC] = useState<Preview>(null);
     const seq = useRef(0);
     const key = q ? `${q.amount}|${q.targetDate}|${q.accountId ?? ''}|${q.fundId ?? ''}` : '';
     useEffect(() => {
@@ -203,7 +209,9 @@ function usePreview(q: { amount: number; targetDate: string; accountId?: string 
         setC(null);
         if (!q) return;
         const t = setTimeout(() => {
-            previewContributions(q).then(r => { if (seq.current === n) setC(r); }).catch(() => {});
+            previewContributions(q)
+                .then(r => { if (seq.current === n) setC(r); })
+                .catch(() => { if (seq.current === n) setC('failed'); });
         }, 300);
         return () => clearTimeout(t);
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -253,7 +261,7 @@ export function CreateFundModal({ accounts, funds, onClose, onSuccess, onAccount
     const contributions = contrib && why == null;
     const placeId = where === 'account' ? accountId || null : null;
     const preview = usePreview(contributions ? { amount: amount!, targetDate, accountId: placeId } : null);
-    const free = contributions && preview && ends.next ? freeLine(preview, ends.next, ends.second) : null;
+    const free = contributions && preview && preview !== 'failed' && ends.next ? freeLine(preview, ends.next, ends.second) : null;
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -410,11 +418,11 @@ export function ContributeSheet({ fund, onClose, onSuccess }: { fund: TargetFund
         <FormSheet label="Поставить взносы" onClose={onClose}>
             <SheetHead title="Поставить взносы" sub={`${fund.name} · ${fmtNum(fund.currentBalance)} из ${fmtNum(Number(fund.targetAmount))} ₽ до ${fmtDayMonth(fund.targetDate!)}`} />
             <div className="flex flex-col gap-1.5 rounded-sf-plate bg-sf-accent-soft px-3.5 py-3">
-                <span className="text-sf-note leading-[1.45]">{preview ? previewLine(preview) : 'Считаю взносы…'}</span>
+                <span className="text-sf-note leading-[1.45]">{previewText(preview)}</span>
                 <span className="text-sf-label leading-[1.4] text-sf-muted">{`В журнале — строкой «${fund.name}» с «Оплачено», как любой платёж.`}</span>
             </div>
             {error && <p className="px-1 text-sf-note text-sf-error">{error}</p>}
-            <Button disabled={busy || !preview || preview.count === 0} onClick={put}>{busy ? 'Ставим…' : 'Поставить взносы'}</Button>
+            <Button disabled={busy || !preview || preview === 'failed' || preview.count === 0} onClick={put}>{busy ? 'Ставим…' : 'Поставить взносы'}</Button>
         </FormSheet>
     );
 }
@@ -425,10 +433,12 @@ export function ContributeSheet({ fund, onClose, onSuccess }: { fund: TargetFund
  * Лист правки (срез 6, п. 8; Ц19, Ц20): как был и «Ставить взносы в план». Сменили сумму или срок — взносы вперёд
  * пересчитывает бэк; выключили — снимает. Тип и ставка — только у кредитов, заведённых раньше (решение 78).
  */
-export function EditFundModal({ fund, plan, accounts, funds, onClose, onSuccess }: {
+export function EditFundModal({ fund, plan, startContributions = false, accounts, funds, onClose, onSuccess }: {
     fund: TargetFund;
-    /** Взносы, что стоят у цели; null — нет. */
-    plan: GoalPlan | null;
+    /** Взносы, что стоят у цели; null — нет; undefined — журнал не прочитан, выключателя нет: не врать «взносов нет». */
+    plan: GoalPlan | null | undefined;
+    /** Открыт «Поставить взносы» у цели без срока: выключатель включён, сохранение со сроком их поставит. */
+    startContributions?: boolean;
     accounts: Account[];
     funds: TargetFund[];
     onClose: () => void;
@@ -442,7 +452,7 @@ export function EditFundModal({ fund, plan, accounts, funds, onClose, onSuccess 
     const [creditRate, setCreditRate] = useState(fund.creditRate != null ? String(fund.creditRate) : '');
     const [creditTermMonths, setCreditTermMonths] = useState(fund.creditTermMonths != null ? String(fund.creditTermMonths) : '');
     const [accountId, setAccountId] = useState(fund.accountId ?? '');
-    const [contrib, setContrib] = useState(plan != null);
+    const [contrib, setContrib] = useState(plan != null || startContributions);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
     /** Сервер отказал удалить цель с деньгами — спрашиваем, что с ними (ANO-198). */
@@ -451,15 +461,23 @@ export function EditFundModal({ fund, plan, accounts, funds, onClose, onSuccess 
 
     const amount = amountValue(target);
     /** Взносы — у цели в плане: не кредит, не «Примерить покупку» в обсуждении. */
-    const plannable = purchaseType !== 'CREDIT' && !outOfPlanNote(fund);
-    const why = whyNoContributions(amount, targetDate);
+    const plannable = purchaseType !== 'CREDIT' && !outOfPlanNote(fund) && plan !== undefined;
+    // На основной карте бэк взносов не ставит (`canSchedule`) — выключатель не обещает того, чего не будет.
+    const why = onMain(accountId, accounts.find(a => a.isDefault)?.id ?? null)
+        ? 'На основной карте взносы не ставятся: перевод с карты на неё же ничего не отложит.'
+        : whyNoContributions(amount, targetDate);
     const contributions = plannable && contrib && why == null;
-    // Сумму и срок не трогали, взносы стоят — бэк их не пересчитает (п. 8): строка — как на карточке, а не пересчёт по
+    // Взносы считаются из суммы, срока и счёта (`goalChangedIn` бэка).
+    const accountChanged = accountId !== (fund.accountId ?? '');
+    // Ничего из этого не трогали, взносы стоят — бэк их не пересчитает (п. 8): строка — как на карточке, а не пересчёт по
     // нынешнему остатку, который разошёлся бы с ней (стенд 05.12).
-    const accent = plan && contributions && amount === fund.targetAmount && targetDate === (fund.targetDate ?? '')
+    const accent = plan && contributions && amount === fund.targetAmount && targetDate === (fund.targetDate ?? '') && !accountChanged
         ? planLines(fund, plan).accent : null;
     const standing = accent ? `${accent.charAt(0).toUpperCase()}${accent.slice(1)}.` : null;
-    const preview = usePreview(contributions && !standing ? { amount: amount!, targetDate, fundId: fund.id } : null);
+    // Сменили счёт — накопленное считается по новому: предпросмотр с ним, а не с целью (у неё счёт прежний).
+    const preview = usePreview(contributions && !standing
+        ? accountChanged ? { amount: amount!, targetDate, accountId: accountId || null } : { amount: amount!, targetDate, fundId: fund.id }
+        : null);
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -665,11 +683,13 @@ export function ReserveCard({ nz, account, onSheet, onSave }: {
  *
  * @param plan взносы цели; null — нет; undefined — журнал ещё не прочитан, о взносах карточка молчит
  */
-export function FundCard({ fund, account, plan, onTransfer, onSave, onEdit, onContribute }: {
+export function FundCard({ fund, account, plan, mainId, onTransfer, onSave, onEdit, onContribute }: {
     fund: TargetFund;
     /** Счёт, если цель лежит на нём; нет — деньги на основной карте (ANO-9 §3.3). */
     account: Account | undefined;
     plan: GoalPlan | null | undefined;
+    /** Основная карта: цели на ней взносы не ставятся. */
+    mainId: string | null;
     /** «Отложить» в цель без своего счёта — лист суммы. */
     onTransfer: (f: TargetFund) => void;
     /** «Отложить» в цель на своём счёте — форма «+» с этой целью (S4-G4). */
@@ -712,7 +732,7 @@ export function FundCard({ fund, account, plan, onTransfer, onSave, onEdit, onCo
                     <Button size="s" onClick={() => (fund.accountId ? onSave(fund) : onTransfer(fund))}>Отложить</Button>
                 )}
                 {fund.accountId && <Button variant="soft" size="s" onClick={openUpdateBalances}>Обновить остаток</Button>}
-                {plan !== undefined && canContribute(fund, plan) && (
+                {plan !== undefined && canContribute(fund, plan, mainId) && (
                     <Button variant="soft" size="s" onClick={() => onContribute(fund)}>Поставить взносы</Button>
                 )}
             </div>
@@ -771,7 +791,8 @@ export default function Funds({ refreshSignal }: { refreshSignal?: number }) {
     const [loadFailed, setLoadFailed] = useState(false);
     const [showCreate, setShowCreate] = useState(false);
     const [transferFund, setTransferFund] = useState<TargetFund | null>(null);
-    const [editFund, setEditFund] = useState<TargetFund | null>(null);
+    /** Правка; `contributions` — открыта из «Поставить взносы» у цели без срока. */
+    const [edit, setEdit] = useState<{ fund: TargetFund; contributions: boolean } | null>(null);
     const [contributeFund, setContributeFund] = useState<TargetFund | null>(null);
     /** «Свободно»: строка и вопрос «Отложить», подсказка нового человека. */
     const [pocket, setPocket] = useState<PocketResponse | null>(null);
@@ -843,10 +864,11 @@ export default function Funds({ refreshSignal }: { refreshSignal?: number }) {
                             fund={fund}
                             account={accounts.find(a => a.id === fund.accountId)}
                             plan={planOf(fund)}
+                            mainId={accounts.find(a => a.isDefault)?.id ?? null}
                             onTransfer={setTransferFund}
                             onSave={setSaveTo}
-                            onEdit={setEditFund}
-                            onContribute={f => (f.targetDate ? setContributeFund(f) : setEditFund(f))}
+                            onEdit={f => setEdit({ fund: f, contributions: false })}
+                            onContribute={f => (f.targetDate ? setContributeFund(f) : setEdit({ fund: f, contributions: true }))}
                         />
                     ))}
                 </div>
@@ -887,15 +909,16 @@ export default function Funds({ refreshSignal }: { refreshSignal?: number }) {
                     onSuccess={() => { setContributeFund(null); load(); }} />
             )}
 
-            {editFund && (
+            {edit && (
                 <EditFundModal
-                    fund={editFund}
-                    plan={planOf(editFund) ?? null}
+                    fund={edit.fund}
+                    plan={planOf(edit.fund)}
+                    startContributions={edit.contributions}
                     accounts={accounts}
                     funds={data.funds}
-                    onClose={() => setEditFund(null)}
+                    onClose={() => setEdit(null)}
                     // ANO-198: удаление с «Вернуть в свободные» двигает свободные деньги, а правка суммы и срока — взносы.
-                    onSuccess={() => { setEditFund(null); load(); }}
+                    onSuccess={() => { setEdit(null); load(); }}
                 />
             )}
         </>

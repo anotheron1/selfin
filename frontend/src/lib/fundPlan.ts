@@ -83,16 +83,26 @@ export function planLines(fund: TargetFund, plan: GoalPlan | null): { accent: st
             note: `следующий взнос — ${fmtDayShort(plan.next)}${plan.onIncomeDay ? ', в день зарплаты' : ''}; стоит в плане`,
         };
     }
-    if (!hasTarget(fund)) return { accent: null, note: null };
-    return {
-        accent: null,
-        note: `взносов в плане нет${fund.estimatedCompletionDate ? ` · ${paceLine(fund.estimatedCompletionDate)}` : ''}`,
-    };
+    // Срок старая карточка писала всегда («Срок: …»): без взносов он здесь, у цели без суммы — один он.
+    const parts = [
+        fund.targetDate ? `до ${fmtDayMonth(fund.targetDate)}` : null,
+        hasTarget(fund) ? 'взносов в плане нет' : null,
+        hasTarget(fund) && fund.estimatedCompletionDate ? paceLine(fund.estimatedCompletionDate) : null,
+    ].filter(Boolean);
+    return { accent: null, note: parts.length ? parts.join(' · ') : null };
 }
 
-/** «Поставить взносы» у карточки (п. 2): цель в плане, с суммой, не кредит, взносов нет. Без срока — правка спросит его. */
-export const canContribute = (fund: TargetFund, plan: GoalPlan | null): boolean =>
-    !plan && !fund.reserve && fund.status !== 'REACHED' && !outOfPlanNote(fund) && fund.purchaseType !== 'CREDIT' && hasTarget(fund);
+/**
+ * «Поставить взносы» у карточки (п. 2): цель в плане, с суммой, не кредит, взносов нет, не на основной карте — туда бэк
+ * переводов не ставит (`GoalContributionService.canSchedule`). Без срока — правка спросит его.
+ */
+export const canContribute = (fund: TargetFund, plan: GoalPlan | null, mainId: string | null): boolean =>
+    !plan && !fund.reserve && fund.status !== 'REACHED' && !outOfPlanNote(fund) && fund.purchaseType !== 'CREDIT'
+    && hasTarget(fund) && !onMain(fund.accountId, mainId);
+
+/** Цель на основной карте: взносов у неё нет — переводам некуда уходить. */
+export const onMain = (accountId: string | null | undefined, mainId: string | null): boolean =>
+    !!accountId && accountId === mainId;
 
 /** Ответ ручки `GET /funds/contributions/preview` — те же числа, что запишут взносы (`SandboxLayout.GoalContributions`). */
 export interface GoalContributions {

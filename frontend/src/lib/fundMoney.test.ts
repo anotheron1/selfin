@@ -73,7 +73,7 @@ describe('«Цели» спрашивают, что с деньгами (ANO-198
         // Найдено на стенде 29.09: «Вернуть в свободные» прошло, а карточка наверху «Целей» осталась
         // на «не хватит 193 412 ₽» — лист перечитывал только копилки. Так же после «Пополнить».
         // Срез 6: карточки «Свободно» на «Целях» нет — load() перечитывает и /pocket страницы (строка «Отложить»).
-        expect(read(PAGE)).toMatch(/<EditFundModal[\s\S]*?onSuccess=\{\(\) => \{ setEditFund\(null\); load\(\); \}\}/);
+        expect(read(PAGE)).toMatch(/<EditFundModal[\s\S]*?onSuccess=\{\(\) => \{ setEdit\(null\); load\(\); \}\}/);
         expect(read(PAGE)).toMatch(/const load = useCallback\(\(\) => \{\s*setLoadFailed\(false\);\s*fetchPocket\(\)\.then\(setPocket\)/);
     });
 
