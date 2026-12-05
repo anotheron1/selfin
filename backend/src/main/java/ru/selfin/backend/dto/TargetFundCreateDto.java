@@ -32,7 +32,7 @@ public record TargetFundCreateDto(
                 Integer priority,
                 LocalDate targetDate,
                 FundPurchaseType purchaseType,
-                @DecimalMin("0.01") @DecimalMax("99.99") BigDecimal creditRate,
+                @DecimalMin("0") @DecimalMax("99.99") BigDecimal creditRate,
                 @Min(1) @Max(360) Integer creditTermMonths,
                 UUID accountId,
                 Boolean contributions) {

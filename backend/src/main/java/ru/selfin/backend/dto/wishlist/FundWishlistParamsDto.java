@@ -29,6 +29,6 @@ import java.time.LocalDate;
 public record FundWishlistParamsDto(
         @NotNull @PositiveOrZero BigDecimal targetAmount,
         LocalDate targetDate,
-        @DecimalMin("0.01") @DecimalMax("99.99") BigDecimal creditRate,
+        @DecimalMin("0") @DecimalMax("99.99") BigDecimal creditRate,
         @Min(1) @Max(360) Integer creditTermMonths) {
 }

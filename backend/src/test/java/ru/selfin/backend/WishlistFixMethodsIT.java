@@ -199,4 +199,92 @@ class WishlistFixMethodsIT {
         assertThat(jdbc.queryForObject("SELECT count(*) FROM target_funds", Integer.class)).isZero();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM recurring_rule", Integer.class)).isZero();
     }
+
+    private String fund(String json) throws Exception {
+        String body = mvc.perform(post("/api/v1/funds").contentType(MediaType.APPLICATION_JSON).content(json))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        return om.readTree(body).get("id").asText();
+    }
+
+    private static BigDecimal total(List<Map<String, Object>> rows) {
+        return rows.stream().map(r -> (BigDecimal) r.get("amount")).reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
+
+    @Test
+    @DisplayName("ревью PR 2: кредит с графиком → «копить»: платежей нет, взносы на всю сумму")
+    void creditFund_toSave_dropsPayments() throws Exception {
+        String id = fund("""
+                {"name":"Машина","targetAmount":30000,"targetDate":"%s","purchaseType":"CREDIT",
+                 "creditRate":12,"creditTermMonths":12}""".formatted(purchase));
+        fix(id, """
+                {"sourceKind":"CREDIT","amount":30000,"date":"%s","stretchMonths":0}""".formatted(purchase))
+                .andExpect(status().isOk());
+        assertThat(rows(id, "EXPENSE")).as("предусловие: график стоит").hasSize(12);
+        LocalDate target = today.plusMonths(6).withDayOfMonth(1);
+
+        fix(id, """
+                {"sourceKind":"CREDIT","amount":30000,"date":"%s","method":"SAVE"}""".formatted(target))
+                .andExpect(status().isOk());
+
+        assertThat(rows(id, "EXPENSE")).isEmpty();
+        assertThat(total(rows(id, "FUND_TRANSFER"))).isEqualByComparingTo("30000");
+        assertThat(jdbc.queryForObject("SELECT purchase_type FROM target_funds WHERE id = ?::uuid", String.class, id))
+                .isEqualTo("SAVINGS");
+    }
+
+    @Test
+    @DisplayName("ревью PR 2: цель со взносами → «частями» 0 %: переводов нет, 12 платежей по 2 500; правка на «Целях» — не 400")
+    void goalWithContributions_toParts() throws Exception {
+        String id = fund("""
+                {"name":"Отпуск","targetAmount":30000,"targetDate":"%s","contributions":true}"""
+                .formatted(today.plusMonths(6).withDayOfMonth(1)));
+        assertThat(rows(id, "FUND_TRANSFER")).as("предусловие: взносы стоят").isNotEmpty();
+
+        fix(id, """
+                {"sourceKind":"SAVINGS","amount":30000,"date":"%s","method":"PARTS","creditRate":0,"creditTermMonths":12}"""
+                .formatted(purchase))
+                .andExpect(status().isOk());
+
+        assertThat(rows(id, "FUND_TRANSFER")).isEmpty();
+        assertThat(rows(id, "EXPENSE")).hasSize(12)
+                .allSatisfy(p -> assertThat((BigDecimal) p.get("amount")).isEqualByComparingTo("2500"));
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put("/api/v1/funds/" + id)
+                        .contentType(MediaType.APPLICATION_JSON).content("""
+                                {"name":"Отпуск у моря","targetAmount":30000,"targetDate":"%s","purchaseType":"CREDIT",
+                                 "creditRate":0,"creditTermMonths":12}""".formatted(purchase)))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    @DisplayName("ревью PR 2: «Вернуть в обсуждение» с удалением после «частями» — копилки и платежей нет")
+    void parts_thenBackToDiscussion_dropsAll() throws Exception {
+        String id = wish();
+        fix(id, """
+                {"sourceKind":"WISHLIST","amount":30000,"date":"%s","method":"PARTS","creditRate":18,"creditTermMonths":12}"""
+                .formatted(purchase))
+                .andExpect(status().isOk());
+        String fund = (String) event(id).get("fund");
+
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch(
+                                "/api/v1/events/" + id + "/wishlist-status")
+                        .contentType(MediaType.APPLICATION_JSON).content("""
+                                {"status":"OPEN","deleteArtifact":true}"""))
+                .andExpect(status().is2xxSuccessful());
+
+        assertThat(rows(fund, "EXPENSE")).isEmpty();
+        assertThat(jdbc.queryForObject("SELECT is_deleted FROM target_funds WHERE id = ?::uuid", Boolean.class, fund)).isTrue();
+        assertThat(event(id).get("wishlist_status")).isEqualTo("OPEN");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"100, 12", "18, 0", "18, 361"})
+    @DisplayName("частями: ставка выше 99,99 или срок вне 1–360 — 400")
+    void parts_bounds_400(String rate, String term) throws Exception {
+        String id = wish();
+
+        fix(id, """
+                {"sourceKind":"WISHLIST","amount":30000,"date":"%s","method":"PARTS","creditRate":%s,"creditTermMonths":%s}"""
+                .formatted(purchase, rate, term))
+                .andExpect(status().isBadRequest());
+    }
 }

@@ -119,7 +119,8 @@ public class WishlistConversionService {
     /** Тестовый вход с явным «сегодня»: раскладка взносов календарно-зависима. */
     @Transactional
     ConvertWishlistResponseDto applyAndFix(UUID itemId, SandboxFixRequestDto req, LocalDate today) {
-        int stretch = req.stretchOrZero();
+        // Растяжка задаёт срок только у «копить»; «разом» и «частями» берут дату покупки из поля даты.
+        int stretch = req.method() == Method.ONCE || req.method() == Method.PARTS ? 0 : req.stretchOrZero();
         if (stretch > MAX_STRETCH_MONTHS) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "stretchMonths must not exceed " + MAX_STRETCH_MONTHS + ": " + stretch);
@@ -128,8 +129,6 @@ public class WishlistConversionService {
         if (req.method() == Method.PARTS && (req.creditRate() == null || req.creditTermMonths() == null)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "для «частями» нужны ставка и срок");
         }
-        // Растяжка задаёт срок только у «копить»; «разом» и «частями» берут дату покупки из поля даты.
-        if (req.method() == Method.ONCE || req.method() == Method.PARTS) stretch = 0;
         return switch (req.sourceKind()) {
             case "WISHLIST" -> fixWishlistEvent(itemId, req, stretch, today);
             case "SAVINGS", "CREDIT" -> fixFund(itemId, req, stretch, today);
@@ -194,8 +193,10 @@ public class WishlistConversionService {
         // у копилки на счёте собственное поле навсегда нулевое (перевод в неё запрещён),
         // и цель усыхала бы на остаток счёта при каждой фиксации — 1 000 000 → 700 000 →
         // 400 000. Найдено ревью чанка 3.
+        // Срез 6 (ревью PR 2): у «частями» сумма копилки-кредита — сумма кредита, график считается от неё. Это остаток,
+        // что на экране: накопленное — первый взнос, оно остаётся в копилке, а платёж не растёт на него.
         BigDecimal balance = accountBalanceService.fundBalanceAt(src, today);
-        src.setTargetAmount(req.amount().add(balance));
+        src.setTargetAmount(req.method() == Method.PARTS ? req.amount() : req.amount().add(balance));
 
         // Решение Кирилла 2026-07-31: у копилки ползунок главнее поля даты. Резерв §6 всегда
         // размазывает остаток ровно до targetDate, поэтому «растянуть на меньше» иначе
@@ -241,7 +242,7 @@ public class WishlistConversionService {
     private static LocalDate requireFutureDate(LocalDate date, LocalDate today) {
         if (date == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "date is required when stretchMonths is not set");
+                    "date is required: a decision is written from tomorrow");
         }
         if (!date.isAfter(today)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,

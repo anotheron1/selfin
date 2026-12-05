@@ -554,6 +554,8 @@ class WishlistConversionServiceTest {
         assertThat(resp.convertedTo().kind()).isEqualTo("FUND");
         assertThat(src.getConvertedToFundId()).isNotNull();
         assertThat(src.getWishlistStatus()).isEqualTo(WishlistStatus.FIXED);
+        // Без способа — как до среза 6: растянутая хотелка взносов планом не ставит.
+        verifyNoInteractions(contributions);
     }
 
     @Test
@@ -974,5 +976,36 @@ class WishlistConversionServiceTest {
         assertThat(src.getCreditTermMonths()).isEqualTo(12);
         assertThat(scheduledPayment()).isEqualByComparingTo("2500.00");
         assertThat(resp.recurringRuleId()).isNotNull();
+    }
+
+    @Test
+    @org.junit.jupiter.api.DisplayName("ревью PR 2: частями из копилки с накопленным — кредит на остаток с экрана, накопленное — первый взнос")
+    void fixParts_fundWithSavings_loanIsRemaining() {
+        UUID id = UUID.randomUUID();
+        TargetFund src = openSavings(id, "80000", "20000");
+        when(fundRepo.findById(id)).thenReturn(Optional.of(src));
+        stubFundSave();
+        stubRule();
+
+        service.applyAndFix(id, byMethod("SAVINGS", "60000", PURCHASE, 0, "0", 12,
+                SandboxFixRequestDto.Method.PARTS), TODAY);
+
+        assertThat(src.getTargetAmount()).isEqualByComparingTo("60000");
+        assertThat(scheduledPayment()).isEqualByComparingTo("5000.00");
+    }
+
+    @Test
+    @org.junit.jupiter.api.DisplayName("ревью PR 2: растяжка больше 60 у «частями» не в счёт — не 400")
+    void fixParts_hugeStretchIgnored() {
+        UUID id = UUID.randomUUID();
+        when(eventRepo.findById(id)).thenReturn(Optional.of(openWishlist(id)));
+        stubEventSave();
+        stubFundSave();
+        stubRule();
+
+        var resp = service.applyAndFix(id, byMethod("WISHLIST", "30000", PURCHASE, 61, "18", 12,
+                SandboxFixRequestDto.Method.PARTS), TODAY);
+
+        assertThat(resp.artifactKind()).isEqualTo("FUND_WITH_CREDIT");
     }
 }
