@@ -90,7 +90,8 @@ public class BaselineTimelineBuilder {
         PocketInputAssembler.Assembled core = assembler.build(
                 new PocketScope(PocketScope.Type.DATE, null, horizonEnd.atEndOfMonth()), today);
         List<PocketEngine.Held> held = PocketEngine.held(core.input());
-        Map<YearMonth, CoreMonth> months = coreMonths(PocketEngine.calculate(core.input()), held);
+        PocketResultDto result = PocketEngine.calculate(core.input());
+        Map<YearMonth, CoreMonth> months = coreMonths(result, held);
 
         Fan fan = Fan.of(computeStatsMap());
         // Записи-факты с первого месяца по сегодня — одним запросом: прошлым месяцам и текущему.
@@ -112,7 +113,8 @@ public class BaselineTimelineBuilder {
             all = enrichWithBreakdown(all, facts, months, core.forecastByCategory());
         }
         return new TimelineSnapshot(firstMonth, currentMonth, horizonEnd,
-                PredictionService.HISTORY_WINDOW_MONTHS, fan.enabled(), all, heldByRef(core, held));
+                PredictionService.HISTORY_WINDOW_MONTHS, fan.enabled(), all, heldByRef(core, held),
+                capitalFlow(result, months));
     }
 
     // ── месяцы ядра ─────────────────────────────────────────────────────────
@@ -147,6 +149,29 @@ public class BaselineTimelineBuilder {
             forecastBefore = forecastSoFar;
         }
         return months;
+    }
+
+    /**
+     * Срез 6, ANO-131: на сколько капитал на конец месяца отличается от сегодняшнего — изменение
+     * «на картах» по главной линии от сегодняшнего остатка (до строк дня 0: бронь с прошедшей датой
+     * и сегодняшний план ещё не ушли), кроме переводов в копилки и взносов в цели: эти деньги
+     * остаются своими. Хотелка — план ядра, в изменении она один раз.
+     */
+    private static Map<YearMonth, BigDecimal> capitalFlow(PocketResultDto result, Map<YearMonth, CoreMonth> months) {
+        PocketResultDto.TrajectoryPoint t0 = result.trajectory().get(0);
+        BigDecimal today = t0.balance().add(t0.expense()).subtract(t0.income());
+        BigDecimal kept = BigDecimal.ZERO;
+        Map<YearMonth, BigDecimal> flow = new LinkedHashMap<>();
+        for (Map.Entry<YearMonth, CoreMonth> e : months.entrySet()) {
+            for (PocketEngine.Held h : e.getValue().held()) {
+                if (h.event().type() == EventType.FUND_TRANSFER
+                        || h.event().syntheticKind() == SyntheticKind.SAVINGS_CONTRIBUTION) {
+                    kept = kept.add(h.amount());
+                }
+            }
+            flow.put(e.getKey(), mainLine(e.getValue().end()).subtract(today).add(kept));
+        }
+        return flow;
     }
 
     /** Главная линия — «с обычными тратами»; где прогноз ещё не накоплен, она совпадает с линией по планам. */

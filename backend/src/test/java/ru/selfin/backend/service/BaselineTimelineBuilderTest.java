@@ -277,6 +277,26 @@ class BaselineTimelineBuilderTest {
         assertThat(may.expense()).isEqualByComparingTo("0");
     }
 
+    /**
+     * Срез 6, ANO-131: капитал вперёд движется с деньгами на картах. От сегодняшнего остатка (98 000 — до строк дня 0):
+     * март — бронь 7 000 и обычные траты 3 000; апрель — доход 50 000, ипотека 20 000, обычные траты 4 000, а взнос
+     * 10 000 в цель остаётся капиталом. Числа разводят ветки: без возврата взноса апрель дал бы +6 000, от точки дня 0
+     * (91 000) март дал бы −3 000.
+     */
+    @Test
+    @DisplayName("Срез 6: движение капитала по месяцам — изменение на картах от сегодня, взносы в цели остаются капиталом")
+    void build_capitalFlow_followsCore_contributionsStayCapital() {
+        CoreCase c = new CoreCase();
+        c.stub(TODAY, BigDecimal.valueOf(3_000));
+
+        TimelineSnapshot snap = builder.build(3, false);
+
+        assertThat(snap.capitalFlow().get(MARCH)).isEqualByComparingTo("-10000");
+        assertThat(snap.capitalFlow().get(APRIL)).isEqualByComparingTo("16000");
+        assertThat(snap.capitalFlow().get(MAY)).isEqualByComparingTo("16000");
+        assertThat(snap.capitalFlow().get(YearMonth.of(2026, 6))).isEqualByComparingTo("16000");
+    }
+
     @Test
     @DisplayName("Р1: разбивка — факты и строки ядра; брони и взносы своими строками; прогноз по категориям")
     void build_breakdown_fromFactsAndCoreLines() {
