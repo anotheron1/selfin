@@ -86,8 +86,8 @@ export function capitalPhrase(now: Point, months: Point[], span: Span, forecast:
 /** Строки трат, которые записаны планом, — без прогноза обычных трат. */
 const planned = (p: Point) => (p.breakdown?.expenseItems ?? []).filter(i => !i.isPredicted);
 
-/** Ниже НЗ или нуля — месяц, где не хватает подушки. Ровно НЗ — не ниже. */
-const short = (balance: number, nz: number) => balance < 0 || balance < nz;
+/** Ниже НЗ или нуля — месяц, где не хватает подушки. Ровно НЗ — не ниже. НЗ не бывает меньше нуля: без него nz = 0. */
+const short = (balance: number, nz: number) => balance < nz;
 
 /**
  * «Самый низкий остаток — март, 9 000: ниже НЗ.» и что в нём: самое крупное разовое — оно и роняет месяц; разового
@@ -146,7 +146,7 @@ export function hasForecast(points: Point[]): boolean {
  * и из «уйдёт». Капитал — как пришёл: бэк считает его без прогноза.
  */
 export function planOnly(p: Point): Point {
-    if (p.phase === 'PAST' || p.balanceConfirmed == null) return p;
+    if (p.balanceConfirmed == null) return p;   // прошлый месяц: плана у него нет
     const items = p.breakdown?.expenseItems ?? [];
     const predicted = items.filter(i => i.isPredicted).reduce((s, i) => s + i.amount, 0);
     return {

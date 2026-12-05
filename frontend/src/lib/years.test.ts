@@ -199,7 +199,7 @@ describe('«Капитал не ниже» (п. 22)', () => {
     it('ниже порога — да, ровно на пороге — нет, порога нет — ничего', () => {
         expect(belowThreshold(1_449_999, 1_450_000)).toBe(true);
         expect(belowThreshold(1_450_000, 1_450_000)).toBe(false);
-        expect(belowThreshold(1, null)).toBe(false);
+        expect(belowThreshold(-5_000, null)).toBe(false);   // капитал в минусе, порога нет — не песок
     });
 });
 
