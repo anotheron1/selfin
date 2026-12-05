@@ -27,7 +27,7 @@ import Wishlist from './pages/Wishlist';
 function Main({ children }: { children: React.ReactNode }) {
   const rawPath = useLocation().pathname;
   const path = rawPath.length > 1 ? rawPath.replace(/\/+$/, '') : rawPath;
-  const width = ['/', '/budget', '/analytics', '/capital', '/months', '/funds'].includes(path) ? undefined : 'max-w-2xl mx-auto';
+  const width = ['/', '/budget', '/analytics', '/capital', '/months', '/funds', '/strategy'].includes(path) ? undefined : 'max-w-2xl mx-auto';
   // У журнала дорожка и его локальные инструменты делят одну строку на компьютере; остальные экраны используют общую дорожку как раньше.
   return <main className={width}>{path !== '/budget' && <SectionTrack />}{children}</main>;
 }
