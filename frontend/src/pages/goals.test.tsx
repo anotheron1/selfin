@@ -378,3 +378,28 @@ describe('«Цели» у нового человека (срез 6, п. 9; S6-G
         expect(t).toContain('Задать НЗ');
     });
 });
+
+describe('правка цели: строка взносов не расходится с карточкой (стенд 05.12)', () => {
+    const edit = (f: TargetFund) => text(renderToStaticMarkup(<EditFundModal fund={f} accounts={[main, sav]} funds={[f]}
+        plan={{ monthly: 6_000, day: 25, next: '2026-12-25', onIncomeDay: true }} onClose={noop} onSuccess={noop} />)).replace(/ /g, ' ');
+
+    it('сумму и срок не трогали — строка стоящих взносов, как на карточке, а не пересчёт', () => {
+        const t = edit(goal);
+        expect(t).toContain('По 6 000 ₽ в месяц, 25-го — до 1 июля.');
+        expect(t).not.toContain('Считаю взносы');
+    });
+
+    it('пересчёт с бэка — только когда сумма или срок другие или взносов не было', () => {
+        expect(read('./Funds.tsx')).toContain('const preview = usePreview(contributions && !standing ? { amount: amount!, targetDate, fundId: fund.id } : null);');
+    });
+
+    it('выбор счёта: без своего счёта — «Без своего счёта», не путается с «Основная карта»', () => {
+        expect(read('./Funds.tsx')).toContain('<SelectItem value="NONE">Без своего счёта</SelectItem>');
+    });
+});
+
+describe('«Цели» на 1440 — во всю ширину полосы (S6-X1)', () => {
+    it('узкой колонки max-w-2xl у «Целей» нет: экран раскладывается сам', () => {
+        expect(read('../App.tsx')).toMatch(/\[[^\]]*'\/funds'[^\]]*\]\.includes\(path\) \? undefined : 'max-w-2xl mx-auto'/);
+    });
+});

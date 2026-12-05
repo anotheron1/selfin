@@ -94,6 +94,10 @@ describe('взносы цели — из строк журнала (срез 6, 
         expect(contributionsOf(events, 'otpusk', today)).toBeNull();
     });
 
+    it('день — по правилу серии: в феврале взнос 28-го, а день серии — 31-е', () => {
+        expect(contributionsOf([ev({ date: '2027-02-28', recurringDayOfMonth: 31 })], 'otpusk', today)?.day).toBe(31);
+    });
+
     it('сегодняшний незаплаченный взнос — ещё взнос', () => {
         expect(contributionsOf([ev({ date: today })], 'otpusk', today)?.next).toBe(today);
     });

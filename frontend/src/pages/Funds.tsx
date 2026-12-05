@@ -73,7 +73,7 @@ function FundAccountPicker({ accounts, funds, selfId, value, onChange, wasLinked
                     <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                    <SelectItem value="NONE">На основной карте</SelectItem>
+                    <SelectItem value="NONE">Без своего счёта</SelectItem>
                     {choices.map(c => (
                         <SelectItem key={c.id} value={c.id} disabled={c.taken}>{c.label}</SelectItem>
                     ))}
@@ -150,13 +150,15 @@ const Label = ({ children }: { children: React.ReactNode }) => <span className="
  * «Ставить взносы в план» (срез 6, пп. 7–8; S6-G2): выключатель и строка взносов с бэка. Без срока или суммы выключатель
  * не нажимается, а строка говорит почему.
  */
-function ContributionsToggle({ on, onChange, can, why, preview, name }: {
+function ContributionsToggle({ on, onChange, can, why, preview, standing = null, name }: {
     on: boolean;
     onChange: (v: boolean) => void;
     can: boolean;
     /** Почему нельзя: «Без срока взносы не посчитать». */
     why: string | null;
     preview: GoalContributions | null;
+    /** Взносы, что уже стоят и не меняются, — строкой карточки вместо пересчёта. */
+    standing?: string | null;
     name: string;
 }) {
     const active = on && can;
@@ -172,7 +174,9 @@ function ContributionsToggle({ on, onChange, can, why, preview, name }: {
             {!can && why && <span className="text-sf-note leading-[1.45]">{why}</span>}
             {active && (
                 <>
-                    <span className="text-sf-note leading-[1.45]">{preview ? previewLine(preview) : 'Считаю взносы…'}</span>
+                    <span className="text-sf-note leading-[1.45]">
+                        {standing ?? (preview ? previewLine(preview) : 'Считаю взносы…')}
+                    </span>
                     <span className="text-sf-label leading-[1.4] text-sf-muted">
                         {`В журнале — строкой «${name.trim() || 'цель'}» с «Оплачено», как любой платёж.`}
                     </span>
@@ -450,7 +454,12 @@ export function EditFundModal({ fund, plan, accounts, funds, onClose, onSuccess 
     const plannable = purchaseType !== 'CREDIT' && !outOfPlanNote(fund);
     const why = whyNoContributions(amount, targetDate);
     const contributions = plannable && contrib && why == null;
-    const preview = usePreview(contributions ? { amount: amount!, targetDate, fundId: fund.id } : null);
+    // Сумму и срок не трогали, взносы стоят — бэк их не пересчитает (п. 8): строка — как на карточке, а не пересчёт по
+    // нынешнему остатку, который разошёлся бы с ней (стенд 05.12).
+    const accent = plan && contributions && amount === fund.targetAmount && targetDate === (fund.targetDate ?? '')
+        ? planLines(fund, plan).accent : null;
+    const standing = accent ? `${accent.charAt(0).toUpperCase()}${accent.slice(1)}.` : null;
+    const preview = usePreview(contributions && !standing ? { amount: amount!, targetDate, fundId: fund.id } : null);
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -546,7 +555,7 @@ export function EditFundModal({ fund, plan, accounts, funds, onClose, onSuccess 
                     </>
                 )}
                 {plannable && (
-                    <ContributionsToggle on={contrib} onChange={setContrib} can={why == null} why={why} preview={preview} name={name} />
+                    <ContributionsToggle on={contrib} onChange={setContrib} can={why == null} why={why} preview={preview} standing={standing} name={name} />
                 )}
                 <FundAccountPicker accounts={accounts} funds={funds} selfId={fund.id} value={accountId} onChange={setAccountId}
                     wasLinked={fund.accountId != null} holdsOwnMoney={fund.currentBalance !== 0} />
