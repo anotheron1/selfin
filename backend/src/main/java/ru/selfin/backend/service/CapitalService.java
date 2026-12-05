@@ -11,6 +11,9 @@ import ru.selfin.backend.exception.ResourceNotFoundException;
 import ru.selfin.backend.model.BalanceCheckpoint;
 import ru.selfin.backend.model.CapitalItem;
 import ru.selfin.backend.model.CapitalRevaluation;
+import ru.selfin.backend.model.RecurringRule;
+import ru.selfin.backend.model.enums.EventType;
+import ru.selfin.backend.model.enums.Priority;
 import ru.selfin.backend.model.enums.CapitalItemKind;
 import ru.selfin.backend.repository.*;
 
@@ -21,9 +24,13 @@ import java.time.YearMonth;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.SortedMap;
+import java.util.TreeMap;
 import java.util.UUID;
 
 /**
@@ -61,6 +68,9 @@ public class CapitalService {
     private final AccountBalanceService accountBalanceService;
     /** ANO-39: «сегодня» приходит извне — иначе календарную логику не проверить детерминированно. */
     private final Clock clock;
+    /** Платежи брони, которая гасит долг (V45). */
+    private final FinancialEventRepository eventRepo;
+    private final RecurringRuleRepository ruleRepo;
 
     // === CRUD: items ===
 
@@ -85,8 +95,9 @@ public class CapitalService {
     }
 
     public List<CapitalItemDto> list(CapitalItemKind kind, boolean includeArchived) {
+        Map<UUID, BigDecimal> remaining = remainingToday();
         return itemRepo.findAllActive(kind).stream()
-                .map(this::loadAndMap)
+                .map(item -> loadAndMap(item, remaining))
                 .filter(dto -> includeArchived || !dto.isArchived())
                 .toList();
     }
@@ -94,7 +105,46 @@ public class CapitalService {
     public CapitalItemDto get(UUID id) {
         CapitalItem item = itemRepo.findActiveById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("CapitalItem", id));
-        return loadAndMap(item);
+        return loadAndMap(item, remainingToday());
+    }
+
+    /**
+     * Чем гасится долг (V45; разбор s6-mortgage-capital, вариант В): бронь с повтором и ставка, обе ставятся целиком.
+     * Привязывает человек — Selfin только предлагает (ответ владельца 05.12).
+     *
+     * @throws ResponseStatusException 400 у имущества и у серии, что не бронь расхода; 404 — брони нет
+     */
+    @Transactional
+    public CapitalItemDto setPayment(UUID id, DebtPaymentDto dto) {
+        CapitalItem item = itemRepo.findActiveById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("CapitalItem", id));
+        // Бронь ищется до проверок вида: чужая и неизвестная — 404 при любом предмете (TwoPeopleIsolationIT).
+        RecurringRule rule = dto.ruleId() == null ? null : ruleRepo.findById(dto.ruleId())
+                .filter(r -> !r.isDeleted())
+                .orElseThrow(() -> new ResourceNotFoundException("RecurringRule", dto.ruleId()));
+        if (item.getKind() != CapitalItemKind.LIABILITY) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "payment applies to a debt only");
+        }
+        // Только бронь: к ожиданию встаёт любая трата его категории, и она ушла бы в тело долга.
+        if (rule != null && (rule.getEventType() != EventType.EXPENSE || rule.getPriority() != Priority.HIGH)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "a debt is paid by a booked expense series");
+        }
+        item.setPaymentRuleId(dto.ruleId());
+        item.setRate(dto.rate());
+        return loadAndMap(itemRepo.save(item), remainingToday());
+    }
+
+    /** Брони с повтором, которыми можно гасить долг: живые серии расходов, не закончившиеся до сегодня. */
+    public List<DebtPaymentOptionDto> paymentOptions() {
+        return ruleRepo.findLiveExpenseRules(LocalDate.now(clock)).stream()
+                .map(r -> new DebtPaymentOptionDto(r.getId(), ruleName(r), r.getPlannedAmount()))
+                .toList();
+    }
+
+    /** Имя серии, как у её строки в журнале: описание, без него — категория. */
+    private static String ruleName(RecurringRule r) {
+        if (r.getDescription() != null && !r.getDescription().isBlank()) return r.getDescription();
+        return r.getCategory() != null ? r.getCategory().getName() : "";
     }
 
     @Transactional
@@ -103,7 +153,7 @@ public class CapitalService {
                 .orElseThrow(() -> new ResourceNotFoundException("CapitalItem", id));
         if (dto.name() != null) item.setName(dto.name());
         if (dto.description() != null) item.setDescription(dto.description());
-        return loadAndMap(itemRepo.save(item));
+        return loadAndMap(itemRepo.save(item), remainingToday());
     }
 
     @Transactional
@@ -231,10 +281,84 @@ public class CapitalService {
 
     private Map<CapitalItemKind, BigDecimal> sumByKindAt(LocalDate t) {
         Map<CapitalItemKind, BigDecimal> result = new HashMap<>();
-        for (CapitalSnapshotProjection p : revRepo.snapshotAt(t)) {
+        List<CapitalSnapshotProjection> snapshot = revRepo.snapshotAt(t);
+        for (CapitalSnapshotProjection p : snapshot) {
             result.merge(p.getKind(), p.getValue(), BigDecimal::add);
         }
+        // V45: долг с привязанной бронью и ставкой — оценка минус тело платежей после неё.
+        for (LinkedDebt d : linkedDebts(t, snapshot)) {
+            result.merge(CapitalItemKind.LIABILITY, d.remaining().subtract(d.valued()), BigDecimal::add);
+        }
         return result;
+    }
+
+    /**
+     * Долг с привязанной бронью и ставкой на дату (V45; разбор s6-mortgage-capital, вариант В): последняя оценка не
+     * позже даты и внесённые после неё платежи брони — суммой по месяцам.
+     *
+     * <p>Одно правило «долг на дату» для «Капитала» ({@link #sumByKindAt}, строка долга) и для капитала вперёд
+     * ({@code BaselineTimelineBuilder}) — разъехавшись, они дали бы шов в точке «сегодня» (ответ владельца 05.12:
+     * «двигай долг и до сегодня»).
+     */
+    public record LinkedDebt(UUID itemId, UUID ruleId, BigDecimal rate, BigDecimal valued,
+                             SortedMap<YearMonth, BigDecimal> paid) {
+
+        /** Остаток: оценка минус тело внесённых платежей. */
+        public BigDecimal remaining() {
+            return DebtPaydown.remaining(valued, rate, paid);
+        }
+
+        /** Остаток, если к внесённым добавить платежи {@code ahead} — суммой по месяцам. */
+        public BigDecimal remainingWith(Map<YearMonth, BigDecimal> ahead) {
+            TreeMap<YearMonth, BigDecimal> all = new TreeMap<>(paid);
+            ahead.forEach((month, amount) -> all.merge(month, amount, BigDecimal::add));
+            return DebtPaydown.remaining(valued, rate, all);
+        }
+    }
+
+    /** Долги с привязанной бронью и ставкой на дату {@code t} — см. {@link LinkedDebt}. */
+    public List<LinkedDebt> linkedDebtsAt(LocalDate t) {
+        return linkedDebts(t, revRepo.snapshotAt(t));
+    }
+
+    private List<LinkedDebt> linkedDebts(LocalDate t, List<CapitalSnapshotProjection> snapshot) {
+        List<CapitalItem> debts = itemRepo.findLinkedDebts();
+        if (debts.isEmpty()) return List.of();
+        Map<UUID, CapitalSnapshotProjection> valued = new HashMap<>();
+        for (CapitalSnapshotProjection p : snapshot) valued.put(p.getItemId(), p);
+        debts = debts.stream().filter(d -> valued.containsKey(d.getId())).toList();
+        if (debts.isEmpty()) return List.of();
+
+        Set<UUID> ruleIds = new HashSet<>();
+        LocalDate from = t;
+        for (CapitalItem d : debts) {
+            ruleIds.add(d.getPaymentRuleId());
+            LocalDate at = valued.get(d.getId()).getValuedAt();
+            if (at.isBefore(from)) from = at;
+        }
+        List<FinancialEventRepository.RulePayment> payments = new ArrayList<>(eventRepo.findRuleFactPayments(ruleIds, from, t));
+        payments.addAll(eventRepo.findRulePlanPayments(ruleIds, from, t));
+
+        List<LinkedDebt> out = new ArrayList<>(debts.size());
+        for (CapitalItem d : debts) {
+            CapitalSnapshotProjection v = valued.get(d.getId());
+            // Платёж в день оценки уже в ней: человек вводит число банка после платежа.
+            TreeMap<YearMonth, BigDecimal> paid = new TreeMap<>();
+            for (FinancialEventRepository.RulePayment p : payments) {
+                if (p.getRuleId().equals(d.getPaymentRuleId()) && p.getDate().isAfter(v.getValuedAt())) {
+                    paid.merge(YearMonth.from(p.getDate()), p.getAmount(), BigDecimal::add);
+                }
+            }
+            out.add(new LinkedDebt(d.getId(), d.getPaymentRuleId(), d.getRate(), v.getValue(), paid));
+        }
+        return out;
+    }
+
+    /** Остаток каждого долга с привязанной бронью на сегодня — строке долга на «Капитале». */
+    private Map<UUID, BigDecimal> remainingToday() {
+        Map<UUID, BigDecimal> out = new HashMap<>();
+        for (LinkedDebt d : linkedDebtsAt(LocalDate.now(clock))) out.put(d.itemId(), d.remaining());
+        return out;
     }
 
     /**
@@ -336,10 +460,16 @@ public class CapitalService {
         return result;
     }
 
-    private CapitalItemDto loadAndMap(CapitalItem item) {
+    /** {@code remaining} — остатки долгов с привязанной бронью на сегодня ({@link #remainingToday}). */
+    private CapitalItemDto loadAndMap(CapitalItem item, Map<UUID, BigDecimal> remaining) {
         List<CapitalRevaluation> history = revRepo.findHistoryByItemId(item.getId());
         CapitalRevaluation last = history.isEmpty() ? null : history.get(0);
-        return toItemDto(item, last);
+        CapitalItemDto dto = toItemDto(item, last);
+        BigDecimal moved = remaining.get(item.getId());
+        if (moved == null) return dto;
+        // В архив уводит только «Погасил»: долг, растаявший до нуля по расчёту, остаётся на виду до числа банка.
+        return new CapitalItemDto(dto.id(), dto.kind(), dto.name(), dto.description(), dto.createdAt(),
+                moved, dto.lastValuedAt(), dto.isArchived(), dto.rate(), dto.paymentRuleId());
     }
 
     private CapitalItemDto toItemDto(CapitalItem item, CapitalRevaluation last) {
@@ -349,7 +479,7 @@ public class CapitalService {
         return new CapitalItemDto(
                 item.getId(), item.getKind(), item.getName(), item.getDescription(),
                 item.getCreatedAt().toInstant(ZoneOffset.UTC),
-                currentValue, lastValuedAt, isArchived);
+                currentValue, lastValuedAt, isArchived, item.getRate(), item.getPaymentRuleId());
     }
 
     private CapitalRevaluationDto toRevDto(CapitalRevaluation r) {

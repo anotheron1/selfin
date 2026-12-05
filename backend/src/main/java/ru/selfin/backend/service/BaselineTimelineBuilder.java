@@ -112,9 +112,10 @@ public class BaselineTimelineBuilder {
         if (withBreakdown) {
             all = enrichWithBreakdown(all, facts, months, core.forecastByCategory());
         }
+        Map<YearMonth, BigDecimal> paydown = debtPaydown(today, months);
         return new TimelineSnapshot(firstMonth, currentMonth, horizonEnd,
                 PredictionService.HISTORY_WINDOW_MONTHS, fan.enabled(), all, heldByRef(core, held),
-                capitalFlow(result, months));
+                capitalFlow(result, months, paydown), paydown);
     }
 
     // ── месяцы ядра ─────────────────────────────────────────────────────────
@@ -155,9 +156,11 @@ public class BaselineTimelineBuilder {
      * Срез 6, ANO-131: на сколько капитал на конец месяца отличается от сегодняшнего — изменение
      * «на картах» по главной линии от сегодняшнего остатка (до строк дня 0: бронь с прошедшей датой
      * и сегодняшний план ещё не ушли), кроме переводов в копилки и взносов в цели: эти деньги
-     * остаются своими. Хотелка — план ядра, в изменении она один раз.
+     * остаются своими. Хотелка — план ядра, в изменении она один раз. Тело платежей по долгу с привязанной бронью
+     * ({@code paydown}) — тоже капитал: на столько же меньше долг (V45).
      */
-    private static Map<YearMonth, BigDecimal> capitalFlow(PocketResultDto result, Map<YearMonth, CoreMonth> months) {
+    private static Map<YearMonth, BigDecimal> capitalFlow(PocketResultDto result, Map<YearMonth, CoreMonth> months,
+                                                          Map<YearMonth, BigDecimal> paydown) {
         PocketResultDto.TrajectoryPoint t0 = result.trajectory().get(0);
         BigDecimal today = t0.balance().add(t0.expense());
         BigDecimal kept = BigDecimal.ZERO;
@@ -169,9 +172,39 @@ public class BaselineTimelineBuilder {
                     kept = kept.add(h.amount());
                 }
             }
-            flow.put(e.getKey(), mainLine(e.getValue().end()).subtract(today).add(kept));
+            flow.put(e.getKey(), mainLine(e.getValue().end()).subtract(today).add(kept)
+                    .add(paydown.getOrDefault(e.getKey(), BigDecimal.ZERO)));
         }
         return flow;
+    }
+
+    /**
+     * V45 (разбор s6-mortgage-capital, вариант В): на сколько долги с привязанной бронью к концу месяца меньше
+     * сегодняшних — тело строк брони, которые держит ядро, по тому же расчёту, что у «Капитала» сегодня
+     * ({@link CapitalService.LinkedDebt}): шва в точке «сегодня» нет.
+     */
+    private Map<YearMonth, BigDecimal> debtPaydown(LocalDate today, Map<YearMonth, CoreMonth> months) {
+        List<CapitalService.LinkedDebt> debts = capitalService.linkedDebtsAt(today);
+        if (debts.isEmpty()) return Map.of();
+        Map<UUID, UUID> ruleByEvent = new HashMap<>();
+        for (FinancialEventRepository.EventRule l : eventRepository.findPlanRules(
+                debts.stream().map(CapitalService.LinkedDebt::ruleId).collect(Collectors.toSet()))) {
+            ruleByEvent.put(l.getEventId(), l.getRuleId());
+        }
+        Map<YearMonth, BigDecimal> paydown = new LinkedHashMap<>();
+        for (CapitalService.LinkedDebt d : debts) {
+            BigDecimal now = d.remaining();
+            Map<YearMonth, BigDecimal> ahead = new TreeMap<>();
+            for (Map.Entry<YearMonth, CoreMonth> e : months.entrySet()) {
+                for (PocketEngine.Held h : e.getValue().held()) {
+                    if (d.ruleId().equals(ruleByEvent.get(h.event().id()))) {
+                        ahead.merge(e.getKey(), h.amount(), BigDecimal::add);
+                    }
+                }
+                paydown.merge(e.getKey(), now.subtract(d.remainingWith(ahead)), BigDecimal::add);
+            }
+        }
+        return paydown;
     }
 
     /** Главная линия — «с обычными тратами»; где прогноз ещё не накоплен, она совпадает с линией по планам. */

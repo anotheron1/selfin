@@ -39,7 +39,8 @@ public interface CapitalRevaluationRepository extends JpaRepository<CapitalReval
             SELECT DISTINCT ON (r.item_id)
                    r.item_id  AS itemId,
                    i.kind     AS kind,
-                   r.value    AS value
+                   r.value    AS value,
+                   r.valued_at AS valuedAt
             FROM capital_revaluations r
             JOIN capital_items i ON i.id = r.item_id
             WHERE r.user_id = current_owner()

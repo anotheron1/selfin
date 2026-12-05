@@ -37,19 +37,24 @@ public class StrategyTimelineService {
                 snap.horizonEnd(),
                 snap.predictionWindowMonths(),
                 snap.fanEnabled(),
-                snap.points().stream().map(p -> forward(p, snap.capitalFlow())).toList()
+                snap.points().stream().map(p -> forward(p, snap.capitalFlow(), snap.debtPaydown())).toList()
         );
     }
 
-    /** Будущая точка — капитал плюс изменение по ядру; прошлое и текущий месяц — как есть. */
-    private static StrategyTimelinePointDto forward(StrategyTimelinePointDto p, Map<YearMonth, BigDecimal> flow) {
+    /**
+     * Будущая точка — капитал плюс изменение по ядру, долги минус тело платежей по долгу с привязанной бронью (V45);
+     * прошлое и текущий месяц — как есть.
+     */
+    private static StrategyTimelinePointDto forward(StrategyTimelinePointDto p, Map<YearMonth, BigDecimal> flow,
+                                                    Map<YearMonth, BigDecimal> paydown) {
         BigDecimal delta = flow.get(p.yearMonth());
         if (p.phase() != StrategyPointPhase.FUTURE || delta == null) return p;
         return new StrategyTimelinePointDto(
                 p.yearMonth(), p.phase(),
                 p.balance(), p.income(), p.expense(), p.nettoFlow(),
                 p.balanceConfirmed(), p.balanceLow(), p.balanceHigh(),
-                p.capital().add(delta), p.assets(), p.liabilities(),
+                p.capital().add(delta), p.assets(),
+                p.liabilities().subtract(paydown.getOrDefault(p.yearMonth(), BigDecimal.ZERO)),
                 p.breakdown());
     }
 }

@@ -12,6 +12,7 @@ import ru.selfin.backend.model.enums.Priority;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -462,4 +463,47 @@ public interface FinancialEventRepository extends JpaRepository<FinancialEvent, 
     List<CreditPaymentLink> findCreditPaymentLinks(
             @Param("credit") ru.selfin.backend.model.enums.FundPurchaseType credit,
             @Param("fixed") ru.selfin.backend.model.enums.WishlistStatus fixed);
+
+    /** Внесённый платёж брони с повтором: правило, дата, сумма. */
+    interface RulePayment {
+        UUID getRuleId();
+        LocalDate getDate();
+        BigDecimal getAmount();
+    }
+
+    /**
+     * Внесённые платежи правил за ({@code from}, {@code to}] — записи-факты к строкам серии (V45, долг с привязанным
+     * платежом). Факт правила не наследует — оно у родителя (см. {@code FinancialEventService}).
+     */
+    @Query("SELECT p.recurringRule.id AS ruleId, f.date AS date, f.factAmount AS amount " +
+           "FROM FinancialEvent f, FinancialEvent p " +
+           "WHERE f.parentEventId = p.id AND p.recurringRule.id IN :ruleIds " +
+           "  AND f.deleted = false AND f.eventKind = ru.selfin.backend.model.EventKind.FACT " +
+           "  AND f.factAmount IS NOT NULL AND f.date > :from AND f.date <= :to")
+    List<RulePayment> findRuleFactPayments(@Param("ruleIds") Collection<UUID> ruleIds,
+                                           @Param("from") LocalDate from, @Param("to") LocalDate to);
+
+    /**
+     * То же — факт, записанный на саму строку серии (старый PATCH-путь): у такой строки своих записей-фактов нет
+     * ({@code resettlePlan} её не трогает), так что с {@link #findRuleFactPayments} платёж не задваивается.
+     */
+    @Query("SELECT e.recurringRule.id AS ruleId, e.date AS date, e.factAmount AS amount " +
+           "FROM FinancialEvent e " +
+           "WHERE e.recurringRule.id IN :ruleIds AND e.deleted = false " +
+           "  AND e.eventKind = ru.selfin.backend.model.EventKind.PLAN " +
+           "  AND e.factAmount IS NOT NULL AND e.date > :from AND e.date <= :to")
+    List<RulePayment> findRulePlanPayments(@Param("ruleIds") Collection<UUID> ruleIds,
+                                           @Param("from") LocalDate from, @Param("to") LocalDate to);
+
+    /** Строка серии и её правило. */
+    interface EventRule {
+        UUID getEventId();
+        UUID getRuleId();
+    }
+
+    /** Живые строки серий этих правил — какие строки ядра гасят долг (V45). */
+    @Query("SELECT e.id AS eventId, e.recurringRule.id AS ruleId FROM FinancialEvent e " +
+           "WHERE e.recurringRule.id IN :ruleIds AND e.deleted = false " +
+           "  AND e.eventKind = ru.selfin.backend.model.EventKind.PLAN")
+    List<EventRule> findPlanRules(@Param("ruleIds") Collection<UUID> ruleIds);
 }

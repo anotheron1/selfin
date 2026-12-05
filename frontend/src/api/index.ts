@@ -23,6 +23,7 @@ import type {
     CapitalItemCreateDto,
     CapitalItemKind,
     CapitalItemUpdateDto,
+    DebtPaymentOption,
     CapitalRevaluation,
     CapitalRevaluationCreateDto,
     CapitalRevaluationUpdateDto,
@@ -336,6 +337,13 @@ export const createCapitalItem = (dto: CapitalItemCreateDto) =>
 
 export const updateCapitalItem = (id: string, dto: CapitalItemUpdateDto) =>
     put<CapitalItem>(`/capital/items/${id}`, dto);
+
+/** Чем гасится долг: бронь и ставка ставятся целиком, null снимает (V45). */
+export const setDebtPayment = (id: string, dto: { ruleId: string | null; rate: number | null }) =>
+    put<CapitalItem>(`/capital/items/${id}/payment`, dto);
+
+export const fetchDebtPaymentOptions = () =>
+    get<DebtPaymentOption[]>('/capital/payment-options');
 
 export const deleteCapitalItem = (id: string) =>
     del(`/capital/items/${id}`);

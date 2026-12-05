@@ -26,7 +26,9 @@ import java.util.Map;
  *                       срок в этом месяце — тоже здесь, с пустой картой: она в ядре, просто
  *                       держать по ней нечего
  * @param capitalFlow    на сколько капитал на конец месяца отличается от сегодняшнего по ядру (срез 6,
- *                       ANO-131): изменение «на картах»; взносы в цели и переводы в копилки — капитал
+ *                       ANO-131): изменение «на картах»; взносы в цели, переводы в копилки и тело платежей
+ *                       по долгу с привязанной бронью — капитал
+ * @param debtPaydown    на сколько долги с привязанной бронью к концу месяца меньше сегодняшних (V45)
  */
 public record TimelineSnapshot(
         YearMonth firstMonth,
@@ -36,13 +38,14 @@ public record TimelineSnapshot(
         boolean fanEnabled,
         List<StrategyTimelinePointDto> points,
         Map<SandboxRef, Map<YearMonth, BigDecimal>> heldByRef,
-        Map<YearMonth, BigDecimal> capitalFlow
+        Map<YearMonth, BigDecimal> capitalFlow,
+        Map<YearMonth, BigDecimal> debtPaydown
 ) {
     /** Без зафиксированного в ядре — тестам, которым оно не нужно. */
     public TimelineSnapshot(YearMonth firstMonth, YearMonth currentMonth, YearMonth horizonEnd,
                             int predictionWindowMonths, boolean fanEnabled,
                             List<StrategyTimelinePointDto> points) {
-        this(firstMonth, currentMonth, horizonEnd, predictionWindowMonths, fanEnabled, points, Map.of(), Map.of());
+        this(firstMonth, currentMonth, horizonEnd, predictionWindowMonths, fanEnabled, points, Map.of(), Map.of(), Map.of());
     }
 
     /** Без движения капитала — тестам «Что с капиталом», которым оно не нужно. */
@@ -50,6 +53,6 @@ public record TimelineSnapshot(
                             int predictionWindowMonths, boolean fanEnabled,
                             List<StrategyTimelinePointDto> points,
                             Map<SandboxRef, Map<YearMonth, BigDecimal>> heldByRef) {
-        this(firstMonth, currentMonth, horizonEnd, predictionWindowMonths, fanEnabled, points, heldByRef, Map.of());
+        this(firstMonth, currentMonth, horizonEnd, predictionWindowMonths, fanEnabled, points, heldByRef, Map.of(), Map.of());
     }
 }
