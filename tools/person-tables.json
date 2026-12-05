@@ -7,9 +7,9 @@
   "capital_revaluations",
   "financial_events",
   "target_funds",
+  "capital_items",
   "recurring_rule",
   "accounts",
-  "capital_items",
   "categories",
   "user_settings"
 ]

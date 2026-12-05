@@ -66,7 +66,7 @@ class StrategyTimelineServiceTest {
                 current.plusMonths(1), new BigDecimal("200"),
                 current.plusMonths(2), new BigDecimal("-300"));
         when(baselineBuilder.build(3, true)).thenReturn(new TimelineSnapshot(
-                current.minusMonths(1), current, current.plusMonths(3), 6, false, points, Map.of(), flow));
+                current.minusMonths(1), current, current.plusMonths(3), 6, false, points, Map.of(), flow, Map.of()));
 
         List<StrategyTimelinePointDto> out = service.getTimeline(3, true).points();
 

@@ -3,6 +3,7 @@ package ru.selfin.backend.repository;
 import ru.selfin.backend.model.enums.CapitalItemKind;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.UUID;
 
 /**
@@ -14,4 +15,6 @@ public interface CapitalSnapshotProjection {
     UUID getItemId();
     CapitalItemKind getKind();
     BigDecimal getValue();
+    /** Дата этой переоценки — от неё тает долг с привязанным платежом (V45). */
+    LocalDate getValuedAt();
 }

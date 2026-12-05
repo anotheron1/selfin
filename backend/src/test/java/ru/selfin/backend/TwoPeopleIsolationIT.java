@@ -217,10 +217,11 @@ class TwoPeopleIsolationIT {
                 {"date":"%s","categoryId":"%s","type":"INCOME","plannedAmount":%d}"""
                 .formatted(TODAY.plusDays(10), p.id("income"), 100_000 * k), key("income"));
         LocalDate monthly = TODAY.plusMonths(1).withDayOfMonth(15);
-        ok(p, POST, "/api/v1/events", """
-                {"date":"%s","categoryId":"%s","type":"EXPENSE","plannedAmount":%d,
+        // Бронь с повтором — ею гасится долг (V45): её правило — чужая ссылка в ударе по «Чем гасишь».
+        p.ids.put("rule", JsonPath.read(ok(p, POST, "/api/v1/events", """
+                {"date":"%s","categoryId":"%s","type":"EXPENSE","plannedAmount":%d,"priority":"HIGH",
                  "recurring":{"frequency":"MONTHLY","dayOfMonth":15,"startDate":"%s"}}"""
-                .formatted(monthly, p.id("category"), 2_000 * k, monthly), key("recurring"));
+                .formatted(monthly, p.id("category"), 2_000 * k, monthly), key("recurring")), "$.recurringRuleId"));
         ok(p, POST, "/api/v1/events/" + p.id("plan") + "/facts", """
                 {"date":"%s","factAmount":%d}""".formatted(TODAY, 3_000 * k), key("fact"));
         p.save("standaloneFact", ok(p, POST, "/api/v1/events/facts", """
@@ -301,6 +302,8 @@ class TwoPeopleIsolationIT {
                 // Поиск по журналу без слов — все строки человека (срез 3 п. 9): чужие не находятся.
                 "/api/v1/events/search",
                 "/api/v1/events/indefinite-plan-rules",
+                // Брони, которыми гасить долг (V45): чужих в списке нет.
+                "/api/v1/capital/payment-options",
                 // Лист «Обновить остатки» (срез 4, п. 3): чужих карт в нём нет.
                 "/api/v1/balance-checkpoints/sheet", "/api/v1/entry-drafts/context",
                 // Строка листа новой цели (срез 6, п. 1): по своим доходам.
@@ -403,6 +406,11 @@ class TwoPeopleIsolationIT {
                 new Hit(GET, "/api/v1/capital/items/%s/revaluations", "item", null, "200 []"),
                 new Hit(PUT, "/api/v1/capital/items/%s", "item", """
                         {"name":"Чужое"}"""),
+                // V45: «Чем гасишь» у чужого предмета и своему предмету — чужая бронь.
+                new Hit(PUT, "/api/v1/capital/items/%s/payment", "item", """
+                        {"ruleId":null,"rate":6}"""),
+                new Hit(PUT, "/api/v1/capital/items/" + who.id("item") + "/payment", "rule", """
+                        {"ruleId":"%s","rate":6}"""),
                 new Hit(POST, "/api/v1/capital/items/%s/revaluations", "item", """
                         {"value":1,"valuedAt":"%s"}""".formatted(yesterday)),
                 new Hit(PUT, "/api/v1/capital/revaluations/%s", "revaluation", """
