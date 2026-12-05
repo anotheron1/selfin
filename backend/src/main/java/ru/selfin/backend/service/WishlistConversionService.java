@@ -9,6 +9,7 @@ import org.springframework.web.server.ResponseStatusException;
 import ru.selfin.backend.dto.wishlist.ConvertWishlistRequestDto;
 import ru.selfin.backend.dto.wishlist.ConvertWishlistResponseDto;
 import ru.selfin.backend.dto.wishlist.SandboxFixRequestDto;
+import ru.selfin.backend.dto.wishlist.SandboxFixRequestDto.Method;
 import ru.selfin.backend.dto.wishlist.WishlistItemDto;
 import ru.selfin.backend.exception.ResourceNotFoundException;
 import ru.selfin.backend.model.Category;
@@ -118,10 +119,15 @@ public class WishlistConversionService {
     /** Тестовый вход с явным «сегодня»: раскладка взносов календарно-зависима. */
     @Transactional
     ConvertWishlistResponseDto applyAndFix(UUID itemId, SandboxFixRequestDto req, LocalDate today) {
-        int stretch = req.stretchOrZero();
+        // Растяжка задаёт срок только у «копить»; «разом» и «частями» берут дату покупки из поля даты.
+        int stretch = req.method() == Method.ONCE || req.method() == Method.PARTS ? 0 : req.stretchOrZero();
         if (stretch > MAX_STRETCH_MONTHS) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "stretchMonths must not exceed " + MAX_STRETCH_MONTHS + ": " + stretch);
+        }
+        // Срез 6, п. 4: «частями» без ставки и срока графика не поставит — отказ до любой записи.
+        if (req.method() == Method.PARTS && (req.creditRate() == null || req.creditTermMonths() == null)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "для «частями» нужны ставка и срок");
         }
         return switch (req.sourceKind()) {
             case "WISHLIST" -> fixWishlistEvent(itemId, req, stretch, today);
@@ -145,18 +151,30 @@ public class WishlistConversionService {
         src.setDate(requireFutureDate(req.date(), today));
         src.setWishlistStatus(WishlistStatus.FIXED);
 
-        if (stretch < 1) {
+        Method method = req.method();
+        if (method == Method.ONCE || method == null && stretch < 1) {
             eventRepository.save(src);
             return new ConvertWishlistResponseDto(itemId, "FIXED", null, "EVENT_PARAMS", null);
         }
 
         // Растянутая хотелка → копилка с подкрученной суммой (раньше бралась исходная).
-        TargetFund saved = fundRepository.save(buildSavingsFund(
-                src.getDescription(), req.amount(), SandboxLayout.stretchTargetDate(today, stretch)));
+        // Срез 6, п. 4: «копить» — цель с взносами планом; «частями» — копилка-кредит с графиком бронью, как у
+        // кредита из примерки. Хотелка ссылается на созданное: «Вернуть в обсуждение» с удалением снимет его с серией.
+        TargetFund fund = buildSavingsFund(src.getDescription(), req.amount(),
+                stretch >= 1 ? SandboxLayout.stretchTargetDate(today, stretch) : src.getDate());
+        if (method == Method.PARTS) {
+            fund.setPurchaseType(FundPurchaseType.CREDIT);
+            fund.setCreditRate(req.creditRate());
+            fund.setCreditTermMonths(req.creditTermMonths());
+        }
+        TargetFund saved = fundRepository.save(fund);
         src.setConvertedToFundId(saved.getId());
         eventRepository.save(src);
+        UUID ruleId = method == Method.PARTS ? creditPayments.schedule(saved) : null;
+        if (method == Method.SAVE) contributions.schedule(saved);
         return new ConvertWishlistResponseDto(itemId, "FIXED",
-                new WishlistItemDto.ConvertedToDto("FUND", saved.getId()), "FUND", null);
+                new WishlistItemDto.ConvertedToDto("FUND", saved.getId()),
+                method == Method.PARTS ? "FUND_WITH_CREDIT" : "FUND", ruleId);
     }
 
     private ConvertWishlistResponseDto fixFund(UUID itemId, SandboxFixRequestDto req,
@@ -175,8 +193,10 @@ public class WishlistConversionService {
         // у копилки на счёте собственное поле навсегда нулевое (перевод в неё запрещён),
         // и цель усыхала бы на остаток счёта при каждой фиксации — 1 000 000 → 700 000 →
         // 400 000. Найдено ревью чанка 3.
+        // Срез 6 (ревью PR 2): у «частями» сумма копилки-кредита — сумма кредита, график считается от неё. Это остаток,
+        // что на экране: накопленное — первый взнос, оно остаётся в копилке, а платёж не растёт на него.
         BigDecimal balance = accountBalanceService.fundBalanceAt(src, today);
-        src.setTargetAmount(req.amount().add(balance));
+        src.setTargetAmount(req.method() == Method.PARTS ? req.amount() : req.amount().add(balance));
 
         // Решение Кирилла 2026-07-31: у копилки ползунок главнее поля даты. Резерв §6 всегда
         // размазывает остаток ровно до targetDate, поэтому «растянуть на меньше» иначе
@@ -188,6 +208,16 @@ public class WishlistConversionService {
         if (req.creditRate() != null) src.setCreditRate(req.creditRate());
         if (req.creditTermMonths() != null) src.setCreditTermMonths(req.creditTermMonths());
 
+        // Срез 6, п. 4: способ задаёт вид. Без способа — тип фонда, как до среза. График кредита снимается ДО смены
+        // вида: правило ищется у копилок-кредитов (ревью Codex на #213, как в convertFromFund).
+        Method method = req.method();
+        if (method == Method.PARTS) {
+            src.setPurchaseType(FundPurchaseType.CREDIT);
+        } else if (method != null && src.getPurchaseType() == FundPurchaseType.CREDIT) {
+            creditPayments.unschedule(src.getId());
+            src.setPurchaseType(FundPurchaseType.SAVINGS);
+        }
+
         // Р2-Б (ANO-40): зафиксированный кредит — платежи бронью в плане, на этой же копилке, как
         // пункт «Кредит» диалога «Что с капиталом». Раньше фиксация меняла только статус: в плане
         // не появлялось ничего. Ставка и срок проверяются до записи — без них отказ, а не FIXED без графика.
@@ -197,7 +227,10 @@ public class WishlistConversionService {
         fundRepository.save(src);
         UUID ruleId = credit ? creditPayments.schedule(src) : null;
         // Срез 6 (ревью #270): у решённой цели со взносами шаг 2а своих не держит — новые сумма и срок пересчитывают взносы.
-        contributions.refresh(src);
+        // «Копить» ставит взносы, «разом» снимает. Цель на основной карте переводов не принимает — её держит шаг 2а.
+        if (method == Method.SAVE && contributions.canSchedule(src)) contributions.schedule(src);
+        else if (method == Method.ONCE) contributions.unschedule(src.getId());
+        else contributions.refresh(src);
         return new ConvertWishlistResponseDto(itemId, "FIXED", null, "FUND_PARAMS", ruleId);
     }
 
@@ -209,7 +242,7 @@ public class WishlistConversionService {
     private static LocalDate requireFutureDate(LocalDate date, LocalDate today) {
         if (date == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "date is required when stretchMonths is not set");
+                    "date is required: a decision is written from tomorrow");
         }
         if (!date.isAfter(today)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
