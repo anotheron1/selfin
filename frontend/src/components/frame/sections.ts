@@ -21,8 +21,10 @@ export const SECTIONS = [
 
 export type Section = (typeof SECTIONS)[number];
 
-export const sectionOf = (path: string): Section | null =>
-    SECTIONS.find(s => s.screens.some(x => x.to === path)) ?? null;
+export const sectionOf = (path: string): Section | null => {
+    const normalized = path.length > 1 ? path.replace(/\/+$/, '') : path;
+    return SECTIONS.find(s => s.screens.some(x => x.to === normalized)) ?? null;
+};
 
 /** На «Сегодня» число уже на карточке; раскрытая шапка там — срез 2. */
 export const showsHeader = (path: string) => path !== '/';

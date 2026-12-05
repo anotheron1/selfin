@@ -10,15 +10,17 @@ export const PAUSE_MS = 60_000;
 export const returnedAfterPause = (hiddenAt: number | null, now: number): boolean =>
     hiddenAt != null && now - hiddenAt >= PAUSE_MS;
 
-/** Что раскрыто в журнале: «Впереди» и недели по подписи — без этого прокрутка вернула бы не к тем строкам. */
-export interface JournalOpen { ahead: boolean; weeks: Record<string, boolean> }
+/** Что раскрыто в журнале: список дня, выбранная дата и недели — без этого прокрутка вернула бы не к тем строкам. */
+export interface JournalOpen { ahead: boolean; weeks: Record<string, boolean>; date?: string; railScroll?: number }
 
 export interface JournalPosition { year: number; month: number; scroll: number; open?: JournalOpen }
 
 const isOpen = (o: unknown): o is JournalOpen => {
     const x = o as JournalOpen | null;
     return !!x && typeof x.ahead === 'boolean' && !!x.weeks && typeof x.weeks === 'object'
-        && Object.values(x.weeks).every((v) => typeof v === 'boolean');
+        && Object.values(x.weeks).every((v) => typeof v === 'boolean')
+        && (x.date == null || /^\d{4}-\d{2}-\d{2}$/.test(x.date))
+        && (x.railScroll == null || typeof x.railScroll === 'number');
 };
 
 type Store = Pick<Storage, 'getItem' | 'setItem'> | null;

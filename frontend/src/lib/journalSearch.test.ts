@@ -59,17 +59,19 @@ describe('поиск по журналу', () => {
             ev({ id: 'a' }),
             ev({ id: 'b', date: '2026-11-05', description: null, factAmount: 980 }),
             ev({ id: 'c', date: '2025-10-29', type: 'INCOME', description: 'Зарплата', categoryName: 'Зарплата', factAmount: 50000 }),
-            ev({ id: 'd', date: '2025-10-01', type: 'FUND_TRANSFER', targetFundName: 'Отпуск', factAmount: -3000 }),
+            ev({ id: 'd', date: '2025-10-01', type: 'FUND_TRANSFER', targetFundName: 'Отпуск', description: 'В копилку: Отпуск', factAmount: -3000 }),
+            ev({ id: 'd2', date: '2025-10-01', type: 'FUND_TRANSFER', targetFundName: 'Отпуск', description: 'с премии', factAmount: 5000 }),
             ev({ id: 'e', date: '2025-10-01', eventKind: 'PLAN', factAmount: null, plannedAmount: 25000, description: 'Аренда', categoryName: 'Жильё и быт' }),
         ]);
-        expect(months.map(m => m.label)).toEqual(['Ноябрь 2026 · 2', 'Октябрь 2025 · 3']);
+        expect(months.map(m => m.label)).toEqual(['Ноябрь 2026 · 2', 'Октябрь 2025 · 4']);
         expect(months[0].rows.map(r => [r.name, r.sub, r.amount])).toEqual([
             ['Пятёрочка', '12 нояб. · Продукты', '1 240 ₽'],
             ['Продукты', '5 нояб.', '980 ₽'],
         ]);
         expect(months[1].rows.map(r => [r.name, r.sub, r.amount])).toEqual([
             ['Зарплата', '29 окт. · Зарплата', '+50 000 ₽'],
-            ['Отпуск', '1 окт. · Накопление', '+3 000 ₽'],
+            ['Отпуск', '1 окт. · Накопление · В копилку: Отпуск', '+3 000 ₽'],
+            ['Отпуск', '1 окт. · Накопление · с премии', '5 000 ₽'],
             ['Аренда', '1 окт. · Жильё и быт', '25 000 ₽'],
         ]);
     });

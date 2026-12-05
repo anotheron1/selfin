@@ -60,3 +60,35 @@ describe('«Не было» у брони с прошедшей датой (ре
         expect(skip).toMatch(/err instanceof ApiError && err\.status === 409\s*\? 'К этой брони уже есть запись — поправь её сумму в журнале'/);
     });
 });
+
+describe('срок, остаток к концу срока и быстрый переход между сроками', () => {
+    it('рядом с прогнозом показывает «По плану на …» и срок без повтора через buildHorizonSummary', () => {
+        expect(today).toContain('buildHorizonSummary(data)');
+        expect(today).toContain('data-horizon-summary');
+        expect(today).toContain('data-horizon-date');
+        expect(today).toContain('data-horizon-balance');
+    });
+
+    it('при быстром переключении сроков и ошибке использует createTodayPeriodLoader и не показывает старый срок под новым чипом', () => {
+        expect(today).toContain('createTodayPeriodLoader(');
+        expect(today).toContain('loader.select(');
+        expect(today).toContain('loader.reload()');
+        expect(today).toContain("reads.start('watchdog')");
+        expect(today).toContain("reads.isLatest('watchdog', watchdogReq)");
+    });
+
+    it('вариант В для 3/6 мес: короткие сроки не тронуты, для MONTHS по умолчанию «По месяцам» с доступом к пейзажу и клеткам', () => {
+        expect(today).toContain("const isLongPeriod = period.startsWith('MONTHS');");
+        expect(today).toContain("const view: View = manualView ?? (isLongPeriod ? 'months' : 'land');");
+        expect(today).toContain("const daySheetData = view === 'months' ? { ...data, trajectory: termTrajectory(data) } : data;");
+        expect(today).toContain('<LongHorizonChart data={data} size="wide" model={wideLongModel!}');
+        expect(today).toContain('<LongHorizonChart data={data} size="narrow" model={narrowLongModel!}');
+        expect(today).toContain('<DaySheet data={daySheetData} date={selected} size="wide" floating');
+        expect(today).toContain('<LongHorizonMonths');
+        expect(today).toContain('<Landscape');
+        expect(today).toContain('<Cells');
+        expect(today).toContain('По месяцам');
+        expect(today).toContain('Пейзажем');
+        expect(today).toContain('Клетками по дням');
+    });
+});

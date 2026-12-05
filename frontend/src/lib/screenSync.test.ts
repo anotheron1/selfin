@@ -47,4 +47,13 @@ describe('позиция журнала', () => {
         s.setItem('journal-position', '{"year":2026,"month":10,"scroll":5,"open":{"ahead":false,"weeks":null}}');
         expect(readJournalPosition(s)).toEqual({ year: 2026, month: 10, scroll: 5 });
     });
+
+    it('выбранная дата и прокрутка ленты восстанавливаются, старый формат остаётся допустимым', () => {
+        const s = storage();
+        const open = { ahead: true, weeks: {}, date: '2026-11-03', railScroll: 420 };
+        saveJournalPosition(s, { year: 2026, month: 10, scroll: 120, open });
+        expect(readJournalPosition(s)).toEqual({ year: 2026, month: 10, scroll: 120, open });
+        s.setItem('journal-position', '{"year":2026,"month":10,"scroll":5,"open":{"ahead":true,"weeks":{},"date":"3 ноября"}}');
+        expect(readJournalPosition(s)).toEqual({ year: 2026, month: 10, scroll: 5 });
+    });
 });

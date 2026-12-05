@@ -17,6 +17,7 @@ import ru.selfin.backend.repository.*;
 
 import java.math.BigDecimal;
 import java.time.Clock;
+import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.util.*;
 import java.util.stream.Collectors;
@@ -164,6 +165,7 @@ public class FinancialEventService {
     @Transactional
     public FinancialEventDto createIdempotent(UUID idempotencyKey, FinancialEventCreateDto dto) {
         requireFundOnlyForTransfer(dto);
+        String normalizedDescription = descriptionFor(dto.type(), dto.description());
         return eventRepository.findByIdempotencyKey(idempotencyKey)
                 .map(e -> toDto(e, null, null))
                 .orElseGet(() -> {
@@ -201,7 +203,7 @@ public class FinancialEventService {
                             .type(dto.type())
                             .plannedAmount(dto.plannedAmount())
                             .priority(dto.priority() != null ? dto.priority() : category.getPriority())
-                            .description(dto.description())
+                            .description(normalizedDescription)
                             .rawInput(dto.rawInput())
                             .targetFundId(dto.targetFundId())
                             .build();
@@ -352,7 +354,7 @@ public class FinancialEventService {
         }
 
         if (scope == ScopeEnum.THIS) {
-            Category category = resolveCategoryForUpdate(event, dto);
+            Category category = resolveCategoryForUpdate(event.getCategory(), dto.type(), dto.categoryId());
             applyDto(event, dto, category);
             FinancialEvent saved = eventRepository.save(event);
             // Ревью #45: плановую сумму только что могли поднять поверх уже уплаченного —
@@ -367,12 +369,18 @@ public class FinancialEventService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "endDate must be on or after the trigger event date for scope FOLLOWING/ALL");
         }
-        ruleService.applyDtoToRule(rule, dto);   // throws 400 if startDate change attempted
-        // Срез 3 п. 5: число серии могло смениться — правленая строка встаёт на новое число своего
-        // месяца (года). Поэтому «этот и дальше» перестраивается с начала её периода, а не с её даты:
-        // иначе число раньше прежнего снимало строку этого месяца и не ставило новую.
-        LocalDate period = rule.getFrequency() == RecurringFrequency.YEARLY
-                ? event.getDate().withDayOfYear(1) : event.getDate().withDayOfMonth(1);
+        EventType ruleType = rule.getEventType() != null ? rule.getEventType() : event.getType();
+        Category category = resolveCategoryForUpdate(rule.getCategory(), ruleType, dto.categoryId());
+        ruleService.applyDtoToRule(rule, dto, category);   // throws 400 if startDate change attempted
+        // Срез 3 п. 5: число/день недели серии могло смениться — правленая строка встаёт на новое
+        // место своего периода (недели/месяца/года). Поэтому «этот и дальше» перестраивается с начала
+        // периода, а не с даты строки: иначе сдвиг раньше прежнего снимал строку периода и не ставил новую.
+        RecurringFrequency freq = rule.getFrequency() != null ? rule.getFrequency() : RecurringFrequency.MONTHLY;
+        LocalDate period = switch (freq) {
+            case WEEKLY -> event.getDate().with(DayOfWeek.MONDAY);
+            case YEARLY -> event.getDate().withDayOfYear(1);
+            case MONTHLY -> event.getDate().withDayOfMonth(1);
+        };
         LocalDate regenerateFrom = (scope == ScopeEnum.FOLLOWING) ? period : rule.getStartDate();
         ruleService.regenerate(rule, regenerateFrom);
 
@@ -385,15 +393,44 @@ public class FinancialEventService {
                         "Regenerate left no row from " + period + " for rule " + rule.getId()));
     }
 
-    /** An existing plan may retain its own archived category, but cannot adopt another one. */
-    private Category resolveCategoryForUpdate(FinancialEvent event, FinancialEventCreateDto dto) {
-        if (dto.type() == EventType.FUND_TRANSFER && dto.categoryId() == null) {
+    /**
+     * Разрешает и проверяет категорию для правки плана (THIS) и правила серии (FOLLOWING/ALL):
+     * существующий план/правило всегда может сохранить свою текущую категорию (включая архивную
+     * или легаси-строку), чужая удалённая/отсутствующая категория отклоняется (404), а новая
+     * категория должна совпадать по направлению (EXPENSE/INCOME) и не путать обычный план с
+     * переводом в копилки (400).
+     */
+    private Category resolveCategoryForUpdate(Category current, EventType targetType, UUID categoryId) {
+        if (targetType == EventType.FUND_TRANSFER && categoryId == null) {
             return targetFundService.getOrCreateFundTransferCategory();
         }
-        return categoryRepository.findById(dto.categoryId())
-                .filter(c -> !c.isDeleted() || (event.getCategory() != null
-                        && c.getId().equals(event.getCategory().getId())))
-                .orElseThrow(() -> new ResourceNotFoundException("Category", dto.categoryId()));
+        if (categoryId == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "categoryId is required for " + targetType);
+        }
+        boolean keepingCurrent = current != null && categoryId.equals(current.getId());
+        Category category = categoryRepository.findById(categoryId)
+                .filter(c -> !c.isDeleted() || keepingCurrent)
+                .orElseThrow(() -> new ResourceNotFoundException("Category", categoryId));
+        if (keepingCurrent) {
+            return category;
+        }
+        if (targetType == EventType.FUND_TRANSFER) {
+            if (category.getSystemKind() != SystemCategory.FUND_TRANSFER) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "Category " + category.getName() + " is not for fund transfers");
+            }
+            return category;
+        }
+        if (category.getSystemKind() == SystemCategory.FUND_TRANSFER) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Category " + category.getName() + " is for fund transfers only");
+        }
+        if (category.getType() == null || !category.getType().name().equals(targetType.name())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Category " + category.getName() + " is not of type " + targetType);
+        }
+        return category;
     }
 
     /** Extracted from old update() — verbatim setter sequence. */
@@ -401,6 +438,7 @@ public class FinancialEventService {
         Priority priority = dto.priority() != null ? dto.priority() : category.getPriority();
         // ANO-183: до первого сеттера — отказ не оставляет строку наполовину переписанной.
         requireWishlistCharacter(event, priority);
+        String normalizedDescription = descriptionFor(dto.type(), dto.description());
         BigDecimal oldFact = event.getFactAmount();
         // До смены типа: копилка решается и по прежнему типу строки (ANO-225).
         UUID fund = targetFundFor(event, dto);
@@ -409,13 +447,32 @@ public class FinancialEventService {
         event.setType(dto.type());
         event.setPlannedAmount(dto.plannedAmount());
         event.setPriority(priority);
-        event.setDescription(dto.description());
+        event.setDescription(normalizedDescription);
         event.setRawInput(dto.rawInput());
         event.setTargetFundId(fund);
         if (oldFact != null) {
             log.info("plan_update event_id={} category={} planned={} (fact retained on FACT record)",
                     event.getId(), category.getName(), dto.plannedAmount());
         }
+    }
+
+    /** Граница длины комментария перевода — ширина {@code financial_events.description} (V1). */
+    static final int TRANSFER_COMMENT_MAX = 255;
+
+    /**
+     * Комментарий у {@code FUND_TRANSFER}: обрезает пробелы, очищает пустую строку в {@code null} и не пускает
+     * текст длиннее {@value #TRANSFER_COMMENT_MAX} символов до изменения денег (V1: {@code VARCHAR(255)}).
+     * Остальные типы событий не затрагиваются.
+     */
+    static String descriptionFor(EventType type, String description) {
+        if (type != EventType.FUND_TRANSFER || description == null) return description;
+        String trimmed = description.trim();
+        if (trimmed.isEmpty()) return null;
+        if (trimmed.length() > TRANSFER_COMMENT_MAX) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Transfer comment must be at most " + TRANSFER_COMMENT_MAX + " characters");
+        }
+        return trimmed;
     }
 
     /**
@@ -516,6 +573,7 @@ public class FinancialEventService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "Transfer plan " + planId + " has no fund to transfer into");
         }
+        String normalizedDescription = descriptionFor(plan.getType(), dto.description());
 
         FinancialEvent fact = FinancialEvent.builder()
                 .idempotencyKey(idempotencyKey)
@@ -542,7 +600,7 @@ public class FinancialEventService {
                 // без наследования они становятся корректными сами собой, а индекс V16 начинает
                 // означать ровно то, что заявлено.
                 .status(EventStatus.EXECUTED)
-                .description(dto.description())
+                .description(normalizedDescription)
                 .rawInput(dto.rawInput())        // ANO-33: «450+1230+890», если сумму ввели выражением
                 .build();
 
@@ -674,6 +732,8 @@ public class FinancialEventService {
         // Срез 3 п. 2 (ANO-253): дата, категория и вид. Проверки — до первого сеттера: отказ не
         // оставляет запись наполовину переписанной.
         requireNotFuture(dto.date());
+        String normalizedDescription = dto.description() != null
+                ? descriptionFor(event.getType(), dto.description()) : null;
         FinancialEvent oldParent = event.getParentEventId() == null ? null
                 : eventRepository.findById(event.getParentEventId()).filter(p -> !p.isDeleted()).orElse(null);
         // Запись к брони держит свою бронь: её гасит «Оплачено» или «своё», а не правка.
@@ -703,7 +763,9 @@ public class FinancialEventService {
 
         BigDecimal oldFact = event.getFactAmount();
         event.setFactAmount(dto.factAmount());
-        if (dto.description() != null) event.setDescription(dto.description());
+        if (dto.description() != null) {
+            event.setDescription(normalizedDescription);
+        }
         if (dto.rawInput() != null) event.setRawInput(dto.rawInput());   // ANO-33
 
         if (dto.factAmount() != null && event.getStatus() == EventStatus.PLANNED)
@@ -955,6 +1017,7 @@ public class FinancialEventService {
                 e.getRecurringRule() != null ? e.getRecurringRule().getFrequency() : null;
         Integer recurringDayOfMonth = e.getRecurringRule() != null ? e.getRecurringRule().getDayOfMonth() : null;
         Integer recurringMonthOfYear = e.getRecurringRule() != null ? e.getRecurringRule().getMonthOfYear() : null;
+        Integer recurringDayOfWeek = e.getRecurringRule() != null ? e.getRecurringRule().getDayOfWeek() : null;
         LocalDate recurringStartDate = e.getRecurringRule() != null ? e.getRecurringRule().getStartDate() : null;
         LocalDate recurringEndDate = e.getRecurringRule() != null ? e.getRecurringRule().getEndDate() : null;
 
@@ -969,6 +1032,7 @@ public class FinancialEventService {
                 linkedFactsCount, linkedFactsAmount, parentPlanDescription,
                 parentPlan != null ? parentPlan.getPriority() : null,
                 recurringRuleId, recurringFrequency, recurringDayOfMonth, recurringMonthOfYear,
+                recurringDayOfWeek,
                 recurringStartDate, recurringEndDate,
                 e.getWishlistStatus(), e.isOnCredit());
     }

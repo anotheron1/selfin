@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { StaticRouter } from 'react-router-dom/server';
 import { DaySheet } from './DaySheet';
+import { termTrajectory } from '../../lib/longHorizon';
 import type { PocketResponse, UpcomingItem } from '../../types/api';
 
 const row = (id: string, description: string): UpcomingItem => ({
@@ -43,5 +44,37 @@ describe('DaySheet', () => {
         expect(left).toContain('aria-label="Закрыть"');
         expect(left).not.toContain('Свернуть');
         expect(render('wide', 80)).toContain('right:calc(20% + 14px)');
+    });
+
+    it('на 1440 в режиме floating открывается в видимой области (fixed), без absolute-привязки к графику', () => {
+        const html = renderToStaticMarkup(
+            <StaticRouter location="/"><DaySheet data={pocket} date="2026-11-15" size="wide" floating onDate={() => {}} onClose={() => {}} /></StaticRouter>,
+        );
+        expect(html).toContain('fixed bottom-6 right-6');
+        expect(html).toContain('lg:flex');
+        expect(html).not.toContain('absolute top-2.5');
+        expect(html).not.toContain('left:calc');
+        expect(html).toContain('href="/budget?date=2026-11-15"');
+    });
+
+    it('со срезом termTrajectory на 2 мар. с информационным хвостом «Следующий день» недоступна, а на полном ответе доступна', () => {
+        const withTail = {
+            horizon: { type: 'MONTHS', endDate: '2027-03-02', label: '3 мес (до 02.03)', fallback: false },
+            trajectory: [
+                { date: '2027-03-01', balance: 294_200, income: 0, expense: 0, balanceWithForecast: null, items: [] },
+                { date: '2027-03-02', balance: 294_200, income: 0, expense: 0, balanceWithForecast: null, items: [] },
+                { date: '2027-03-03', balance: 100_000, income: 0, expense: 194_200, balanceWithForecast: null, items: [] },
+            ],
+        } as unknown as PocketResponse;
+
+        const trimmed = renderToStaticMarkup(
+            <StaticRouter location="/"><DaySheet data={{ ...withTail, trajectory: termTrajectory(withTail) }} date="2027-03-02" size="wide" floating onDate={() => {}} onClose={() => {}} /></StaticRouter>,
+        );
+        expect(trimmed).toMatch(/aria-label="Следующий день" disabled=""/);
+
+        const full = renderToStaticMarkup(
+            <StaticRouter location="/"><DaySheet data={withTail} date="2027-03-02" size="wide" onDate={() => {}} onClose={() => {}} /></StaticRouter>,
+        );
+        expect(full).not.toMatch(/aria-label="Следующий день" disabled=""/);
     });
 });

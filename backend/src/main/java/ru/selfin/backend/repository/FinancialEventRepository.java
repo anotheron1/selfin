@@ -224,6 +224,11 @@ public interface FinancialEventRepository extends JpaRepository<FinancialEvent, 
            "  AND e.status = 'PLANNED'")
     Optional<LocalDate> findMaxActiveDateByRule(@Param("ruleId") UUID ruleId);
 
+    /**
+     * Снимает все открытые {@code PLANNED}-планы правила с {@code fromDate} при прекращении/удалении
+     * серии ({@code deleteScope}): открытый остаток частично оплаченных планов также уходит из
+     * прогноза, а уже записанные {@code FACT}-строки и {@code EXECUTED}-планы остаются.
+     */
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("UPDATE FinancialEvent e SET e.deleted = true, e.updatedAt = CURRENT_TIMESTAMP " +
            "WHERE e.recurringRule.id = :ruleId " +
@@ -233,11 +238,39 @@ public interface FinancialEventRepository extends JpaRepository<FinancialEvent, 
     int softDeletePlanEventsByRuleFromDate(@Param("ruleId") UUID ruleId,
                                            @Param("fromDate") LocalDate fromDate);
 
+    /**
+     * Снимает только неоплаченные {@code PLANNED}-планы правила с {@code fromDate} при перестройке
+     * серии ({@code regenerate}): частично оплаченные планы с живыми {@code FACT}-записями остаются
+     * на месте, чтобы сохранить связи {@code parentEventId} и не плодить дубли при генерации.
+     */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("UPDATE FinancialEvent e SET e.deleted = true, e.updatedAt = CURRENT_TIMESTAMP " +
+           "WHERE e.recurringRule.id = :ruleId " +
+           "  AND e.deleted = false " +
+           "  AND e.status = 'PLANNED' " +
+           "  AND e.date >= :fromDate " +
+           "  AND NOT EXISTS (SELECT f.id FROM FinancialEvent f " +
+           "                  WHERE f.parentEventId = e.id AND f.deleted = false)")
+    int softDeleteUnpaidPlanEventsByRuleFromDate(@Param("ruleId") UUID ruleId,
+                                                 @Param("fromDate") LocalDate fromDate);
+
     @Query("SELECT e.date FROM FinancialEvent e " +
            "WHERE e.recurringRule.id = :ruleId " +
            "  AND e.deleted = false " +
            "  AND e.status = 'EXECUTED'")
     Set<LocalDate> findExecutedDatesByRule(@Param("ruleId") UUID ruleId);
+
+    /**
+     * Даты плана правила, которые уже имеют записанный факт (исполненные целиком или оплаченные
+     * частично): {@link #softDeleteUnpaidPlanEventsByRuleFromDate} их не снимает, а генератор при
+     * перестройке серии пропускает, чтобы не плодить дубли и не рвать связь с фактом.
+     */
+    @Query("SELECT e.date FROM FinancialEvent e " +
+           "WHERE e.recurringRule.id = :ruleId " +
+           "  AND e.deleted = false " +
+           "  AND (e.status = 'EXECUTED' OR EXISTS (SELECT f.id FROM FinancialEvent f " +
+           "       WHERE f.parentEventId = e.id AND f.deleted = false))")
+    Set<LocalDate> findPreservedDatesByRule(@Param("ruleId") UUID ruleId);
 
     @Query("SELECT MAX(e.date) FROM FinancialEvent e " +
            "WHERE e.recurringRule.id = :ruleId " +

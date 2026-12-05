@@ -3,9 +3,11 @@ package ru.selfin.mcp;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.Month;
 import java.time.YearMonth;
+import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -297,7 +299,7 @@ final class PlanTools {
     private static boolean matchesRule(PlanInput plan, IndefinitePlanRule rule) {
         var repeat = plan.recurring();
         return repeat != null && repeat.endDate() == null && repeat.frequency().equals(rule.frequency())
-                && repeat.dayOfMonth() == rule.dayOfMonth() && rule.monthOfYear() == null
+                && Objects.equals(repeat.dayOfMonth(), rule.dayOfMonth()) && rule.monthOfYear() == null
                 && repeat.startDate().equals(rule.startDate()) && plan.type().equals(rule.type())
                 && plan.categoryId().equals(rule.categoryId()) && plan.priority().equals(rule.priority())
                 && plan.description().equals(rule.description()) && plan.plannedAmount().compareTo(rule.plannedAmount()) == 0;
@@ -551,6 +553,27 @@ final class PlanTools {
         LocalDate end = scheduleEnd(plan);
         YearMonth month = YearMonth.from(plan.date().isAfter(start) ? plan.date() : start);
         YearMonth last = YearMonth.from(end);
+        if ("WEEKLY".equals(rule.frequency())) {
+            DayOfWeek dow = rule.dayOfWeek() != null
+                    ? DayOfWeek.of(rule.dayOfWeek())
+                    : rule.startDate().getDayOfWeek();
+            for (; !month.isAfter(last); month = month.plusMonths(1)) {
+                LocalDate proposed = occurrence(plan, month, end);
+                if (proposed == null) {
+                    continue;
+                }
+                if (sameDescription) {
+                    LocalDate firstInMonth = month.atDay(1).isBefore(start) ? start : month.atDay(1);
+                    LocalDate hit = firstInMonth.with(TemporalAdjusters.nextOrSame(dow));
+                    if (YearMonth.from(hit).equals(month) && !hit.isAfter(end)) {
+                        return hit;
+                    }
+                } else if (proposed.getDayOfWeek() == dow && !proposed.isBefore(start)) {
+                    return proposed;
+                }
+            }
+            return null;
+        }
         int step = 1;
         int shortestMonth = 28;
         if ("YEARLY".equals(rule.frequency())) {
@@ -632,6 +655,9 @@ final class PlanTools {
             view.put("recurringFrequency", event.recurringFrequency());
             view.put("recurringDayOfMonth", event.recurringDayOfMonth());
             view.put("recurringMonthOfYear", event.recurringMonthOfYear());
+            if (event.recurringDayOfWeek() != null) {
+                view.put("recurringDayOfWeek", event.recurringDayOfWeek());
+            }
             view.put("recurringStartDate", event.recurringStartDate());
             view.put("recurringEndDate", event.recurringEndDate());
         }

@@ -13,13 +13,14 @@ vi.mock('../FormSheet', () => ({ default: ({ children }: { children: ReactNode }
 // Запросы «Ещё раз сегодня» — подменены: что уходит на сервер и что пишет строка снизу.
 const api = vi.hoisted(() => ({
     fetchPocket: vi.fn(), fetchFactPreview: vi.fn(), createStandaloneFact: vi.fn(), deleteEvent: vi.fn(), transferToFund: vi.fn(),
-    fetchEvents: vi.fn(), fetchAccounts: vi.fn(),
+    fetchAccounts: vi.fn(),
 }));
 vi.mock('../../api', async (orig) => ({ ...(await orig<object>()), ...api }));
 const { default: EventCard, writeDuplicate } = await import('./EventCard');
 const { AttemptKeys } = await import('../../lib/attemptKey');
 const { fmtRub } = await import('../../lib/format');
 const { default: QuickAddModal } = await import('../Fab');
+const { default: PlanFactSheet } = await import('../PlanFactSheet');
 
 const ev = (over: Partial<FinancialEvent>): FinancialEvent => ({
     id: 'e', date: '2026-11-12', categoryId: 'c', categoryName: 'Жильё и быт', type: 'EXPENSE', plannedAmount: 25000,
@@ -76,11 +77,19 @@ describe('карточка записи (S3-E2a)', () => {
 });
 
 describe('карточка: доход и перевод', () => {
-    it('доход — «+» и «доход»; перевод — «в копилку»', () => {
+    it('доход — «+» и «доход»; перевод — «в копилку», имя копилки не подменяется комментарием', () => {
         const inc = card({ ...FACT, type: 'INCOME', factAmount: 75000, parentEventId: null });
         expect(inc).toContain('запись · доход');
         expect(inc).toContain('+75 000');
-        expect(card({ ...FACT, type: 'FUND_TRANSFER', targetFundName: 'Отпуск' })).toContain('запись · в копилку');
+        const trFact = card({ ...FACT, parentEventId: null, type: 'FUND_TRANSFER', targetFundName: 'Отпуск', description: 'с премии' });
+        expect(trFact).toContain('Отпуск');
+        expect(trFact).toContain('запись · в копилку');
+        expect(trFact).toContain('Комментарий с премии');
+        const legacy = card({ ...FACT, parentEventId: null, type: 'FUND_TRANSFER', targetFundName: 'Египет', description: 'В копилку: Отпуск' });
+        expect(legacy).toContain('Комментарий В копилку: Отпуск');
+        const trPlan = card(ev({ type: 'FUND_TRANSFER', targetFundName: 'Отпуск', description: 'на билеты', priority: 'MEDIUM' }));
+        expect(trPlan).toContain('Отпуск');
+        expect(trPlan).toContain('Комментарий на билеты');
     });
 });
 
@@ -157,12 +166,43 @@ describe('правка той же формой (S3-E1a, S3-E1b)', () => {
         expect(one).not.toContain('Каждый месяц');
         expect(text(one)).toContain('План · 12 нояб.');
     });
-    it('перевод-план — тип не правится', () => {
-        expect(form(ev({ type: 'FUND_TRANSFER' }))).not.toContain('Расход или доход');
-        expect(form(ev({}))).toContain('Расход или доход');
+    it('перевод-план — тип не правится, поле комментария видно с maxLength=255 (общий расход без maxLength)', () => {
+        const trPlan = form(ev({ type: 'FUND_TRANSFER', targetFundId: 'f', targetFundName: 'Отпуск', description: 'на билеты' }));
+        expect(trPlan).not.toContain('Расход или доход');
+        expect(trPlan).toContain('Комментарий (необязательно)');
+        expect(trPlan).toContain('maxLength="255"');
+        expect(trPlan).toContain('value="на билеты"');
+        const trLegacy = form({ ...FACT, parentEventId: null, type: 'FUND_TRANSFER', targetFundId: 'f', targetFundName: 'Египет', description: 'В копилку: Отпуск' });
+        expect(trLegacy).toContain('Комментарий (необязательно)');
+        expect(trLegacy).toContain('maxLength="255"');
+        expect(trLegacy).toContain('В копилку: Отпуск');
+        const expense = form(ev({}));
+        expect(expense).toContain('Расход или доход');
+        expect(expense).not.toContain('maxLength="255"');
+    });
+    it('факт к плану перевода (PlanFactSheet): предзаполняет комментарий плана, maxLength=255 только у перевода', () => {
+        const html = renderToStaticMarkup(
+            <PlanFactSheet plan={ev({ type: 'FUND_TRANSFER', targetFundId: 'f', targetFundName: 'Отпуск', description: 'на билеты', priority: 'MEDIUM' })}
+                name="Отпуск" onClose={() => {}} onCreated={() => {}} />);
+        expect(html).toContain('Комментарий (необязательно)');
+        expect(html).toContain('maxLength="255"');
+        expect(html).toContain('value="на билеты"');
+        const expense = renderToStaticMarkup(
+            <PlanFactSheet plan={ev({ description: 'Аренда' })} name="Аренда" onClose={() => {}} onCreated={() => {}} />);
+        expect(expense).toContain('Название транзакции (необязательно)');
+        expect(expense).not.toContain('maxLength="255"');
+        expect(expense).not.toContain('value="Аренда"');
     });
     it('строка 28 февр. серии 31-го — повтор подписан по правилу', () => {
         expect(form({ ...SERIES, date: '2027-02-28', recurringDayOfMonth: 31 })).toContain('Каждый месяц, 31-го');
+    });
+    it('еженедельная серия — карточка и форма правки показывают «Каждую неделю, по средам»', () => {
+        const weekly = ev({
+            date: '2026-12-02', recurringRuleId: 'rw', recurringFrequency: 'WEEKLY',
+            recurringDayOfMonth: 2, recurringDayOfWeek: 3, recurringStartDate: '2026-12-02', recurringEndDate: null,
+        });
+        expect(card(weekly)).toContain('Каждую неделю, по средам');
+        expect(form(weekly, 'FOLLOWING')).toContain('Каждую неделю, по средам');
     });
     it('сумма и название заполнены', () => {
         const html = form(SERIES);
@@ -227,11 +267,14 @@ describe('writeDuplicate', () => {
         api.createStandaloneFact.mockResolvedValue({ id: 'new' });
         expect((await writeDuplicate(FACT, TODAY, new AttemptKeys())).text).not.toContain('Свободно');
     });
-    it('перевод в копилку — тем же переводом, что «Отложить»', async () => {
-        api.transferToFund.mockResolvedValue(undefined);
-        api.fetchEvents.mockResolvedValue([]);
-        await writeDuplicate({ ...FACT, type: 'FUND_TRANSFER', targetFundId: 'f', targetFundName: 'Отпуск' }, TODAY, new AttemptKeys());
-        expect(api.transferToFund.mock.calls.at(-1)?.slice(1)).toEqual(['f', 1240, true, undefined, TODAY]);
+    it('перевод в копилку переносит любой пользовательский текст и отменяет точный id из ответа', async () => {
+        api.transferToFund.mockResolvedValue({ transferEventId: 't-exact' });
+        const legacy = await writeDuplicate({ ...FACT, parentEventId: null, type: 'FUND_TRANSFER', targetFundId: 'f', targetFundName: 'Отпуск', description: 'В копилку: Отпуск' }, TODAY, new AttemptKeys());
+        expect(api.transferToFund.mock.calls.at(-1)?.slice(1)).toEqual(['f', 1240, true, undefined, TODAY, 'В копилку: Отпуск']);
+        await legacy.undo();
+        expect(api.deleteEvent).toHaveBeenCalledWith('t-exact');
+        await writeDuplicate({ ...FACT, parentEventId: null, type: 'FUND_TRANSFER', targetFundId: 'f', targetFundName: 'Отпуск', description: 'с премии' }, TODAY, new AttemptKeys());
+        expect(api.transferToFund.mock.calls.at(-1)?.slice(1)).toEqual(['f', 1240, true, undefined, TODAY, 'с премии']);
     });
 });
 
@@ -246,7 +289,7 @@ describe('сторожа по исходнику: нажатия проверя�
         expect(fab).toContain("}), series ? scope : 'THIS');");
     });
     it('карточка — по перечитанной строке: оплата в другой вкладке видна, снятая строка закрывает', () => {
-        expect(page).toMatch(/const inMonth = events\.find\(e => e\.id === card\.id\) \?\? after\.find\(e => e\.id === card\.id\);\s*const inFound = found\.result\?\.rows\.find\(e => e\.id === card\.id\);\s*const live = inMonth \?\? inFound \?\? \(farPlan\?\.id === card\.id \? farPlan : undefined\);/);
+        expect(page).toMatch(/const inMonth = events\.find\(e => e\.id === card\.id\) \?\? after\.find\(e => e\.id === card\.id\) \?\? before\.find\(e => e\.id === card\.id\);\s*const inFound = found\.result\?\.rows\.find\(e => e\.id === card\.id\);\s*const live = inMonth \?\? inFound \?\? \(farPlan\?\.id === card\.id \? farPlan : undefined\);/);
         expect(page).toContain('if (!live) return null;');
         expect(page).toContain('quickClose(live, allowedToday, anchorDate)');
     });
@@ -262,7 +305,7 @@ describe('сторожа по исходнику: нажатия проверя�
     });
     it('«По брони «…»» ищет бронь в месяце и найденном, иначе — в журнале вокруг даты записи, не поиском', () => {
         // Поиск не отдаёт брони, закрытые записями целиком (settledByFacts) — стенд 01.12: «Не удалось загрузить».
-        expect(page).toContain('const near = [...events, ...after, ...(found.result?.rows ?? [])].find(e => e.id === id);');
+        expect(page).toContain('const near = [...events, ...after, ...before, ...(found.result?.rows ?? [])].find(e => e.id === id);');
         expect(page).toContain('const { from, to } = planWindow(f);');
         expect(page).toContain('return fetchEvents(from, to).then(rows => {');
         expect(page).toContain('const plan = rows.find(e => e.id === id);');

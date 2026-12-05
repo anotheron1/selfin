@@ -51,6 +51,13 @@ public class RecurringRuleService {
                                       java.util.UUID targetFundId, String headRawInput,
                                       RecurringConfigDto cfg) {
         validateConfig(cfg);
+        boolean weekly = cfg.frequency() == ru.selfin.backend.model.enums.RecurringFrequency.WEEKLY;
+        int dayOfMonth = weekly && cfg.dayOfMonth() == null
+                ? cfg.startDate().getDayOfMonth()
+                : cfg.dayOfMonth();
+        Integer dayOfWeek = weekly
+                ? (cfg.dayOfWeek() != null ? cfg.dayOfWeek() : cfg.startDate().getDayOfWeek().getValue())
+                : null;
         RecurringRule rule = RecurringRule.builder()
                 .category(category)
                 .eventType(type)
@@ -58,8 +65,9 @@ public class RecurringRuleService {
                 .priority(priority != null ? priority : Priority.MEDIUM)
                 .description(description)
                 .frequency(cfg.frequency())
-                .dayOfMonth(cfg.dayOfMonth())
+                .dayOfMonth(dayOfMonth)
                 .monthOfYear(cfg.monthOfYear())
+                .dayOfWeek(dayOfWeek)
                 .startDate(cfg.startDate())
                 .endDate(cfg.endDate())
                 .build();
@@ -102,9 +110,10 @@ public class RecurringRuleService {
         // Срез 6, п. 1: цель перевода помнят строки серии, не правило, а генератор её не ставит. Без неё взнос после
         // правки серии в журнале вёл бы в никуда и «Оплачено» отвечало бы 400. Только у перевода: строки графика кредита
         // после правки серии ссылки не несут, его опознают по удалённым (CreditPaymentsIT.editedRule_stillRecognized).
+        // Читаем ДО удаления: после него строк серии с целью уже нет.
         java.util.UUID fundId = fundOf(locked);
-        eventRepo.softDeletePlanEventsByRuleFromDate(locked.getId(), from);
-        java.util.Set<LocalDate> executed = eventRepo.findExecutedDatesByRule(locked.getId());
+        eventRepo.softDeleteUnpaidPlanEventsByRuleFromDate(locked.getId(), from);
+        java.util.Set<LocalDate> preserved = eventRepo.findPreservedDatesByRule(locked.getId());
 
         // @Modifying(clearAutomatically) выше очистил persistence context: locked и его
         // прокси категории отсоединены. Перечитываем правило, иначе сгенерированные события
@@ -114,7 +123,7 @@ public class RecurringRuleService {
                 .orElseThrow(() -> new IllegalStateException("rule disappeared: " + locked.getId()));
 
         List<FinancialEvent> fresh = generator.generate(attached, from, horizonEnd).stream()
-                .filter(e -> !executed.contains(e.getDate()))
+                .filter(e -> !preserved.contains(e.getDate()))
                 .toList();
         fresh.forEach(e -> e.setTargetFundId(fundId));
         eventRepo.saveAll(fresh);
@@ -188,13 +197,18 @@ public class RecurringRuleService {
         ruleRepo.save(rule);
     }
 
+    public void applyDtoToRule(RecurringRule rule, ru.selfin.backend.dto.FinancialEventCreateDto dto) {
+        applyDtoToRule(rule, dto, null);
+    }
+
     /**
-     * Применяет редактируемые поля из FinancialEventCreateDto к правилу.
+     * Применяет редактируемые поля из FinancialEventCreateDto (и разрешённую категорию) к правилу.
      * Запрещено: смена startDate, type, frequency (см. spec, I8). Эти поля игнорируются
      * для frequency/type, но изменение startDate вызывает 400.
      * Также проверяет, что endDate не раньше startDate правила.
      */
-    public void applyDtoToRule(RecurringRule rule, ru.selfin.backend.dto.FinancialEventCreateDto dto) {
+    public void applyDtoToRule(RecurringRule rule, ru.selfin.backend.dto.FinancialEventCreateDto dto,
+                               Category category) {
         if (dto.recurring() != null && dto.recurring().startDate() != null
                 && !dto.recurring().startDate().equals(rule.getStartDate())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
@@ -206,16 +220,44 @@ public class RecurringRuleService {
                     "endDate must be >= startDate (I2)");
         }
         // Editable per-rule fields:
+        if (category != null) {
+            rule.setCategory(category);
+        }
         rule.setPlannedAmount(dto.plannedAmount());
         rule.setPriority(dto.priority() != null ? dto.priority() : rule.getPriority());
         rule.setDescription(dto.description());
         if (dto.recurring() != null) {
-            // dayOfMonth / monthOfYear are conceptually editable; spec §3 leaves this as a
-            // contract decision. We allow updating these — they only affect future regenerated
-            // dates; existing EXECUTED dates are preserved by regenerate().
-            rule.setDayOfMonth(dto.recurring().dayOfMonth());
-            rule.setMonthOfYear(dto.recurring().monthOfYear());
-            rule.setEndDate(dto.recurring().endDate());
+            var r = dto.recurring();
+            // dayOfMonth / monthOfYear / dayOfWeek are editable — they affect regenerated open plans;
+            // existing EXECUTED and partially paid plans are preserved by regenerate().
+            if (rule.getFrequency() == ru.selfin.backend.model.enums.RecurringFrequency.WEEKLY) {
+                if (r.monthOfYear() != null) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                            "monthOfYear must be null for WEEKLY (I1)");
+                }
+                int nextDow = r.dayOfWeek() != null
+                        ? r.dayOfWeek()
+                        : (dto.date() != null ? dto.date().getDayOfWeek().getValue()
+                                : (rule.getDayOfWeek() != null ? rule.getDayOfWeek()
+                                        : rule.getStartDate().getDayOfWeek().getValue()));
+                rule.setDayOfWeek(nextDow);
+                if (r.dayOfMonth() != null) {
+                    rule.setDayOfMonth(r.dayOfMonth());
+                } else if (dto.date() != null) {
+                    rule.setDayOfMonth(dto.date().getDayOfMonth());
+                }
+                rule.setMonthOfYear(null);
+            } else {
+                if (r.dayOfWeek() != null) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                            "dayOfWeek is allowed only for WEEKLY");
+                }
+                if (r.dayOfMonth() != null) {
+                    rule.setDayOfMonth(r.dayOfMonth());
+                }
+                rule.setMonthOfYear(r.monthOfYear());
+            }
+            rule.setEndDate(r.endDate());
         }
     }
 
@@ -226,13 +268,29 @@ public class RecurringRuleService {
         if (cfg.startDate().isBefore(LocalDate.now(clock))) {
             throw new IllegalArgumentException("startDate must be today or later (I3)");
         }
-        if (cfg.frequency() == ru.selfin.backend.model.enums.RecurringFrequency.YEARLY
-                && cfg.monthOfYear() == null) {
-            throw new IllegalArgumentException("monthOfYear required for YEARLY (I1)");
-        }
-        if (cfg.frequency() == ru.selfin.backend.model.enums.RecurringFrequency.MONTHLY
-                && cfg.monthOfYear() != null) {
-            throw new IllegalArgumentException("monthOfYear must be null for MONTHLY (I1)");
+        if (cfg.frequency() == ru.selfin.backend.model.enums.RecurringFrequency.WEEKLY) {
+            if (cfg.monthOfYear() != null) {
+                throw new IllegalArgumentException("monthOfYear must be null for WEEKLY (I1)");
+            }
+            int expectedDow = cfg.startDate().getDayOfWeek().getValue();
+            if (cfg.dayOfWeek() != null && cfg.dayOfWeek() != expectedDow) {
+                throw new IllegalArgumentException("dayOfWeek must match startDate weekday for WEEKLY");
+            }
+        } else {
+            if (cfg.dayOfMonth() == null) {
+                throw new IllegalArgumentException("dayOfMonth is required for " + cfg.frequency());
+            }
+            if (cfg.dayOfWeek() != null) {
+                throw new IllegalArgumentException("dayOfWeek must be null for " + cfg.frequency());
+            }
+            if (cfg.frequency() == ru.selfin.backend.model.enums.RecurringFrequency.YEARLY
+                    && cfg.monthOfYear() == null) {
+                throw new IllegalArgumentException("monthOfYear required for YEARLY (I1)");
+            }
+            if (cfg.frequency() == ru.selfin.backend.model.enums.RecurringFrequency.MONTHLY
+                    && cfg.monthOfYear() != null) {
+                throw new IllegalArgumentException("monthOfYear must be null for MONTHLY (I1)");
+            }
         }
         if (cfg.endDate() != null && cfg.endDate().isBefore(cfg.startDate())) {
             throw new IllegalArgumentException("endDate must be >= startDate (I2)");

@@ -129,4 +129,53 @@ class RecurringEventGeneratorTest {
 
         assertThat(events).isEmpty();
     }
+
+    private RecurringRule weeklyRule(LocalDate start, LocalDate end, Integer dayOfWeek) {
+        Category cat = Category.builder().id(UUID.randomUUID()).build();
+        return RecurringRule.builder()
+                .id(UUID.randomUUID())
+                .category(cat)
+                .eventType(EventType.EXPENSE)
+                .plannedAmount(new BigDecimal("1500"))
+                .frequency(RecurringFrequency.WEEKLY)
+                .dayOfMonth(start.getDayOfMonth())
+                .dayOfWeek(dayOfWeek)
+                .startDate(start)
+                .endDate(end)
+                .build();
+    }
+
+    @Test
+    void weekly_generates_across_month_and_leap_year_boundaries() {
+        // 2026-01-28 (среда) -> переход через февраль (28 дней) в март
+        var rule = weeklyRule(LocalDate.of(2026, 1, 28), LocalDate.of(2026, 3, 5), 3);
+        var events = generator.generate(rule, rule.getStartDate(), rule.getEndDate());
+        assertThat(events).extracting("date").containsExactly(
+                LocalDate.of(2026, 1, 28),
+                LocalDate.of(2026, 2, 4),
+                LocalDate.of(2026, 2, 11),
+                LocalDate.of(2026, 2, 18),
+                LocalDate.of(2026, 2, 25),
+                LocalDate.of(2026, 3, 4));
+
+        // Високосный февраль 2028: 2028-02-23 (среда) -> 2028-03-01
+        var leap = weeklyRule(LocalDate.of(2028, 2, 23), LocalDate.of(2028, 3, 10), 3);
+        assertThat(generator.generate(leap, leap.getStartDate(), leap.getEndDate()))
+                .extracting("date")
+                .containsExactly(
+                        LocalDate.of(2028, 2, 23),
+                        LocalDate.of(2028, 3, 1),
+                        LocalDate.of(2028, 3, 8));
+    }
+
+    @Test
+    void weekly_from_after_start_aligns_to_next_or_same_weekday_and_crosses_year() {
+        var rule = weeklyRule(LocalDate.of(2026, 12, 21), LocalDate.of(2027, 1, 12), 1); // понедельник
+        // from = вторник 2026-12-22 -> следующий понедельник 2026-12-28 -> 2027-01-04 -> 2027-01-11
+        var events = generator.generate(rule, LocalDate.of(2026, 12, 22), rule.getEndDate());
+        assertThat(events).extracting("date").containsExactly(
+                LocalDate.of(2026, 12, 28),
+                LocalDate.of(2027, 1, 4),
+                LocalDate.of(2027, 1, 11));
+    }
 }

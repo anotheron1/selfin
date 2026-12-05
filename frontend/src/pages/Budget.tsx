@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { fetchEvents, fetchEventMonths, cycleEventPriority, createLinkedFact, fetchCheckpoints, fetchAccounts, fetchCategories } from '../api';
 import { CHANGED } from '../api/client';
 import type { Category, FinancialEvent, HintsSettings, ScopeEnum } from '../types/api';
-import { afterMonth, expectationGroups, expectationsHeader, journalDate, journalView, recordTo, type ExpectationGroup } from '../lib/journalSections';
+import { afterMonth, beforeMonth, expectationGroups, expectationsHeader, journalDate, journalView, recordTo, type ExpectationGroup } from '../lib/journalSections';
 import { weekGrid } from '../lib/weekGrid';
 import {
     firstJournal, JOURNAL_PAID_HINT, JOURNAL_PLUS_HINT, journalCircleHint, loadHints, saveHints, type HintId,
@@ -17,7 +17,7 @@ import { type JournalOpen, readJournalPosition, saveJournalPosition, sessionStor
 import PlanFactSheet from '../components/PlanFactSheet';
 import QuickAddModal from '../components/Fab';
 import UndoToast from '../components/UndoToast';
-import { openUpdateBalances } from '../components/frame/AppFrame';
+import { openUpdateBalances, SectionTrack } from '../components/frame/AppFrame';
 import { ApiError } from '../api/client';
 import EventCard, { type Written } from '../components/journal/EventCard';
 import { DayHint } from '../components/today/HintBubble';
@@ -60,10 +60,13 @@ export default function Budget({ refreshSignal }: { refreshSignal?: number }) {
     const shownKey = `${year}-${month}`;
     const keyNow = useRef(shownKey);
     keyNow.current = shownKey;
-    const [loaded, setLoaded] = useState<{ key: string; events: FinancialEvent[]; after: FinancialEvent[] }>({ key: '', events: [], after: [] });
+    const [loaded, setLoaded] = useState<{ key: string; events: FinancialEvent[]; after: FinancialEvent[]; before: FinancialEvent[] }>({
+        key: '', events: [], after: [], before: [],
+    });
     const [fetching, setFetching] = useState(true);
     const events = loaded.key === shownKey ? loaded.events : [];
     const after = loaded.key === shownKey ? loaded.after : [];
+    const before = loaded.key === shownKey ? loaded.before : [];
     const loading = fetching || loaded.key !== shownKey;
     // Чтение месяца упало — сказать и дать повторить; чужой месяц по-прежнему не показывается (ревью Codex на #232).
     const [failedKey, setFailedKey] = useState<string | null>(null);
@@ -73,14 +76,24 @@ export default function Budget({ refreshSignal }: { refreshSignal?: number }) {
     // Бронь из «По брони «…»» другого месяца (решение 73, п. 11): прочитана один раз, ни месяц, ни поиск её не перечитывают.
     const [farPlan, setFarPlan] = useState<FinancialEvent | null>(null);
     const [editing, setEditing] = useState<{ event: FinancialEvent; scope: ScopeEnum } | null>(null);
-    // «Ещё раз сегодня» из карточки — строка снизу с «Отменить» (S3-F3).
-    const [written, setWritten] = useState<Written | null>(null);
-    // Запись к плану (PlanFactSheet) открывается из «своё», из «Записать» ожидания и из «Оплачено» брони до сверки.
-    const [factSheet, setFactSheet] = useState<{ planId: string; anchorDate?: string } | null>(null);
+    // Счётчик открытий форм и всплывашек: повторный ввод из ожиданий во время UndoToast сразу открывает свежую форму
+    // сменой ключа, а позднее завершение старого «Отменить» или таймера не закрывает новую форму или новую всплывашку.
+    const modalSeq = useRef(0);
+    // Строка снизу с «Отменить» (S3-F3): «Ещё раз сегодня» из карточки и «Записать» к выбранной строке плана.
+    const [written, setWritten] = useState<(Written & { id: number }) | null>(null);
+    // Запись к плану (PlanFactSheet) открывается из «своё», из «Записать» выбранной строки ожидания и из «Оплачено» брони до сверки.
+    const [factSheet, setFactSheet] = useState<{ id: number; planId: string; anchorDate?: string; fromExpectation?: boolean } | null>(null);
     // Ожидания (пп. 10–11): лист на телефоне, нажатая клетка сетки на 1440 — своя у месяца, форма «+» с категорией.
     const [sheetKey, setSheetKey] = useState<string | null>(null);
     const [cell, setCell] = useState<{ key: string; row: number; col: number } | null>(null);
-    const [adding, setAdding] = useState<ExpectationGroup['preset'] | null>(null);
+    const [adding, setAdding] = useState<{ id: number; preset: ExpectationGroup['preset'] } | null>(null);
+    const showWritten = (w: Written) => { setAdding(null); setWritten({ ...w, id: ++modalSeq.current }); };
+    const openAdding = (preset: ExpectationGroup['preset']) => { setWritten(null); setAdding({ id: ++modalSeq.current, preset }); };
+    const openFactSheet = (next: { planId: string; anchorDate?: string; fromExpectation?: boolean }) => {
+        setAdding(null);
+        setWritten(null);
+        setFactSheet({ id: ++modalSeq.current, ...next });
+    };
     // Категории, которые форма «+» запишет ожиданием: живые и не «брони». Ожидание из других — к строке (recordTo).
     // Не пришли — форма «+».
     const [viaForm, setViaForm] = useState<Set<string> | null>(null);
@@ -139,13 +152,18 @@ export default function Budget({ refreshSignal }: { refreshSignal?: number }) {
         if (!silent) setFetching(true);
         // Брони, записанные до начала этого чтения: его успех их освобождает.
         const releases = guard.readStarted();
-        // Записи шести дней после месяца — только для ожиданий: они могут встать к строкам его конца (afterMonth).
-        // Не прочлись — журнал всё равно показывается, без них.
+        // Записи шести дней после месяца и планы шести дней до месяца — только для ожиданий на границе месяца
+        // (afterMonth / beforeMonth): один план открывается из обоих месяцев без удвоения сумм.
         const tail = afterMonth(year, month);
-        return Promise.all([fetchEvents(start, end), fetchEvents(tail.start, tail.end).catch(() => [] as FinancialEvent[])])
-            .then(([data, next]) => {
+        const prev = beforeMonth(year, month);
+        return Promise.all([
+            fetchEvents(start, end),
+            fetchEvents(tail.start, tail.end).catch(() => [] as FinancialEvent[]),
+            fetchEvents(prev.start, prev.end).catch(() => [] as FinancialEvent[]),
+        ])
+            .then(([data, next, prior]) => {
                 document.querySelectorAll('.pf-hovered').forEach(el => el.classList.remove('pf-hovered'));
-                if (keyNow.current === key) setLoaded({ key, events: data, after: next });
+                if (keyNow.current === key) setLoaded({ key, events: data, after: next, before: prior });
                 guard.readSucceeded(releases);
                 guardChanged();
             }, (err) => {
@@ -185,7 +203,10 @@ export default function Budget({ refreshSignal }: { refreshSignal?: number }) {
             // будущий — к «Впереди», прошедший — к его неделе.
             const week = [...document.querySelectorAll<HTMLElement>('section[data-week-start]')]
                 .find(w => w.dataset.weekStart! <= target.iso && target.iso <= w.dataset.weekEnd!);
-            const el = document.getElementById(`day-${target.iso}`)
+            const timeline = document.getElementById(`timeline-day-${target.iso}`);
+            const day = document.getElementById(`day-${target.iso}`);
+            const preferTimeline = target.iso > today || Number(timeline?.dataset.timelineRows ?? 0) > 0;
+            const el = (preferTimeline ? timeline ?? day : day ?? timeline)
                 ?? document.querySelector<HTMLElement>(`[data-date="${target.iso}"]`)
                 ?? (target.iso > today ? document.querySelector<HTMLElement>('[data-ahead]') : week);
             if (el) {
@@ -229,7 +250,7 @@ export default function Budget({ refreshSignal }: { refreshSignal?: number }) {
     const onPaid = (plan: FinancialEvent, d: QuickClose) => {
         if (d.kind === 'tap') closePlan(plan, d.amount, d.date);
         // Бронь раньше сверки: деньги ушли до неё или после — вопрос вместо поля даты (S3-F6b).
-        if (d.kind === 'askDate') setFactSheet({ planId: plan.id, anchorDate: d.anchorDate });
+        if (d.kind === 'askDate') openFactSheet({ planId: plan.id, anchorDate: d.anchorDate });
     };
 
     // Фоновое обновление после записи через «+» и после возврата на вкладку (без сброса прокрутки)
@@ -238,8 +259,9 @@ export default function Budget({ refreshSignal }: { refreshSignal?: number }) {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [refreshSignal]);
 
-    const view = journalView(events, year, month, today);
-    const groups = expectationGroups(events, year, month, today, after);
+    const monthIso = `${year}-${String(month + 1).padStart(2, '0')}`;
+    const view = journalView(events, year, month, today, before);
+    const groups = expectationGroups(events, year, month, today, after, before);
     const header = expectationsHeader(events);
     const expTitle = `${PRIORITY_DOT_CONFIG.MEDIUM.plural} месяца`;
     const grid = weekGrid(groups, year, month, today);
@@ -249,9 +271,14 @@ export default function Budget({ refreshSignal }: { refreshSignal?: number }) {
     const sheetGroup = groups.find(g => g.key === sheetKey) ?? null;
     // Пока сверка не пришла, граница — сегодня: всё прошлое спрашивает дату, а не пишет её наугад.
     const anchorDate = anchor.loaded ? anchor.date : today;
+    const restoredOpen = saved && saved.year === year && saved.month === month ? saved.open : undefined;
+    const initialOpen = target && target.year === year && target.month === month
+        ? { ...restoredOpen, ahead: true, weeks: restoredOpen?.weeks ?? {}, date: target.iso }
+        : restoredOpen;
 
     // Первый журнал (п. 6, S3-N1): у «Оплачено | своё» — первая бронь расхода на этой неделе: она всегда раскрыта.
-    const firstBron = view.weeks.find(w => w.current)?.days.flatMap(d => d.plans).find(r => r.kind === 'bron' && !r.income);
+    const firstBron = view.ahead?.days.flatMap(d => d.rows).find(r => !r.fact && r.kind === 'bron' && !r.income)
+        ?? view.weeks.find(w => w.current)?.days.flatMap(d => d.plans).find(r => r.kind === 'bron' && !r.income);
     const shown = loading ? [] : firstJournal({
         current: year === now.getFullYear() && month === now.getMonth(), events, circle: groups.length > 0, paid: firstBron != null,
     }, hints);
@@ -262,50 +289,50 @@ export default function Budget({ refreshSignal }: { refreshSignal?: number }) {
     const circleHint = groups.length > 0 ? journalCircleHint(groups[0].title) : '';
     const record = (g: ExpectationGroup, line?: FinancialEvent) => {
         const to = recordTo(g, line, viaForm ?? undefined);
-        void ('planId' in to ? setFactSheet({ planId: to.planId }) : setAdding(to.preset));
+        void ('planId' in to ? openFactSheet({ planId: to.planId, fromExpectation: true }) : openAdding(to.preset));
     };
 
     return (
         <>
+            <SectionTrack tools={(
+                <div ref={topRef} className="sticky top-0 z-30 bg-sf-page px-4 pb-2 pt-3 lg:ml-auto lg:min-w-[540px] lg:flex-1 lg:px-0">
+                    <div className="flex items-center gap-3 lg:justify-end">
+                        <div className={cn('shrink-0', searching && 'hidden lg:block')}>
+                            <MonthPicker year={year} month={month} loadMonths={fetchEventMonths}
+                                onChange={(y, m) => { setYear(y); setMonth(m); }} />
+                        </div>
+                        {!searching && (
+                            <IconButton aria-label="Поиск по журналу" onClick={openSearch}
+                                className="ml-auto bg-sf-chip hover:bg-sf-chip-hover lg:hidden">
+                                <Search size={18} strokeWidth={1.8} />
+                            </IconButton>
+                        )}
+                        <SearchField ref={searchRef} value={criteria.q} open={searching}
+                            onChange={q => setCriteria(c => ({ ...c, q }))} onOpen={openSearch} onClose={closeSearch}
+                            className={cn('min-w-0 flex-1 lg:max-w-[320px] xl:max-w-[440px]', !searching && 'hidden lg:flex')} />
+                    </div>
+                    {searching && (
+                        <div className="mt-3 lg:flex lg:justify-end">
+                            <SearchChips criteria={criteria} categories={categories} onChange={setCriteria} />
+                        </div>
+                    )}
+                    {!searching && !loading && groups.length > 0 && (
+                        <div className="mt-3 lg:hidden">
+                            <div className="mb-2.5 flex items-baseline justify-between gap-2">
+                                <span className="shrink-0 whitespace-nowrap text-sf-button font-semibold">{expTitle}</span>
+                                {header && <span className="text-right text-sf-label text-sf-muted">{header}</span>}
+                            </div>
+                            <ExpectationCircles groups={groups} onRecord={g => record(g)} onOpen={g => setSheetKey(g.key)}
+                                hint={bubble('journal-circle', circleHint, 'up', 'left-[38px]', 'left-0 top-[100px] w-[290px]')} />
+                        </div>
+                    )}
+                </div>
+            )} />
             <div className="relative px-4 pb-6 font-sf text-sf-ink">
                 {/* «+» на 1440 — «Записать» в полосе разделов над экраном: пузырь под ней, уголок вверх. */}
                 {bubble('journal-plus', JOURNAL_PLUS_HINT, 'up', 'right-[84px]', 'hidden lg:block right-[calc(var(--sf-gutter)+20px)] -top-[118px] w-[270px]')}
                 <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_480px] lg:items-start lg:gap-12">
                 <div className="min-w-0">
-                    {/* Строка месяца и кружки ожиданий стоят, список листается под ними (ANO-227 п. 1); на 1440 — тоже (решение 73, п. 10). */}
-                    <div ref={topRef} className="sticky top-0 z-30 -mx-4 bg-sf-page px-4 pb-2 pt-3">
-                        <div className="flex items-center gap-3">
-                            <div className={cn(searching && 'hidden lg:block')}>
-                                <MonthPicker year={year} month={month} loadMonths={fetchEventMonths}
-                                    onChange={(y, m) => { setYear(y); setMonth(m); }} />
-                            </div>
-                            {!searching && (
-                                <IconButton aria-label="Поиск по журналу" onClick={openSearch}
-                                    className="ml-auto bg-sf-chip hover:bg-sf-chip-hover lg:hidden">
-                                    <Search size={18} strokeWidth={1.8} />
-                                </IconButton>
-                            )}
-                            <SearchField ref={searchRef} value={criteria.q} open={searching}
-                                onChange={q => setCriteria(c => ({ ...c, q }))} onOpen={openSearch} onClose={closeSearch}
-                                className={cn('flex-1 lg:max-w-[440px]', !searching && 'hidden lg:flex')} />
-                        </div>
-                        {searching && (
-                            <div className="mt-3">
-                                <SearchChips criteria={criteria} categories={categories} onChange={setCriteria} />
-                            </div>
-                        )}
-                        {!searching && !loading && header && (
-                            <div className="mt-3 lg:hidden">
-                                <div className="mb-2.5 flex items-baseline justify-between gap-2">
-                                    <span className="shrink-0 whitespace-nowrap text-sf-button font-semibold">{expTitle}</span>
-                                    <span className="text-right text-sf-label text-sf-muted">{header}</span>
-                                </div>
-                                <ExpectationCircles groups={groups} onRecord={g => record(g)} onOpen={g => setSheetKey(g.key)}
-                                    hint={bubble('journal-circle', circleHint, 'up', 'left-[38px]', 'left-0 top-[100px] w-[290px]')} />
-                            </div>
-                        )}
-                    </div>
-
                     {searching && (
                         <SearchResults criteria={criteria} result={found.result} fresh={found.fresh} failed={found.failed}
                             onRetry={found.retry} onRow={setCard} />
@@ -322,10 +349,7 @@ export default function Budget({ refreshSignal }: { refreshSignal?: number }) {
                             : <p className="animate-pulse py-6 text-center text-sf-note text-sf-muted">Загрузка…</p>
                         : <JournalList key={`${year}-${month}`} view={view} allowedToday={allowedToday} anchorDate={anchorDate}
                             openDate={target?.iso} onOpened={onOpened}
-                            opened={placed.current ? undefined
-                                : saved && saved.year === year && saved.month === month ? saved.open
-                                : target && target.year === year && target.month === month && target.iso > today ? { ahead: true, weeks: {} }
-                                : undefined}
+                            opened={placed.current ? undefined : initialOpen}
                             busy={(id) => guard.held(id)} failed={(id) => closeFailedId === id} stale={(id) => guard.stale(id)}
                             highlight={highlight}
                             paidHint={firstBron && {
@@ -335,7 +359,7 @@ export default function Budget({ refreshSignal }: { refreshSignal?: number }) {
                             handlers={{
                                 onRow: setCard,
                                 onPaid,
-                                onOwn: (plan) => setFactSheet({ planId: plan.id }),
+                                onOwn: (plan) => openFactSheet({ planId: plan.id }),
                                 onCycle: (plan) => { cycleEventPriority(plan.id).then(() => load(true)).catch(console.error); },
                                 onRefresh: () => { load(true).catch(console.error); },
                             }} />}
@@ -349,8 +373,8 @@ export default function Budget({ refreshSignal }: { refreshSignal?: number }) {
                             <span className="shrink-0 whitespace-nowrap text-sf-button font-semibold">{expTitle}</span>
                             {header && <span className="text-right text-sf-label text-sf-muted">{header}</span>}
                         </div>
-                        {header
-                            ? <WeekGrid grid={grid} selected={selected} onSelect={(row, col) => setCell({ key: shownKey, row, col })}
+                        {groups.length > 0
+                            ? <WeekGrid grid={grid} selected={selected} month={monthIso} onSelect={(row, col) => setCell({ key: shownKey, row, col })}
                                 onRecord={record} onEdit={(line) => setEditing({ event: line, scope: 'FOLLOWING' })}
                                 hint={bubble('journal-circle', circleHint, 'up', 'left-3', 'left-0 top-full mt-1 w-[290px]')} />
                             : <p className="px-1 text-sf-label text-sf-muted">В этом месяце ожиданий нет.</p>}
@@ -362,7 +386,7 @@ export default function Budget({ refreshSignal }: { refreshSignal?: number }) {
                 // Строка — из перечитанного журнала: оплату в другой вкладке карточка видит, снятая строка карточку
                 // закрывает (ревью Codex #236) — иначе «Оплачено» записало бы старый остаток второй раз.
                 // Из поиска — строка любого месяца: ищется и в найденном, которое тоже перечитывается.
-                const inMonth = events.find(e => e.id === card.id) ?? after.find(e => e.id === card.id);
+                const inMonth = events.find(e => e.id === card.id) ?? after.find(e => e.id === card.id) ?? before.find(e => e.id === card.id);
                 const inFound = found.result?.rows.find(e => e.id === card.id);
                 const live = inMonth ?? inFound ?? (farPlan?.id === card.id ? farPlan : undefined);
                 if (!live) return null;
@@ -375,7 +399,7 @@ export default function Budget({ refreshSignal }: { refreshSignal?: number }) {
                 // Не нашлась — false, карточка записи скажет сама.
                 const openPlan = (f: FinancialEvent) => {
                     const id = f.parentEventId!;
-                    const near = [...events, ...after, ...(found.result?.rows ?? [])].find(e => e.id === id);
+                    const near = [...events, ...after, ...before, ...(found.result?.rows ?? [])].find(e => e.id === id);
                     if (near) { setCard(near); return Promise.resolve(true); }
                     const { from, to } = planWindow(f);
                     return fetchEvents(from, to).then(rows => {
@@ -390,36 +414,43 @@ export default function Budget({ refreshSignal }: { refreshSignal?: number }) {
                         onClose={() => setCard(null)}
                         onEdit={(scope) => { setCard(null); setEditing({ event: live, scope }); }}
                         onPaid={() => { if (pay) onPaid(live, pay); }}
-                        onOwn={() => setFactSheet({ planId: live.id })}
-                        onWritten={setWritten}
+                        onOwn={() => openFactSheet({ planId: live.id })}
+                        onWritten={showWritten}
                         onOpenPlan={() => openPlan(live)} />
                 );
             })()}
             {editing && <QuickAddModal key={editing.event.id} edit={editing} onClose={() => setEditing(null)} onSuccess={() => {}} />}
             {written && (
                 // 404 — запись уже снята: повтор после потерянного ответа — тоже отмена (ревью Codex #235).
-                <UndoToast text={written.text} onDone={() => setWritten(null)}
+                <UndoToast key={written.id} text={written.text}
+                    onDone={() => setWritten(cur => (cur?.id === written.id ? null : cur))}
                     onRefresh={written.credit ? () => { openUpdateBalances(); setWritten(null); } : undefined}
                     onUndo={() => written.undo().catch(e => { if (!(e instanceof ApiError && e.status === 404)) throw e; })} />
             )}
             {/* «+» на телефоне — в капсуле снизу: пузырь над ней, уголок вниз. */}
             {bubble('journal-plus', JOURNAL_PLUS_HINT, 'down', 'left-[112px]', 'fixed bottom-[92px] left-1/2 z-40 -ml-[118px] w-[236px] lg:hidden')}
             {sheetGroup && (
-                <ExpectationSheet key={sheetGroup.key} group={sheetGroup} onClose={() => setSheetKey(null)}
+                <ExpectationSheet key={sheetGroup.key} group={sheetGroup} month={monthIso} onClose={() => setSheetKey(null)}
                     onEdit={line => { setSheetKey(null); setEditing({ event: line, scope: 'FOLLOWING' }); }}
                     onRecord={line => { setSheetKey(null); record(sheetGroup, line); }} />
             )}
-            {adding && <QuickAddModal preset={adding} onClose={() => setAdding(null)} onSuccess={() => {}} />}
+            {adding && <QuickAddModal key={adding.id} preset={adding.preset}
+                onClose={() => setAdding(cur => (cur?.id === adding.id ? null : cur))} onSuccess={() => {}} />}
             {factSheet && (() => {
-                // Строка ожидания может быть из шести дней после месяца (afterMonth) — ищется и там.
+                // Строка ожидания может быть из шести дней после или до месяца (afterMonth / beforeMonth) — ищется и там.
                 const plan = events.find(e => e.id === factSheet.planId) ?? after.find(e => e.id === factSheet.planId)
+                    ?? before.find(e => e.id === factSheet.planId)
                     ?? found.result?.rows.find(e => e.id === factSheet.planId);
                 return plan && (
-                    <PlanFactSheet key={factSheet.planId} plan={plan} name={eventName(plan)}
+                    <PlanFactSheet key={factSheet.id} plan={plan} name={eventName(plan)}
                         askDate={factSheet.anchorDate ? { anchorDate: factSheet.anchorDate } : undefined}
                         checkpointDate={anchor.loaded ? anchor.date : undefined}
-                        onClose={() => setFactSheet(null)}
-                        onCreated={() => { load(true).catch(console.error); setFactSheet(null); }} />
+                        onClose={() => setFactSheet(cur => (cur?.id === factSheet.id ? null : cur))}
+                        onCreated={(w) => {
+                            load(true).catch(console.error);
+                            setFactSheet(cur => (cur?.id === factSheet.id ? null : cur));
+                            if (w && factSheet.fromExpectation) showWritten(w);
+                        }} />
                 );
             })()}
         </>

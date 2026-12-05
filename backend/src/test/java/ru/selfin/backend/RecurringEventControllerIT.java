@@ -9,6 +9,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
@@ -54,6 +55,9 @@ class RecurringEventControllerIT {
 
     @Autowired
     FinancialEventRepository eventRepository;
+
+    @Autowired
+    JdbcTemplate jdbcTemplate;
 
     /** Получить первую попавшуюся категорию из БД (засеяны V2 миграцией) */
     private String getFirstCategoryId() throws Exception {
@@ -931,16 +935,15 @@ class RecurringEventControllerIT {
     }
 
     // ─────────────────────────────────────────────────────────────────────────
-    // Task 4.10 — invalid recurring.frequency=WEEKLY rejected with 400
+    // Task 4.10 — invalid recurring.frequency=BIWEEKLY rejected with 400 (no extra frequencies)
     // ─────────────────────────────────────────────────────────────────────────
 
     @Test
-    void invalidFrequency_weekly_returns_400() throws Exception {
+    void invalidFrequency_biweekly_returns_400() throws Exception {
         String catId = getFirstCategoryId();
         LocalDate startDate = LocalDate.now().plusDays(1);
 
-        // WEEKLY is not a valid RecurringFrequency enum value — Jackson will throw
-        // HttpMessageNotReadableException → GlobalExceptionHandler returns 400
+        // Only WEEKLY, MONTHLY, YEARLY are valid — BIWEEKLY must be rejected with 400
         String body = """
             {
               "date": "%s",
@@ -948,9 +951,9 @@ class RecurringEventControllerIT {
               "type": "EXPENSE",
               "plannedAmount": 1000,
               "priority": "MEDIUM",
-              "description": "Еженедельно",
+              "description": "Раз в две недели",
               "recurring": {
-                "frequency": "WEEKLY",
+                "frequency": "BIWEEKLY",
                 "dayOfMonth": 5,
                 "startDate": "%s"
               }
@@ -963,5 +966,453 @@ class RecurringEventControllerIT {
                         .content(body))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.status").value(400));
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Weekly recurring: generation, month transition, THIS/FOLLOWING/ALL, finish, lazy-extend
+    // ─────────────────────────────────────────────────────────────────────────
+
+    @Test
+    void weeklyRecurring_generate_monthTransition_editScopes_finish_and_lazyExtend() throws Exception {
+        String catA = createCategory("Продукты-неделя", "EXPENSE");
+        String catB = createCategory("Кафе-неделя", "EXPENSE");
+
+        // Start on a Wednesday near the end of next month so the 6-week series crosses a month boundary
+        LocalDate base = LocalDate.now().plusMonths(1).withDayOfMonth(20);
+        LocalDate start = base.with(java.time.temporal.TemporalAdjusters.nextOrSame(java.time.DayOfWeek.WEDNESDAY));
+        LocalDate end = start.plusWeeks(5);
+
+        String createBody = """
+            {
+              "date": "%s",
+              "categoryId": "%s",
+              "type": "EXPENSE",
+              "plannedAmount": 4000,
+              "priority": "MEDIUM",
+              "description": "Закупка продуктов",
+              "recurring": {
+                "frequency": "WEEKLY",
+                "dayOfMonth": %d,
+                "dayOfWeek": 3,
+                "startDate": "%s",
+                "endDate": "%s"
+              }
+            }
+            """.formatted(start, catA, start.getDayOfMonth(), start, end);
+
+        String createResp = mockMvc.perform(post("/api/v1/events")
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(createBody))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.recurringFrequency").value("WEEKLY"))
+                .andExpect(jsonPath("$.recurringDayOfWeek").value(3))
+                .andReturn().getResponse().getContentAsString();
+
+        UUID ruleId = UUID.fromString(objectMapper.readTree(createResp).get("recurringRuleId").asText());
+        List<Map<String, Object>> created = eventsOfRule(ruleId, start, end);
+        assertThat(created).hasSize(6);
+        assertThat(created).extracting(e -> (String) e.get("date")).containsExactly(
+                start.toString(),
+                start.plusWeeks(1).toString(),
+                start.plusWeeks(2).toString(),
+                start.plusWeeks(3).toString(),
+                start.plusWeeks(4).toString(),
+                start.plusWeeks(5).toString());
+        // Verify series actually crosses a month boundary
+        assertThat(start.getMonth()).isNotEqualTo(end.getMonth());
+
+        // 1. THIS edit on week #2 (index 1) -> only index 1 changes
+        String w2Id = (String) created.get(1).get("id");
+        String w2Date = (String) created.get(1).get("date");
+        mockMvc.perform(put("/api/v1/events/" + w2Id).param("scope", "THIS")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                            {"date": "%s", "categoryId": "%s", "type": "EXPENSE",
+                             "plannedAmount": 4500, "priority": "MEDIUM", "description": "Разовая правка"}
+                            """.formatted(w2Date, catA)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.plannedAmount").value(4500));
+
+        // 2. FOLLOWING edit on week #3 (index 2): move Wednesday -> Monday of SAME week + change category & amount!
+        //    Weeks #1 and #2 (earlier in the same month!) MUST remain untouched!
+        String w3Id = (String) created.get(2).get("id");
+        LocalDate w3Monday = start.plusWeeks(2).minusDays(2);
+        mockMvc.perform(put("/api/v1/events/" + w3Id).param("scope", "FOLLOWING")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                            {"date": "%s", "categoryId": "%s", "type": "EXPENSE",
+                             "plannedAmount": 5000, "priority": "MEDIUM", "description": "Продукты пн",
+                             "recurring": {"frequency": "WEEKLY", "dayOfMonth": %d, "dayOfWeek": 1, "endDate": "%s"}}
+                            """.formatted(w3Monday, catB, w3Monday.getDayOfMonth(), end)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.date").value(w3Monday.toString()))
+                .andExpect(jsonPath("$.categoryId").value(catB))
+                .andExpect(jsonPath("$.recurringDayOfWeek").value(1));
+
+        List<Map<String, Object>> afterFollowing = eventsOfRule(ruleId, start, end);
+        assertThat(afterFollowing).extracting(e -> (String) e.get("date")).containsExactly(
+                start.toString(),
+                start.plusWeeks(1).toString(),
+                w3Monday.toString(),
+                w3Monday.plusWeeks(1).toString(),
+                w3Monday.plusWeeks(2).toString(),
+                w3Monday.plusWeeks(3).toString());
+        assertThat(afterFollowing.get(0)).containsEntry("categoryId", catA);
+        assertThat(((Number) afterFollowing.get(1).get("plannedAmount")).doubleValue()).isEqualTo(4500.0);
+        assertThat(afterFollowing.get(2)).containsEntry("categoryId", catB);
+        assertThat(((Number) afterFollowing.get(2).get("plannedAmount")).doubleValue()).isEqualTo(5000.0);
+
+        // 3. Finish series («Закончить серию») on index 3 (w3Monday + 1w) -> stops there
+        String w4Id = (String) afterFollowing.get(3).get("id");
+        LocalDate w4Date = w3Monday.plusWeeks(1);
+        mockMvc.perform(put("/api/v1/events/" + w4Id).param("scope", "FOLLOWING")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                            {"date": "%s", "categoryId": "%s", "type": "EXPENSE",
+                             "plannedAmount": 5000, "priority": "MEDIUM", "description": "Продукты пн",
+                             "recurring": {"frequency": "WEEKLY", "dayOfMonth": %d, "dayOfWeek": 1, "endDate": "%s"}}
+                            """.formatted(w4Date, catB, w4Date.getDayOfMonth(), w4Date)))
+                .andExpect(status().isOk());
+        assertThat(eventsOfRule(ruleId, start, end)).hasSize(4);
+
+        // 4. Indefinite WEEKLY rule appears in /indefinite-plan-rules with dayOfWeek and lazy-extends via /funds/planner
+        LocalDate indefStart = LocalDate.now().plusDays(1);
+        int indefDow = indefStart.getDayOfWeek().getValue();
+        String indefResp = mockMvc.perform(post("/api/v1/events")
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                            {"date": "%s", "categoryId": "%s", "type": "EXPENSE",
+                             "plannedAmount": 2000, "priority": "MEDIUM", "description": "Бессрочная неделя",
+                             "recurring": {"frequency": "WEEKLY", "startDate": "%s"}}
+                            """.formatted(indefStart, catA, indefStart)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.recurringDayOfWeek").value(indefDow))
+                .andReturn().getResponse().getContentAsString();
+        UUID indefRuleId = UUID.fromString(objectMapper.readTree(indefResp).get("recurringRuleId").asText());
+
+        byte[] rulesBytes = mockMvc.perform(get("/api/v1/events/indefinite-plan-rules"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsByteArray();
+        List<IndefinitePlanRuleDto> rules = objectMapper.readerForListOf(IndefinitePlanRuleDto.class).readValue(rulesBytes);
+        var weeklyRuleDto = rules.stream().filter(r -> r.id().equals(indefRuleId)).findFirst().orElseThrow();
+        assertThat(weeklyRuleDto.frequency()).isEqualTo(RecurringFrequency.WEEKLY);
+        assertThat(weeklyRuleDto.dayOfWeek()).isEqualTo(indefDow);
+
+        // Soft-delete last 3 weekly occurrences and verify lazy-extend regenerates them
+        List<ru.selfin.backend.model.FinancialEvent> indefEvents = eventRepository.findAll().stream()
+                .filter(e -> !e.isDeleted() && e.getRecurringRule() != null && e.getRecurringRule().getId().equals(indefRuleId))
+                .sorted(java.util.Comparator.comparing(ru.selfin.backend.model.FinancialEvent::getDate))
+                .toList();
+        int initialCount = indefEvents.size();
+        assertThat(initialCount).isGreaterThanOrEqualTo(150);
+        for (var ev : indefEvents.subList(initialCount - 3, initialCount)) {
+            ev.setDeleted(true);
+            eventRepository.save(ev);
+        }
+        mockMvc.perform(get("/api/v1/funds/planner")).andExpect(status().isOk());
+        long restoredCount = eventRepository.findAll().stream()
+                .filter(e -> !e.isDeleted() && e.getRecurringRule() != null && e.getRecurringRule().getId().equals(indefRuleId))
+                .count();
+        assertThat(restoredCount).isEqualTo(initialCount);
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Category change on recurring series (THIS / FOLLOWING / ALL) + partial pay
+    // ─────────────────────────────────────────────────────────────────────────
+
+    private String createCategory(String name, String type) throws Exception {
+        String resp = mockMvc.perform(post("/api/v1/categories")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"name": "%s", "type": "%s", "priority": "HIGH"}
+                                """.formatted(name + " " + UUID.randomUUID(), type)))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        return objectMapper.readTree(resp).get("id").asText();
+    }
+
+    @Test
+    void categoryChange_THIS_FOLLOWING_ALL_preservesExecutedAndPartiallyPaid_andUpdatesOpenPlans() throws Exception {
+        String subsCat = createCategory("Подписки", "EXPENSE");
+        String commSubsCat = createCategory("Связь и подписки", "EXPENSE");
+        String thirdCat = createCategory("Интернет", "EXPENSE");
+
+        LocalDate today = LocalDate.now();
+        // 5 monthly occurrences starting on day 15 of next month, then shifted back 2 months in DB
+        // so we have real past EXECUTED (-2m), past unpaid (-1m), partially paid (0m), and future unpaid (+1m, +2m).
+        LocalDate initialStart = today.plusMonths(1).withDayOfMonth(15);
+        LocalDate initialEnd = initialStart.plusMonths(4);
+        JsonNode created = createSchedule(subsCat, initialStart, initialEnd, "MONTHLY", "Яндекс Плюс");
+        UUID ruleId = UUID.fromString(created.get("recurringRuleId").asText());
+
+        // Shift rule and generated events back by 3 months so occurrences sit at -2m, -1m, 0m (<= today or near), +1m, +2m
+        LocalDate mMinus2 = initialStart.minusMonths(3);
+        LocalDate mMinus1 = initialStart.minusMonths(2);
+        LocalDate m0 = initialStart.minusMonths(1);
+        LocalDate mPlus1 = initialStart;
+        LocalDate mPlus2 = initialStart.plusMonths(1);
+        jdbcTemplate.update("UPDATE recurring_rule SET start_date = ?, end_date = ? WHERE id = ?", mMinus2, mPlus2, ruleId);
+        // Two-step shift avoids intermediate collision on uq_events_rule_date_active during multi-row UPDATE
+        jdbcTemplate.update("UPDATE financial_events SET date = date - INTERVAL '10 years' WHERE recurring_rule_id = ?", ruleId);
+        jdbcTemplate.update("UPDATE financial_events SET date = date + INTERVAL '10 years' - INTERVAL '3 months' WHERE recurring_rule_id = ?", ruleId);
+
+        List<Map<String, Object>> rows = eventsOfRule(ruleId, mMinus2, mPlus2);
+        assertThat(rows).hasSize(5);
+        String idMinus2 = (String) rows.get(0).get("id");
+        String idMinus1 = (String) rows.get(1).get("id");
+        String idM0 = (String) rows.get(2).get("id");
+        String idPlus1 = (String) rows.get(3).get("id");
+        String idPlus2 = (String) rows.get(4).get("id");
+
+        // Pay mMinus2 in full -> EXECUTED
+        String fullFactResp = mockMvc.perform(post("/api/v1/events/" + idMinus2 + "/facts")
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"date\": \"" + today + "\", \"factAmount\": 2300}"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        String fullFactId = objectMapper.readTree(fullFactResp).get("id").asText();
+
+        // Pay m0 partially (800 of 2300) -> status remains PLANNED with linked FACT
+        String partialFactResp = mockMvc.perform(post("/api/v1/events/" + idM0 + "/facts")
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"date\": \"" + today + "\", \"factAmount\": 800}"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        String partialFactId = objectMapper.readTree(partialFactResp).get("id").asText();
+
+        // 1. THIS on mPlus2 -> changes only mPlus2
+        putSeriesCategory(idPlus2, "THIS", mPlus2, commSubsCat, mPlus2).andExpect(status().isOk())
+                .andExpect(jsonPath("$.categoryId").value(commSubsCat));
+        assertThat(ruleRepository.findById(ruleId).orElseThrow().getCategory().getId())
+                .isEqualTo(UUID.fromString(subsCat));
+        assertThat(eventsOfRule(ruleId, mMinus2, mPlus2))
+                .extracting(e -> (String) e.get("categoryId"))
+                .containsExactly(subsCat, subsCat, subsCat, subsCat, commSubsCat);
+
+        // 2. FOLLOWING from m0 (partially paid!) -> rule updated, mPlus1 & mPlus2 updated,
+        //    mMinus2 (EXECUTED), mMinus1 (earlier unpaid), and m0 (partially paid) stay preserved with FACT links intact!
+        putSeriesCategory(idM0, "FOLLOWING", m0, commSubsCat, mPlus2).andExpect(status().isOk());
+        assertThat(ruleRepository.findById(ruleId).orElseThrow().getCategory().getId())
+                .isEqualTo(UUID.fromString(commSubsCat));
+
+        List<Map<String, Object>> afterFollowing = eventsOfRule(ruleId, mMinus2, mPlus2);
+        assertThat(afterFollowing).hasSize(5); // no duplicate on m0!
+        assertThat(afterFollowing.get(0)).containsEntry("id", idMinus2).containsEntry("categoryId", subsCat).containsEntry("status", "EXECUTED");
+        assertThat(afterFollowing.get(1)).containsEntry("id", idMinus1).containsEntry("categoryId", subsCat);
+        assertThat(afterFollowing.get(2)).containsEntry("id", idM0).containsEntry("categoryId", subsCat).containsEntry("status", "PLANNED")
+                .containsEntry("linkedFactsCount", 1);
+        assertThat(((Number) afterFollowing.get(2).get("linkedFactsAmount")).doubleValue()).isEqualTo(800.0);
+        assertThat(afterFollowing.get(3).get("categoryId")).isEqualTo(commSubsCat);
+        assertThat(afterFollowing.get(4).get("categoryId")).isEqualTo(commSubsCat);
+
+        // 3. ALL from mPlus1 -> thirdCat updates past unpaid (mMinus1) + future unpaid (mPlus1, mPlus2),
+        //    while EXECUTED (mMinus2) and partially paid (m0) stay untouched with linked FACTs intact!
+        String currentPlus1Id = (String) afterFollowing.get(3).get("id");
+        putSeriesCategory(currentPlus1Id, "ALL", mPlus1, thirdCat, mPlus2).andExpect(status().isOk())
+                .andExpect(jsonPath("$.categoryId").value(thirdCat));
+        assertThat(ruleRepository.findById(ruleId).orElseThrow().getCategory().getId())
+                .isEqualTo(UUID.fromString(thirdCat));
+
+        List<Map<String, Object>> afterAll = eventsOfRule(ruleId, mMinus2, mPlus2);
+        assertThat(afterAll).hasSize(5);
+        assertThat(afterAll.get(0)).containsEntry("id", idMinus2).containsEntry("categoryId", subsCat).containsEntry("status", "EXECUTED");
+        assertThat(afterAll.get(1)).containsEntry("categoryId", thirdCat).containsEntry("status", "PLANNED");
+        assertThat(afterAll.get(2)).containsEntry("id", idM0).containsEntry("categoryId", subsCat).containsEntry("status", "PLANNED")
+                .containsEntry("linkedFactsCount", 1);
+        assertThat(((Number) afterAll.get(2).get("linkedFactsAmount")).doubleValue()).isEqualTo(800.0);
+        assertThat(afterAll.get(3).get("categoryId")).isEqualTo(thirdCat);
+        assertThat(afterAll.get(4).get("categoryId")).isEqualTo(thirdCat);
+
+        // Verify both recorded FACTs are alive and still linked to active plans with original category
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT parent_event_id::text FROM financial_events WHERE id = ?::uuid AND is_deleted = false",
+                String.class, fullFactId)).isEqualTo(idMinus2);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT parent_event_id::text FROM financial_events WHERE id = ?::uuid AND is_deleted = false",
+                String.class, partialFactId)).isEqualTo(idM0);
+
+        // 4. After regenerate, resettlePlan still works on partially paid m0:
+        //    pay remaining 1500 -> m0 becomes EXECUTED; delete that fact -> m0 returns to PLANNED (800 paid, 1500 open)
+        String topUpFactResp = mockMvc.perform(post("/api/v1/events/" + idM0 + "/facts")
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"date\": \"" + today + "\", \"factAmount\": 1500}"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        String topUpFactId = objectMapper.readTree(topUpFactResp).get("id").asText();
+        assertThat(eventRepository.findById(UUID.fromString(idM0)).orElseThrow().getStatus())
+                .isEqualTo(ru.selfin.backend.model.enums.EventStatus.EXECUTED);
+
+        mockMvc.perform(delete("/api/v1/events/" + topUpFactId).param("scope", "THIS"))
+                .andExpect(status().isNoContent());
+        assertThat(eventRepository.findById(UUID.fromString(idM0)).orElseThrow().getStatus())
+                .isEqualTo(ru.selfin.backend.model.enums.EventStatus.PLANNED);
+
+        // 5. DELETE scope=ALL removes ALL open plans (including open remainder of partially paid m0 and past unpaid mMinus1),
+        //    leaves EXECUTED plan (mMinus2) and both recorded FACTs alive!
+        mockMvc.perform(delete("/api/v1/events/" + afterAll.get(3).get("id")).param("scope", "ALL"))
+                .andExpect(status().isNoContent());
+        List<Map<String, Object>> afterDelete = eventsOfRule(ruleId, mMinus2, mPlus2);
+        assertThat(afterDelete).extracting(e -> (String) e.get("id"))
+                .containsExactly(idMinus2);
+        assertThat(ruleRepository.findById(ruleId).orElseThrow().isDeleted()).isTrue();
+        assertThat(ruleRepository.findById(ruleId).orElseThrow().getEndDate()).isEqualTo(mMinus2);
+
+        // Open remainder of partially paid m0 is gone from forecast queries too (no ghost 1500 reserve)
+        assertThat(eventRepository.findPlannedEventsByDateRange(mMinus2, mPlus2))
+                .extracting(ru.selfin.backend.model.FinancialEvent::getId)
+                .doesNotContain(UUID.fromString(idM0), UUID.fromString(idMinus1));
+        assertThat(eventRepository.findOverdueMandatoryExpenses(mMinus2.minusDays(1), mPlus2))
+                .extracting(ru.selfin.backend.model.FinancialEvent::getId)
+                .doesNotContain(UUID.fromString(idM0), UUID.fromString(idMinus1));
+
+        // Recorded FACTs (fullFact and partialFact) remain alive in DB and journal
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT is_deleted FROM financial_events WHERE id = ?::uuid",
+                Boolean.class, fullFactId)).isFalse();
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT is_deleted FROM financial_events WHERE id = ?::uuid",
+                Boolean.class, partialFactId)).isFalse();
+
+        // 6. Deleting partialFact AFTER DELETE ALL must NOT resurrect soft-deleted m0 into forecast;
+        //    deleting fullFact recalculates alive EXECUTED mMinus2 back to PLANNED via resettlePlan.
+        mockMvc.perform(delete("/api/v1/events/" + partialFactId).param("scope", "THIS"))
+                .andExpect(status().isNoContent());
+        assertThat(eventRepository.findById(UUID.fromString(idM0)).orElseThrow().isDeleted()).isTrue();
+        assertThat(eventRepository.findPlannedEventsByDateRange(mMinus2, mPlus2))
+                .extracting(ru.selfin.backend.model.FinancialEvent::getId)
+                .doesNotContain(UUID.fromString(idM0));
+
+        mockMvc.perform(delete("/api/v1/events/" + fullFactId).param("scope", "THIS"))
+                .andExpect(status().isNoContent());
+        var resettledMinus2 = eventRepository.findById(UUID.fromString(idMinus2)).orElseThrow();
+        assertThat(resettledMinus2.isDeleted()).isFalse();
+        assertThat(resettledMinus2.getStatus()).isEqualTo(ru.selfin.backend.model.enums.EventStatus.PLANNED);
+    }
+
+    @Test
+    void deleteScope_FOLLOWING_fromPartiallyPaidPlan_removesOpenRemainder_keepsEarlierOpenAndRecordedFact() throws Exception {
+        String cat = createCategory("Подписки-delete-following", "EXPENSE");
+        LocalDate today = LocalDate.now();
+        LocalDate start = today.plusDays(2);
+        LocalDate end = start.plusMonths(2);
+        JsonNode created = createSchedule(cat, start, end, "MONTHLY", "Облако");
+        UUID ruleId = UUID.fromString(created.get("recurringRuleId").asText());
+
+        List<Map<String, Object>> rows = eventsOfRule(ruleId, start, end);
+        assertThat(rows).hasSize(3);
+        String id1 = (String) rows.get(0).get("id");
+        String id2 = (String) rows.get(1).get("id");
+        String id3 = (String) rows.get(2).get("id");
+
+        // Partially pay 2nd occurrence (500 of 2300)
+        String partialResp = mockMvc.perform(post("/api/v1/events/" + id2 + "/facts")
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"date\": \"" + today + "\", \"factAmount\": 500}"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        String partialFactId = objectMapper.readTree(partialResp).get("id").asText();
+
+        // DELETE scope=THIS on partially paid plan -> 409 CONFLICT
+        mockMvc.perform(delete("/api/v1/events/" + id2).param("scope", "THIS"))
+                .andExpect(status().isConflict());
+
+        // DELETE scope=FOLLOWING on partially paid 2nd occurrence:
+        // keeps 1st open plan, removes open remainder of 2nd + 3rd plan, keeps recorded partialFact!
+        mockMvc.perform(delete("/api/v1/events/" + id2).param("scope", "FOLLOWING"))
+                .andExpect(status().isNoContent());
+
+        List<Map<String, Object>> remaining = eventsOfRule(ruleId, start, end);
+        assertThat(remaining).extracting(e -> (String) e.get("id")).containsExactly(id1);
+        assertThat(eventRepository.findPlannedEventsByDateRange(start, end))
+                .extracting(ru.selfin.backend.model.FinancialEvent::getId)
+                .contains(UUID.fromString(id1))
+                .doesNotContain(UUID.fromString(id2), UUID.fromString(id3));
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT is_deleted FROM financial_events WHERE id = ?::uuid",
+                Boolean.class, partialFactId)).isFalse();
+
+        // Deleting partialFact later must NOT resurrect soft-deleted 2nd plan
+        mockMvc.perform(delete("/api/v1/events/" + partialFactId).param("scope", "THIS"))
+                .andExpect(status().isNoContent());
+        assertThat(eventRepository.findById(UUID.fromString(id2)).orElseThrow().isDeleted()).isTrue();
+    }
+
+    @Test
+    void categoryChange_rejectsIncompatibleAndDeletedCategories_withoutMutatingRule() throws Exception {
+        String subsCat = createCategory("Подписки-валидация", "EXPENSE");
+        String incomeCat = createCategory("Доход-валидация", "INCOME");
+        String deletedCat = createCategory("Удалённая-валидация", "EXPENSE");
+        mockMvc.perform(delete("/api/v1/categories/" + deletedCat)).andExpect(status().isNoContent());
+
+        LocalDate start = LocalDate.now().plusDays(2);
+        LocalDate end = start.plusMonths(2);
+        JsonNode created = createSchedule(subsCat, start, end, "MONTHLY", "Связь");
+        String headId = created.get("id").asText();
+        UUID ruleId = UUID.fromString(created.get("recurringRuleId").asText());
+
+        // Incompatible INCOME category on EXPENSE series -> 400
+        putSeriesCategory(headId, "FOLLOWING", start, incomeCat, end).andExpect(status().isBadRequest());
+        putSeriesCategory(headId, "ALL", start, incomeCat, end).andExpect(status().isBadRequest());
+        putSeriesCategory(headId, "THIS", start, incomeCat, end).andExpect(status().isBadRequest());
+
+        // Deleted (other) category -> 404
+        putSeriesCategory(headId, "FOLLOWING", start, deletedCat, end).andExpect(status().isNotFound());
+        putSeriesCategory(headId, "ALL", start, deletedCat, end).andExpect(status().isNotFound());
+
+        // System FUND_TRANSFER category -> 400 (if present in DB)
+        List<String> transferCats = jdbcTemplate.queryForList(
+                "SELECT id::text FROM categories WHERE system_kind = 'FUND_TRANSFER' AND is_deleted = false",
+                String.class);
+        if (!transferCats.isEmpty()) {
+            putSeriesCategory(headId, "ALL", start, transferCats.get(0), end).andExpect(status().isBadRequest());
+        }
+
+        // Rule and all occurrences remain untouched with subsCat
+        assertThat(ruleRepository.findById(ruleId).orElseThrow().getCategory().getId())
+                .isEqualTo(UUID.fromString(subsCat));
+        assertThat(eventsOfRule(ruleId, start, end))
+                .allSatisfy(e -> assertThat(e.get("categoryId")).isEqualTo(subsCat));
+    }
+
+    private org.springframework.test.web.servlet.ResultActions putSeriesCategory(
+            String eventId, String scope, LocalDate date, String categoryId, LocalDate endDate) throws Exception {
+        String body = """
+            {
+              "date": "%s",
+              "categoryId": "%s",
+              "type": "EXPENSE",
+              "plannedAmount": 2300,
+              "priority": "HIGH",
+              "description": "Яндекс Плюс",
+              "recurring": {
+                "frequency": "MONTHLY",
+                "dayOfMonth": %d,
+                "endDate": "%s"
+              }
+            }
+            """.formatted(date, categoryId, date.getDayOfMonth(), endDate);
+        return mockMvc.perform(put("/api/v1/events/" + eventId)
+                .param("scope", scope)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body));
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<Map<String, Object>> eventsOfRule(UUID ruleId, LocalDate from, LocalDate to) throws Exception {
+        String listJson = mockMvc.perform(get("/api/v1/events")
+                        .param("startDate", from.toString())
+                        .param("endDate", to.toString()))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        List<Map<String, Object>> all = objectMapper.readValue(listJson, List.class);
+        return all.stream()
+                .filter(e -> ruleId.toString().equals(e.get("recurringRuleId")))
+                .toList();
     }
 }

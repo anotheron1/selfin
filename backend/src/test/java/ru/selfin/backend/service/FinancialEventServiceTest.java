@@ -498,6 +498,7 @@ class FinancialEventServiceTest {
         UUID id = UUID.randomUUID();
         Category cat = category();
         RecurringRule rule = RecurringRule.builder().id(UUID.randomUUID())
+                .category(cat).eventType(EventType.EXPENSE)
                 .startDate(LocalDate.now().minusMonths(2)).build();
         LocalDate eventDate = LocalDate.now().plusMonths(1);
         FinancialEvent event = FinancialEvent.builder()
@@ -507,6 +508,7 @@ class FinancialEventServiceTest {
                 .recurringRule(rule).deleted(false).build();
 
         when(eventRepository.findById(id)).thenReturn(Optional.of(event));
+        when(categoryRepository.findById(cat.getId())).thenReturn(Optional.of(cat));
         when(eventRepository.findFirstByRecurringRuleIdAndDeletedFalseAndDateGreaterThanEqualOrderByDateAsc(
                 rule.getId(), eventDate.withDayOfMonth(1))).thenReturn(Optional.of(event));
         when(targetFundRepository.findById(any())).thenReturn(Optional.empty());
@@ -516,7 +518,7 @@ class FinancialEventServiceTest {
 
         service.update(id, ScopeEnum.FOLLOWING, dto);
 
-        verify(ruleService).applyDtoToRule(rule, dto);
+        verify(ruleService).applyDtoToRule(rule, dto, cat);
         verify(ruleService).regenerate(rule, eventDate.withDayOfMonth(1));
     }
 
@@ -528,6 +530,7 @@ class FinancialEventServiceTest {
         LocalDate ruleStart = LocalDate.now().plusMonths(1).withDayOfMonth(15);
         RecurringRule rule = RecurringRule.builder()
                 .id(UUID.randomUUID())
+                .category(cat).eventType(EventType.EXPENSE)
                 .startDate(ruleStart)
                 .build();
         FinancialEvent event = FinancialEvent.builder()
@@ -537,6 +540,7 @@ class FinancialEventServiceTest {
                 .recurringRule(rule).deleted(false).build();
 
         when(eventRepository.findById(id)).thenReturn(Optional.of(event));
+        when(categoryRepository.findById(cat.getId())).thenReturn(Optional.of(cat));
         when(eventRepository.findActiveByRuleAndDate(rule.getId(), ruleStart))
                 .thenReturn(Optional.of(event));
 
@@ -552,7 +556,7 @@ class FinancialEventServiceTest {
         doThrow(new org.springframework.web.server.ResponseStatusException(
                 org.springframework.http.HttpStatus.BAD_REQUEST,
                 "start_date is immutable; delete the rule and create a new one (I8)"))
-                .when(ruleService).applyDtoToRule(rule, dto);
+                .when(ruleService).applyDtoToRule(rule, dto, cat);
 
         assertThatThrownBy(() -> service.update(id, ScopeEnum.FOLLOWING, dto))
                 .isInstanceOf(org.springframework.web.server.ResponseStatusException.class)
@@ -571,6 +575,7 @@ class FinancialEventServiceTest {
         Category cat = category();
         LocalDate ruleStart = LocalDate.now().minusMonths(3).withDayOfMonth(1);
         RecurringRule rule = RecurringRule.builder().id(UUID.randomUUID())
+                .category(cat).eventType(EventType.EXPENSE)
                 .startDate(ruleStart).build();
         LocalDate eventDate = LocalDate.now().plusMonths(1);
         FinancialEvent event = FinancialEvent.builder()
@@ -580,6 +585,7 @@ class FinancialEventServiceTest {
                 .recurringRule(rule).deleted(false).build();
 
         when(eventRepository.findById(id)).thenReturn(Optional.of(event));
+        when(categoryRepository.findById(cat.getId())).thenReturn(Optional.of(cat));
         when(eventRepository.findFirstByRecurringRuleIdAndDeletedFalseAndDateGreaterThanEqualOrderByDateAsc(
                 rule.getId(), eventDate.withDayOfMonth(1))).thenReturn(Optional.of(event));
         when(targetFundRepository.findById(any())).thenReturn(Optional.empty());
@@ -589,8 +595,119 @@ class FinancialEventServiceTest {
 
         service.update(id, ScopeEnum.ALL, dto);
 
-        verify(ruleService).applyDtoToRule(rule, dto);
+        verify(ruleService).applyDtoToRule(rule, dto, cat);
         verify(ruleService).regenerate(rule, ruleStart);
+    }
+
+    @Test
+    @DisplayName("update FOLLOWING/ALL: передаёт новую допустимую категорию того же типа в applyDtoToRule")
+    void update_FOLLOWING_and_ALL_changeCategory() {
+        Category oldCat = category();
+        Category newCat = Category.builder()
+                .id(UUID.randomUUID()).name("Связь и подписки")
+                .type(CategoryType.EXPENSE).priority(Priority.HIGH).build();
+        LocalDate ruleStart = LocalDate.now().minusMonths(2).withDayOfMonth(10);
+        LocalDate eventDate = LocalDate.now().plusMonths(1).withDayOfMonth(10);
+        RecurringRule rule = RecurringRule.builder().id(UUID.randomUUID())
+                .category(oldCat).eventType(EventType.EXPENSE)
+                .frequency(RecurringFrequency.MONTHLY).dayOfMonth(10)
+                .startDate(ruleStart).build();
+        UUID id = UUID.randomUUID();
+        FinancialEvent event = FinancialEvent.builder()
+                .id(id).eventKind(EventKind.PLAN).category(oldCat)
+                .type(EventType.EXPENSE).plannedAmount(new BigDecimal("499"))
+                .date(eventDate).status(EventStatus.PLANNED).priority(Priority.HIGH)
+                .recurringRule(rule).deleted(false).build();
+
+        when(eventRepository.findById(id)).thenReturn(Optional.of(event));
+        when(categoryRepository.findById(newCat.getId())).thenReturn(Optional.of(newCat));
+        when(eventRepository.findFirstByRecurringRuleIdAndDeletedFalseAndDateGreaterThanEqualOrderByDateAsc(
+                rule.getId(), eventDate.withDayOfMonth(1))).thenReturn(Optional.of(event));
+        when(targetFundRepository.findById(any())).thenReturn(Optional.empty());
+
+        var dto = new FinancialEventCreateDto(eventDate, newCat.getId(), EventType.EXPENSE,
+                new BigDecimal("499"), Priority.HIGH, "Подписка", null, null, null);
+
+        service.update(id, ScopeEnum.FOLLOWING, dto);
+        verify(ruleService).applyDtoToRule(rule, dto, newCat);
+
+        service.update(id, ScopeEnum.ALL, dto);
+        verify(ruleService, times(2)).applyDtoToRule(rule, dto, newCat);
+    }
+
+    @Test
+    @DisplayName("update FOLLOWING/ALL/THIS: отвергает несовместимую категорию другого направления, категорию переводов и чужую удалённую")
+    void update_rejectsIncompatibleAndDeletedCategories() {
+        Category oldCat = category();
+        Category incomeCat = Category.builder()
+                .id(UUID.randomUUID()).name("Зарплата")
+                .type(CategoryType.INCOME).priority(Priority.HIGH).build();
+        Category transferCat = Category.builder()
+                .id(UUID.randomUUID()).name("Накопление")
+                .type(CategoryType.EXPENSE).system(true).systemKind(SystemCategory.FUND_TRANSFER).build();
+        Category otherDeleted = Category.builder()
+                .id(UUID.randomUUID()).name("Архивная чужая")
+                .type(CategoryType.EXPENSE).deleted(true).build();
+        LocalDate eventDate = LocalDate.now().plusDays(5);
+        RecurringRule rule = RecurringRule.builder().id(UUID.randomUUID())
+                .category(oldCat).eventType(EventType.EXPENSE)
+                .frequency(RecurringFrequency.MONTHLY).dayOfMonth(eventDate.getDayOfMonth())
+                .startDate(eventDate).build();
+        UUID id = UUID.randomUUID();
+        FinancialEvent event = FinancialEvent.builder()
+                .id(id).eventKind(EventKind.PLAN).category(oldCat)
+                .type(EventType.EXPENSE).plannedAmount(new BigDecimal("499"))
+                .date(eventDate).status(EventStatus.PLANNED).priority(Priority.HIGH)
+                .recurringRule(rule).deleted(false).build();
+
+        when(eventRepository.findById(id)).thenReturn(Optional.of(event));
+        when(categoryRepository.findById(incomeCat.getId())).thenReturn(Optional.of(incomeCat));
+        when(categoryRepository.findById(transferCat.getId())).thenReturn(Optional.of(transferCat));
+        when(categoryRepository.findById(otherDeleted.getId())).thenReturn(Optional.of(otherDeleted));
+
+        // 1. INCOME-категория для EXPENSE-серии → 400 (даже если в DTO подменить type на INCOME)
+        var incomeDto = new FinancialEventCreateDto(eventDate, incomeCat.getId(), EventType.INCOME,
+                new BigDecimal("499"), Priority.HIGH, null, null, null, null);
+        assertThatThrownBy(() -> service.update(id, ScopeEnum.FOLLOWING, incomeDto))
+                .isInstanceOfSatisfying(org.springframework.web.server.ResponseStatusException.class,
+                        e -> assertThat(e.getStatusCode().value()).isEqualTo(400));
+        assertThatThrownBy(() -> service.update(id, ScopeEnum.ALL, incomeDto))
+                .isInstanceOfSatisfying(org.springframework.web.server.ResponseStatusException.class,
+                        e -> assertThat(e.getStatusCode().value()).isEqualTo(400));
+
+        // 2. EXPENSE-план THIS с INCOME-категорией при type=EXPENSE → 400
+        var mismatchThisDto = new FinancialEventCreateDto(eventDate, incomeCat.getId(), EventType.EXPENSE,
+                new BigDecimal("499"), Priority.HIGH, null, null, null, null);
+        assertThatThrownBy(() -> service.update(id, ScopeEnum.THIS, mismatchThisDto))
+                .isInstanceOfSatisfying(org.springframework.web.server.ResponseStatusException.class,
+                        e -> assertThat(e.getStatusCode().value()).isEqualTo(400));
+
+        // 3. Системная категория переводов «Накопление» для EXPENSE-серии и THIS → 400
+        var transferCatDto = new FinancialEventCreateDto(eventDate, transferCat.getId(), EventType.EXPENSE,
+                new BigDecimal("499"), Priority.HIGH, null, null, null, null);
+        assertThatThrownBy(() -> service.update(id, ScopeEnum.FOLLOWING, transferCatDto))
+                .isInstanceOfSatisfying(org.springframework.web.server.ResponseStatusException.class,
+                        e -> assertThat(e.getStatusCode().value()).isEqualTo(400));
+        assertThatThrownBy(() -> service.update(id, ScopeEnum.THIS, transferCatDto))
+                .isInstanceOfSatisfying(org.springframework.web.server.ResponseStatusException.class,
+                        e -> assertThat(e.getStatusCode().value()).isEqualTo(400));
+
+        // 4. Чужая удалённая категория → 404
+        var deletedDto = new FinancialEventCreateDto(eventDate, otherDeleted.getId(), EventType.EXPENSE,
+                new BigDecimal("499"), Priority.HIGH, null, null, null, null);
+        assertThatThrownBy(() -> service.update(id, ScopeEnum.FOLLOWING, deletedDto))
+                .isInstanceOf(ResourceNotFoundException.class);
+        assertThatThrownBy(() -> service.update(id, ScopeEnum.ALL, deletedDto))
+                .isInstanceOf(ResourceNotFoundException.class);
+
+        // 5. null categoryId для EXPENSE → 400
+        var nullCatDto = new FinancialEventCreateDto(eventDate, null, EventType.EXPENSE,
+                new BigDecimal("499"), Priority.HIGH, null, null, null, null);
+        assertThatThrownBy(() -> service.update(id, ScopeEnum.FOLLOWING, nullCatDto))
+                .isInstanceOfSatisfying(org.springframework.web.server.ResponseStatusException.class,
+                        e -> assertThat(e.getStatusCode().value()).isEqualTo(400));
+
+        verifyNoInteractions(ruleService);
     }
 
     // --- Task 3.4c tests ---
@@ -1156,6 +1273,27 @@ class FinancialEventServiceTest {
                 Priority.HIGH, null, null, null, null));
 
         assertThat(payment.getTargetFundId()).isNull();
+    }
+
+    @Test
+    @DisplayName("THIS: старая строка с легаси-категорией остаётся редактируемой, если категорию не меняют")
+    void update_THIS_retainsLegacyCategoryWhenUnchanged() {
+        UUID id = UUID.randomUUID();
+        Category legacyCat = Category.builder()
+                .id(UUID.randomUUID()).name("Накопление")
+                .type(CategoryType.EXPENSE).systemKind(SystemCategory.FUND_TRANSFER)
+                .priority(Priority.MEDIUM).build();
+        FinancialEvent row = aPlan(id, legacyCat, EventStatus.PLANNED);
+        when(eventRepository.findById(id)).thenReturn(Optional.of(row));
+        when(categoryRepository.findById(legacyCat.getId())).thenReturn(Optional.of(legacyCat));
+        when(eventRepository.save(any())).thenAnswer(i -> i.getArgument(0));
+
+        service.update(id, ScopeEnum.THIS, new FinancialEventCreateDto(
+                row.getDate(), legacyCat.getId(), EventType.EXPENSE, new BigDecimal("1500"),
+                Priority.HIGH, "Старая строка", null, null, null));
+
+        assertThat(row.getCategory()).isSameAs(legacyCat);
+        assertThat(row.getPlannedAmount()).isEqualByComparingTo("1500");
     }
 
     /** Строка с экрана «Хотелки», как на стенде: категория «Хотелки» с характером по умолчанию «Ожидание». */

@@ -174,3 +174,51 @@ describe('WhyPlate — пояснения из справки под строк�
             .toContain('сначала взнос, остальное твоё');
     });
 });
+
+describe('WhyPlate — две настоящие даты (выбранный срок и день минимума)', () => {
+    it('свёрнуто — блока двух дат нет; раскрыто — показывает обе даты и не подставляет конец срока к суммам до минимума', () => {
+        const collapsed = render(stand());
+        expect(collapsed).not.toContain('data-breakdown-dates');
+
+        const months3 = stand({
+            horizon: { type: 'MONTHS', endDate: '2027-02-17', label: '3 мес (до 17.02)', fallback: false },
+            minPoint: { date: '2026-11-24', balance: 17_000, drivenBy: null },
+            breakdown: [
+                line('STARTING_BALANCE', 48_800),
+                line('PLANNED_EXPENSES', -41_800),
+                line('PLANNED_INCOME', 10_000),
+                line('TRAJECTORY_MIN', 17_000),
+                line('POCKET', 17_000),
+            ],
+        });
+        const html = render(months3, { initialOpen: true });
+        expect(html).not.toContain('data-breakdown-horizon');
+        expect(html).toContain('Самый низкий остаток — 24 нояб.');
+        expect(html).toContain('Расходы и доходы ниже — до этого дня; дальше по плану не ниже.');
+        // Суммы до минимума обязаны держать дату минимума (24 ноября), а не дату конца срока (17 февраля).
+        expect(html).toContain('data-row="Ещё уйдёт до 24 ноября"');
+        expect(html).toContain('data-row="Придёт до 24 ноября"');
+        expect(html).not.toContain('Ещё уйдёт до 17 февраля');
+        expect(html).not.toContain('Придёт до 17 февраля');
+    });
+
+    it('при отсутствии второго дохода, минимуме сегодня, НЗ и нехватке поясняет обе даты честно', () => {
+        const noSecondTodayGap = stand({
+            pocket: -6_600,
+            buffer: 5_000,
+            horizon: { type: 'SECOND_INCOME', endDate: '2026-12-17', label: 'до 17.12 (второй доход не найден)', fallback: true },
+            minPoint: { date: '2026-11-17', balance: -1_600, drivenBy: null },
+            breakdown: [
+                line('STARTING_BALANCE', 8_400),
+                line('OVERDUE_RESERVE', -10_000),
+                line('TRAJECTORY_MIN', -1_600),
+                line('BUFFER', -5_000),
+                line('POCKET', -6_600),
+            ],
+        });
+        const html = render(noSecondTodayGap, { initialOpen: true });
+        expect(html).toContain('Срок — до 17.12 (второй доход не найден)');
+        expect(html).toContain('Самый низкий остаток — сегодня, 17 нояб.');
+        expect(html).toContain('Расходы и доходы ниже — на сегодня; дальше по плану не ниже.');
+    });
+});

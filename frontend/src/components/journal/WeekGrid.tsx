@@ -13,9 +13,11 @@ const short = (n: number) => Math.round(n).toLocaleString('ru-RU').replace(/\s/g
  * текущая выделена. Клетка: пунктир с суммой — строка впереди, заливка с числом — сколько к ней записано. Нажатая клетка —
  * её записи под сеткой и подсветка этих записей в списке. Цвета превышения нет — граница по запрету 1.
  */
-export default function WeekGrid({ grid, selected, onSelect, onRecord, onEdit, hint }: {
+export default function WeekGrid({ grid, selected, month, onSelect, onRecord, onEdit, hint }: {
     grid: Grid;
     selected: { row: number; col: number } | null;
+    /** Открытый месяц `YYYY-MM` — для пометки переходящей строки прошлого месяца. */
+    month?: string;
     onSelect: (row: number, col: number) => void;
     /** Кружок строки — без строки; «Записать» под сеткой — выбранная строка нажатой клетки (recordTo). */
     onRecord: (g: ExpectationGroup, line?: FinancialEvent) => void;
@@ -73,7 +75,7 @@ export default function WeekGrid({ grid, selected, onSelect, onRecord, onEdit, h
                 <div className="mt-3 flex flex-col gap-3 rounded-sf-plate bg-sf-plate pb-3">
                     <WeekBlock title={`${group.title} · ${sel.range}`} week={sel} income={group.income}
                         note={sel.records.length > 0 ? 'эти записи подсвечены в списке' : undefined}
-                        line={line} onLine={(i) => setPick({ at, i })} />
+                        line={line} onLine={(i) => setPick({ at, i })} groupTitle={group.title} month={month} />
                     <div className="grid grid-cols-2 gap-2.5 px-4">
                         <Button variant="soft" size="m" onClick={() => onEdit(chosen)}>Изменить ожидание</Button>
                         <Button size="m" onClick={() => onRecord(group, chosen)}>Записать</Button>

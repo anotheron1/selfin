@@ -40,7 +40,8 @@ export default function UndoToast({ text, onUndo, onDone, onRefresh, onPlan }: {
     const extra = onRefresh != null || onPlan != null;
     const pill = 'flex h-9 shrink-0 items-center gap-1.5 rounded-[18px] bg-white/15 px-3.5 text-sf-note font-semibold disabled:opacity-50';
     return (
-        <div role="status" className="fixed inset-x-4 bottom-[98px] z-50 mx-auto flex min-h-[52px] max-w-[480px] flex-wrap items-center justify-end gap-2.5 rounded-[18px] bg-sf-ink py-2 pl-4 pr-2 font-sf text-sf-page shadow-sf-raised lg:bottom-6">
+        // z-40: выше контента и липкой шапки (z-30), но строго под модальными листами FormSheet и ExpectationSheet (z-50).
+        <div role="status" className="fixed inset-x-4 bottom-[98px] z-40 mx-auto flex min-h-[52px] max-w-[480px] flex-wrap items-center justify-end gap-2.5 rounded-[18px] bg-sf-ink py-2 pl-4 pr-2 font-sf text-sf-page shadow-sf-raised lg:bottom-6">
             <span className={cn('min-w-0 flex-1 text-sf-note', onPlan && 'basis-full py-1')}>{failed ? 'Не отменилось — попробуйте ещё раз' : text}</span>
             {onPlan && (
                 <button type="button" disabled={busy} onClick={onPlan} className={pill}>

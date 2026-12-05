@@ -32,8 +32,9 @@ const EVENTS = [
 ];
 
 const AHEAD: JournalOpen = { ahead: true, weeks: {} };
-const render = (opened?: JournalOpen) => renderToStaticMarkup(
+const render = (opened?: JournalOpen, openDate?: string) => renderToStaticMarkup(
     <JournalList view={journalView(EVENTS, 2026, 10, TODAY)} allowedToday={TODAY} anchorDate={null} opened={opened}
+        openDate={openDate}
         busy={() => false} failed={() => false} stale={() => false} handlers={{
             onRow: () => {}, onPaid: () => {}, onOwn: () => {}, onCycle: () => {}, onRefresh: () => {},
         }} />);
@@ -41,8 +42,8 @@ const text = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' '
 const order = (html: string, words: string[]) => words.map((w) => text(html).indexOf(w));
 
 describe('журнал по дням', () => {
-    it('«Впереди» сверху, дальше дни — свежий первым, прошлая неделя свёрнута', () => {
-        const at = order(render(), ['Впереди в ноябре · 3', 'Сегодня, 12 нояб., чт', 'Вчера, 11 нояб., ср', 'Вт, 10 нояб.', '2–8 нояб.']);
+    it('лента сверху с точкой «Сегодня», дальше дни — свежий первым, прошлая неделя свёрнута', () => {
+        const at = order(render(), ['Брони и планы в ноябре · 5', 'чт 12 · Сегодня', 'Сегодня, 12 нояб., чт', 'Вчера, 11 нояб., ср', '2–8 нояб.']);
         expect(at.every((i) => i >= 0)).toBe(true);
         expect([...at].sort((a, b) => a - b)).toEqual(at);
         expect(text(render())).not.toContain('Пятёрочка');
@@ -50,25 +51,24 @@ describe('журнал по дням', () => {
         expect(text(render())).toContain('1 нояб. Нет записей');
     });
 
-    it('свёрнутое «Впереди» — строкой; раскрытое — по неделям', () => {
-        expect(text(render())).toContain('Связь 15-го, Зарплата 25-го, Наушники 28-го');
-        const open = text(render(AHEAD));
-        expect(order(open, ['Эта неделя, 9–15 нояб.', 'Связь', '23–29 нояб.', 'Зарплата', 'Наушники']))
-            .toEqual([...order(open, ['Эта неделя, 9–15 нояб.', 'Связь', '23–29 нояб.', 'Зарплата', 'Наушники'])].sort((a, b) => a - b));
-        expect(open).toContain('+80 000 ₽');
+    it('свёрнутый список — строкой; явная дата раскрывает только выбранный день', () => {
+        expect(text(render({ ahead: false, weeks: {} }))).toContain('Аванс 10-го, Аренда 12-го, Связь 15-го, Зарплата 25-го, Наушники 28-го');
+        const open = text(render(AHEAD, '2026-11-25'));
+        expect(open).toContain('Зарплата +80 000 ₽ 25 нояб., ср · бронь своё');
+        expect(open).not.toContain('Наушники 6 000 ₽');
     });
 
     it('в дне — «по плану» над записями; у брони с наступившей датой — «Оплачено | своё», у дохода — «Получено»', () => {
         const t = text(render());
-        expect(order(t, ['по плану', 'Аренда', 'Кофе'])).toEqual([...order(t, ['по плану', 'Аренда', 'Кофе'])].sort((a, b) => a - b));
-        expect(t).toContain('Аренда сегодня · бронь 25 000 ₽ Оплачено своё');
-        expect(t).toContain('Аванс бронь +30 000 ₽ Получено своё');
+        expect(order(t, ['Аренда', 'Кофе'])).toEqual([...order(t, ['Аренда', 'Кофе'])].sort((a, b) => a - b));
+        expect(t).toContain('Аренда 25 000 ₽ сегодня · бронь Оплачено своё');
+        expect(text(render(AHEAD, '2026-11-10'))).toContain('Аванс +30 000 ₽ бронь Получено своё');
     });
 
     it('у плана без одного касания — только «своё»: запись к нему не теряется (было «+ записать факт»)', () => {
-        const open = text(render(AHEAD));
-        expect(open).toContain('Наушники 28 нояб., сб · хотелка 6 000 ₽ своё');
-        expect(open).not.toContain('Наушники 28 нояб., сб · хотелка 6 000 ₽ Оплачено');
+        const open = text(render(AHEAD, '2026-11-28'));
+        expect(open).toContain('Наушники 6 000 ₽ 28 нояб., сб · хотелка своё');
+        expect(open).not.toContain('Наушники 6 000 ₽ 28 нояб., сб · хотелка Оплачено');
     });
 
     it('кромки слева нет; кружок вида — деталь системы', () => {
@@ -96,13 +96,13 @@ describe('сторож: что ушло с экрана журнала (реше
 
 describe('раскрытое — как было (ревью Codex на #232)', () => {
     it('запомненные разделы раскрыты сразу: прошлая неделя и «Впереди»', () => {
-        const html = text(render({ ahead: true, weeks: { '2–8 нояб.': true } }));
+        const html = text(render({ ahead: true, weeks: { '2–8 нояб.': true }, date: '2026-11-25' }));
         expect(html).toContain('Пятёрочка');
         expect(html).toContain('Зарплата');
     });
 
     it('у строк «Впереди» — дата: «Открыть день в журнале» находит будущий день', () => {
-        const html = render(AHEAD);
+        const html = render(AHEAD, '2026-11-25');
         expect(html).toContain('data-date="2026-11-25"');
         expect(html).toContain('data-ahead');
     });
@@ -113,14 +113,15 @@ describe('сторож: раскрытое и будущий день на ст�
     const page = readFileSync(resolve(__dirname, '../../pages/Budget.tsx'), 'utf8');
 
     it('журнал сообщает, что раскрыто, — страница это запоминает', () => {
-        expect(list).toContain('useEffect(() => { onOpened?.({ ahead, weeks: toggled }); }, [ahead, toggled, onOpened]);');
+        expect(list).toContain('onOpened?.({ ahead, weeks: toggled, date: selectedDate, railScroll: rail.current?.scrollLeft ?? 0 });');
         expect(page).toContain('saveJournalPosition(sessionStore(), { year, month, scroll: window.scrollY, open: openNow.current })');
         expect(page).toContain('const onOpened = useCallback((o: JournalOpen) => { openNow.current = o; savePosition(); }');
     });
 
     it('возврат — запомненное раскрытие; будущий день из ?date= — «Впереди» раскрыто', () => {
-        expect(page).toContain('saved && saved.year === year && saved.month === month ? saved.open');
-        expect(page).toContain('target.iso > today ? { ahead: true, weeks: {} }');
+        expect(page).toContain('const restoredOpen = saved && saved.year === year && saved.month === month ? saved.open : undefined;');
+        expect(page).toContain('ahead: true, weeks: restoredOpen?.weeks ?? {}, date: target.iso');
+        expect(list).toContain("initial?.railScroll != null && !openDate");
     });
 
     it('расстановка: день, строка «Впереди», для будущего — «Впереди», для прошлого — неделя', () => {
@@ -166,7 +167,7 @@ describe('сторож: смена месяца (стенд 19.11 — «‹» р
     });
 
     it('поздний ответ прошлого месяца не перезаписывает новый', () => {
-        expect(page).toMatch(/if \(keyNow\.current === key\) setLoaded\(\{ key, events: data, after: next \}\);/);
+        expect(page).toMatch(/if \(keyNow\.current === key\) setLoaded\(\{ key, events: data, after: next, before: prior \}\);/);
     });
 });
 
@@ -182,19 +183,19 @@ describe('знак суммы — по направлению денег (ANO-18
                     onRow: () => {}, onPaid: () => {}, onOwn: () => {}, onCycle: () => {}, onRefresh: () => {},
                 }} />);
         const t = text(html);
-        expect(t).toContain('Расход Жильё и быт 300 ₽');
-        expect(t).toContain('Отпуск Накопление · из копилки +100 ₽');
-        expect(t).toContain('Возврат долга Жильё и быт +500 ₽');
+        expect(t).toContain('Расход 300 ₽ Жильё и быт');
+        expect(t).toContain('Отпуск +100 ₽ Накопление · из копилки');
+        expect(t).toContain('Возврат долга +500 ₽ Жильё и быт');
     });
 });
 
 describe('«Оплачено» и сверка остатка', () => {
     it('бронь раньше сверки — «Оплачено» есть: оно спросит дату (lib/quickClose)', () => {
         const html = renderToStaticMarkup(
-            <JournalList view={journalView(EVENTS, 2026, 10, TODAY)} allowedToday={TODAY} anchorDate="2026-11-11"
+            <JournalList view={journalView(EVENTS, 2026, 10, TODAY)} allowedToday={TODAY} anchorDate="2026-11-11" openDate="2026-11-10"
                 busy={() => false} failed={() => false} stale={() => false} handlers={{
                     onRow: () => {}, onPaid: () => {}, onOwn: () => {}, onCycle: () => {}, onRefresh: () => {},
                 }} />);
-        expect(text(html)).toContain('Аванс бронь +30 000 ₽ Получено своё');
+        expect(text(html)).toContain('Аванс +30 000 ₽ бронь Получено своё');
     });
 });

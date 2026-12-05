@@ -160,4 +160,33 @@ class ExpectationMatchTest {
         assertThat(ExpectationMatch.pick(REC, PRODUCTS.getId(), EventType.INCOME, Priority.MEDIUM,
                 false, List.of(row(REC), income))).contains(income);
     }
+
+    @Test
+    @DisplayName("граница месяца: окно «своей недели» [date, date+6] переносит 30.11→02.12 и 25.11→01.12, а 24.11→01.12 нет")
+    void monthBoundary_ownWeekWindowDistinctFromArbitraryRange() {
+        FinancialEvent nov30 = row(LocalDate.of(2026, 11, 30));
+        FinancialEvent nov28 = row(LocalDate.of(2026, 11, 28));
+        FinancialEvent nov25 = row(LocalDate.of(2026, 11, 25));
+        FinancialEvent nov24 = row(LocalDate.of(2026, 11, 24));
+
+        // Контрольный случай: план 30.11 ловит запись 02.12 и 06.12, но уже не 07.12.
+        assertThat(ExpectationMatch.pick(LocalDate.of(2026, 12, 2), PRODUCTS.getId(), EventType.EXPENSE,
+                Priority.MEDIUM, false, List.of(nov30))).contains(nov30);
+        assertThat(ExpectationMatch.pick(LocalDate.of(2026, 12, 6), PRODUCTS.getId(), EventType.EXPENSE,
+                Priority.MEDIUM, false, List.of(nov30))).contains(nov30);
+        assertThat(ExpectationMatch.pick(LocalDate.of(2026, 12, 7), PRODUCTS.getId(), EventType.EXPENSE,
+                Priority.MEDIUM, false, List.of(nov30))).isEmpty();
+
+        // План 28.11: окно 28.11–04.12 (не произвольный диапазон до 06.12!).
+        assertThat(ExpectationMatch.pick(LocalDate.of(2026, 12, 4), PRODUCTS.getId(), EventType.EXPENSE,
+                Priority.MEDIUM, false, List.of(nov28))).contains(nov28);
+        assertThat(ExpectationMatch.pick(LocalDate.of(2026, 12, 5), PRODUCTS.getId(), EventType.EXPENSE,
+                Priority.MEDIUM, false, List.of(nov28))).isEmpty();
+
+        // Первый день месяца: 25.11 + 6 = 01.12 (пересекает), соседний 24.11 + 6 = 30.11 (не пересекает).
+        assertThat(ExpectationMatch.pick(LocalDate.of(2026, 12, 1), PRODUCTS.getId(), EventType.EXPENSE,
+                Priority.MEDIUM, false, List.of(nov25))).contains(nov25);
+        assertThat(ExpectationMatch.pick(LocalDate.of(2026, 12, 1), PRODUCTS.getId(), EventType.EXPENSE,
+                Priority.MEDIUM, false, List.of(nov24))).isEmpty();
+    }
 }

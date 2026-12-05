@@ -111,7 +111,7 @@ public class TargetFundController {
             @Parameter(description = "UUID для идемпотентности", required = true) @RequestHeader("Idempotency-Key") UUID idempotencyKey,
             @Valid @RequestBody TransferRequest request) {
         return fundService.transferToPocket(id, idempotencyKey, request.amount(),
-                request.confirmed(), request.scope(), request.date());
+                request.confirmed(), request.scope(), request.date(), request.description());
     }
 
     @Operation(summary = "Записать параметры примерки копилки/кредита: цель, срок, ставку и срок кредита (ANO-162)",
@@ -148,12 +148,18 @@ public class TargetFundController {
      *        {@code null} трактуется как «не подтверждено» (спека §4.2).
      * @param scope   горизонт, выбранный на карточке кармашка (ANO-88): вопрос задаётся по тому
      *        же числу, что человек видит. {@code null} — «до дохода», как по умолчанию.
-     * @param date    день перевода (ANO-169): быстрый ввод записывает перевод, который человек
-     *        уже сделал, — возможно, вчера. {@code null} — сегодня, как у кнопки «Пополнить».
-     *        Будущий день — 400: перевода, которого ещё не было, нет и в копилке.
+     * @param date        день перевода (ANO-169): быстрый ввод записывает перевод, который человек
+     *                    уже сделал, — возможно, вчера. {@code null} — сегодня, как у кнопки «Пополнить».
+     *                    Будущий день — 400: перевода, которого ещё не было, нет и в копилке.
+     * @param description необязательный комментарий к переводу; пустой или {@code null} — прежняя
+     *                    заглушка {@code "В копилку: <имя копилки>"}
      */
     record TransferRequest(@NotNull BigDecimal amount, Boolean confirm, String scope,
-                           java.time.LocalDate date) {
+                           java.time.LocalDate date, String description) {
+
+        TransferRequest(BigDecimal amount, Boolean confirm, String scope, java.time.LocalDate date) {
+            this(amount, confirm, scope, date, null);
+        }
 
         boolean confirmed() {
             return Boolean.TRUE.equals(confirm);

@@ -6,13 +6,14 @@ export type EventStatus = 'PLANNED' | 'EXECUTED' | 'CANCELLED';
 export type FundStatus = 'FUNDING' | 'REACHED';
 export type Priority = 'HIGH' | 'MEDIUM' | 'LOW';
 
-export type RecurringFrequency = 'MONTHLY' | 'YEARLY';
+export type RecurringFrequency = 'WEEKLY' | 'MONTHLY' | 'YEARLY';
 export type ScopeEnum = 'THIS' | 'FOLLOWING' | 'ALL';
 
 export interface RecurringConfig {
     frequency: RecurringFrequency;
     dayOfMonth: number;
     monthOfYear?: number | null;
+    dayOfWeek?: number | null; // ISO 1=Пн..7=Вс, только для WEEKLY
     startDate?: string;       // YYYY-MM-DD; на edit игнорируется
     endDate?: string | null;  // null = бессрочно
 }
@@ -85,6 +86,7 @@ export interface FinancialEvent {
     recurringFrequency?: RecurringFrequency | null;
     recurringDayOfMonth?: number | null;
     recurringMonthOfYear?: number | null;
+    recurringDayOfWeek?: number | null;
     /** Серия целиком в карточке плана (п. 18): с какой даты и до какой; null — без конца. */
     recurringStartDate?: string | null;
     recurringEndDate?: string | null;
@@ -194,6 +196,8 @@ export interface TargetFund {
      * держит `targetAmount` («сколько держать»), переводов НЗ не принимает. На своём счёте — остаток счёта.
      */
     reserve: boolean;
+    /** Точный факт перевода; присутствует только в ответе POST /funds/{id}/transfer. */
+    transferEventId?: string | null;
 }
 
 export interface FundsOverview {

@@ -142,7 +142,7 @@ describe('экраны берут «сегодня» одним способом
         expect(src).toMatch(/const today = todayIso\(now\);/);
         expect(src).toMatch(/const allowedToday = latestAllowedIso\(now\);/);
         // «Сегодня, 12 нояб.» у дня и «Впереди» — от местной даты (journalView); «Оплачено» — от даты сервера.
-        expect(src).toMatch(/journalView\(events, year, month, today\)/);
+        expect(src).toMatch(/journalView\(events, year, month, today, before\)/);
         expect(src).toMatch(/allowedToday=\{allowedToday\}/);
         expect(list).toMatch(/quickClose\(e, allowedToday, anchorDate\)/);
     });

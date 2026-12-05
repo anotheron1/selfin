@@ -247,11 +247,13 @@ export const deleteFund = (id: string, money?: FundMoney) =>
  * @param date  день перевода, YYYY-MM-DD (ANO-169): быстрый ввод записывает перевод, который
  *              уже сделан; не задан — сегодня, как у кнопки «Пополнить»
  */
-export const transferToFund = (attempts: AttemptKeys, fundId: string, amount: number, confirm?: boolean, scope?: string, date?: string) => {
+export const transferToFund = (attempts: AttemptKeys, fundId: string, amount: number, confirm?: boolean, scope?: string, date?: string, description?: string) => {
+    const trimmed = description?.trim() || undefined;
     const transfer = {
         amount,
         ...(scope === undefined ? {} : { scope }),
         ...(date === undefined ? {} : { date }),
+        ...(trimmed === undefined ? {} : { description: trimmed }),
     };
     // Подтверждение — разрешение, а не другая запись: ключ попытки берётся без него. Иначе
     // повтор после потерянного ответа на подтверждённый перевод начинался бы запросом без
