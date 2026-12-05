@@ -253,6 +253,11 @@ class WishlistFixMethodsIT {
                                 {"name":"Отпуск у моря","targetAmount":30000,"targetDate":"%s","purchaseType":"CREDIT",
                                  "creditRate":0,"creditTermMonths":12}""".formatted(purchase)))
                 .andExpect(status().isOk());
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch(
+                                "/api/v1/funds/" + id + "/wishlist-params")
+                        .contentType(MediaType.APPLICATION_JSON).content("""
+                                {"targetAmount":30000,"creditRate":0}"""))
+                .andExpect(status().is2xxSuccessful());
     }
 
     @Test
