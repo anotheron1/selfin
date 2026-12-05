@@ -43,7 +43,12 @@ function ThresholdRow({ initial, onChange }: { initial: number | null; onChange:
     const [raw, setRaw] = useState(initial != null ? String(initial) : '');
     const [error, setError] = useState<string | null>(null);
     const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-    useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+    /** Отложенная запись: ушёл с экрана раньше 800 мс — порог всё равно записывается. */
+    const pending = useRef<(() => void) | null>(null);
+    useEffect(() => () => {
+        if (timer.current) clearTimeout(timer.current);
+        pending.current?.();
+    }, []);
     const change = (next: string) => {
         setRaw(next);
         const empty = next.trim() === '';
@@ -51,10 +56,12 @@ function ThresholdRow({ initial, onChange }: { initial: number | null; onChange:
         if (!empty && value == null) return;   // «1 450+» — недописанное: прежний порог не стирается
         onChange(value);
         if (timer.current) clearTimeout(timer.current);
-        timer.current = setTimeout(() => {
+        pending.current = () => {
+            pending.current = null;
             setError(null);
             updateWishlistSettings({ capitalThresholdRub: value }).catch(e => setError(writeFailure(e)));
-        }, 800);
+        };
+        timer.current = setTimeout(() => pending.current?.(), 800);
     };
     return (
         <div className="flex flex-col gap-1 border-t border-sf-rule px-1 py-3">
@@ -96,7 +103,8 @@ export function YearsView({ timeline, nz, threshold, tried, initialSpan = 'year'
     const triedLine = tried ? triedCapital(months, tried.deltas) : null;
     const triedName = tried && tried.names.length > 0 ? triedLabel(tried.names) : null;
     const phrases = [
-        capitalPhrase(now, months, span, forecast),
+        // «Только план»: прогноза обычных трат на экране нет — и фраза о капитале без него.
+        capitalPhrase(now, months, span, forecast && !only),
         ...(forecast ? [] : [{ lead: 'Пока считаю только по плану.',
             rest: 'Обычные траты войдут в прогноз, когда наберётся 3 месяца записей. Без них число выше, чем будет на деле.' }]),
         lowestPhrase(months, nz, current),
@@ -169,15 +177,20 @@ export default function Strategy() {
                 setData({ timeline, nz: Number(pocket.buffer), threshold: sim.thresholds.capitalThresholdRub });
                 setThreshold(sim.thresholds.capitalThresholdRub);
                 // Примеренное — черновик «Примерить покупку» (п. 20). Не вышло — пунктира нет, экран остаётся.
-                const me = await fetchMe().catch(() => null);
-                const entries = me ? triedEntries(loadSandbox(me.id), sim.items, serverTodayIso(new Date())) : [];
-                const done = await Promise.allSettled(entries.map(e => recomputeWishlistItem(e.body)));
-                if (cancelled) return;
-                const ok = entries.map((e, i) => ({ name: e.name, r: done[i] })).filter(x => x.r.status === 'fulfilled');
-                setTried(ok.length ? {
-                    names: ok.map(x => x.name),
-                    deltas: ok.map(x => (x.r as PromiseFulfilledResult<{ delta: MonthDelta[] }>).value.delta),
-                } : null);
+                try {
+                    const me = await fetchMe().catch(() => null);
+                    const entries = me ? triedEntries(loadSandbox(me.id), sim.items, serverTodayIso(new Date())) : [];
+                    const done = await Promise.allSettled(entries.map(e => recomputeWishlistItem(e.body)));
+                    if (cancelled) return;
+                    // Пустая дельта — покупка вне шкалы: её имени в подписи пунктира не место.
+                    const ok = entries.flatMap((e, i) => {
+                        const d = done[i];
+                        return d.status === 'fulfilled' && d.value.delta.length > 0 ? [{ name: e.name, delta: d.value.delta }] : [];
+                    });
+                    setTried(ok.length ? { names: ok.map(x => x.name), deltas: ok.map(x => x.delta) } : null);
+                } catch {
+                    if (!cancelled) setTried(null);
+                }
             })
             .catch(() => { if (!cancelled) setFailed(true); });   // ANO-245: текст бэка — по-английски
         return () => { cancelled = true; };

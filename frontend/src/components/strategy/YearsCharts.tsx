@@ -63,8 +63,9 @@ export function CapitalChart({ now, months, current, fan, tried, triedName, thre
         + (triedName && tried ? `; ${triedName} — до ${fmtNum(Math.round(tried[tried.length - 1]))}` : '');
     return (
         <div className="flex flex-col gap-1">
-            <div className="relative h-[130px] lg:h-[220px]" role="img" aria-label={said}>
-                <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="absolute inset-0 size-full overflow-visible" aria-hidden="true">
+            {/* Имя графика — у SVG: внутри role="img" кнопки месяцев диктор бы не увидел. */}
+            <div className="relative h-[130px] lg:h-[220px]">
+                <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="absolute inset-0 size-full overflow-visible" role="img" aria-label={said}>
                     {shownBand && <polygon data-fan points={shownBand} fill="var(--sf-muted)" opacity={0.16} />}
                     <polygon points={`0,100 ${line(capital)} 100,100`} fill="color-mix(in srgb, var(--sf-accent) 16%, var(--sf-page))" />
                     {threshold != null && (

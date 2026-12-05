@@ -14,7 +14,7 @@ describe('остаток по месяцам называется «остато
     it('«На годы вперёд»: график и лист месяца — «на картах на конец», не «баланс»', () => {
         const src = read('../../pages/Strategy.tsx') + read('./MonthSheet.tsx');
         expect(src).toContain('На картах на конец месяца');
-        expect(src).toContain('На картах на конец');
+        expect(src).toContain('>На картах на конец<');
         expect(src).not.toMatch(/Баланс/);
     });
 

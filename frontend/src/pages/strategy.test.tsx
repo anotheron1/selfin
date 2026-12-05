@@ -68,6 +68,11 @@ describe('«На годы вперёд» — год (Т25)', () => {
         expect(count(html, ': на картах ')).toBe(12);
     });
 
+    it('имя графика — у SVG, кнопки месяцев — не внутри role="img": иначе диктор их не видит', () => {
+        expect(html).toMatch(/<svg[^>]*role="img"[^>]*aria-label="Капитал по месяцам/);
+        expect(html).not.toMatch(/<div[^>]*role="img"/);
+    });
+
     it('примеренного нет — пунктира нет', () => {
         expect(html).not.toContain('data-tried');
         expect(html).not.toContain('с примеркой');
@@ -120,6 +125,10 @@ describe('«Только план, без обычных трат» (Т29)', () 
         expect(count(html, 'data-low')).toBe(0);
         expect(html).not.toContain('data-fan');
         expect(text(html)).not.toContain('Серым — разброс');
+    });
+
+    it('фраза о капитале — без прогноза: «если план не изменится»', () => {
+        expect(text(html)).toContain('Через год капитал — около 1 540 000, если план не изменится.');
     });
 
     it('чип нажат', () => {

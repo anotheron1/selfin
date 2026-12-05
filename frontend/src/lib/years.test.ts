@@ -226,6 +226,10 @@ describe('лист месяца (п. 21, S6-YM)', () => {
         expect(s.note).toBeNull();
     });
 
+    it('ниже нуля — «ниже нуля», и при заданном НЗ: как фраза и столбик', () => {
+        expect(monthSheet({ ...mar(), balance: -5_000 }, 20_000, '2026-11', false).note).toBe('ниже нуля.');
+    });
+
     it('месяц дальше года — журнал с годом', () => {
         const p = timeline().find(p => p.yearMonth === '2028-08')!;
         expect(monthSheet(p, 0, '2026-11', true).journal.label).toBe('Открыть журнал августа 2028');
@@ -238,6 +242,7 @@ describe('примеренное пунктиром (п. 20)', () => {
         { id: 'boots', kind: 'WISHLIST' as const, name: 'Ботинки', status: 'FIXED' as const, convertedTo: null },
         { id: 'trip', kind: 'SAVINGS' as const, name: 'Поездка', status: 'OPEN' as const, convertedTo: null },
         { id: 'tv', kind: 'CREDIT' as const, name: 'Телевизор', status: 'OPEN' as const, convertedTo: { kind: 'FUND' as const, id: 'x' } },
+        { id: 'bike', kind: 'WISHLIST' as const, name: 'Велосипед', status: 'DISMISSED' as const, convertedTo: null },
     ];
 
     it('из черновика — включённые с датой и «а если»; решённое и сконвертированное — уже в плане', () => {
@@ -248,6 +253,7 @@ describe('примеренное пунктиром (п. 20)', () => {
                 { ref: { type: 'FUND' as const, id: 'trip' }, amount: 80_000, date: '' },
                 { ref: { type: 'FUND' as const, id: 'tv' }, amount: 50_000, date: '2027-01-10', creditRate: 18, creditTermMonths: 12 },
                 { ref: { type: 'EVENT' as const, id: 'gone' }, amount: 1, date: '2027-01-10' },
+                { ref: { type: 'EVENT' as const, id: 'bike' }, amount: 40_000, date: '2027-01-10' },
             ],
             adhoc: [{ ref: null, amount: 15_000, date: '2026-12-01' }],
         };
@@ -255,6 +261,20 @@ describe('примеренное пунктиром (п. 20)', () => {
             { name: 'Телефон', body: { kind: 'WISHLIST', amount: 30_000, targetDate: '2026-12-10' } },
             { name: 'а если 15 000', body: { kind: 'WISHLIST', amount: 15_000, targetDate: '2026-12-01' } },
         ]);
+    });
+
+    it('покупка до конца этого месяца — на 1-е следующего: иначе бэк не даст дельты, а подпись останется', () => {
+        const draft = {
+            enabled: [{ ref: { type: 'EVENT' as const, id: 'phone' }, amount: 30_000, date: '2026-11-25' }],
+            adhoc: [{ ref: null, amount: 15_000, date: '2026-11-30' }],
+        };
+        expect(triedEntries(draft, items, '2026-11-20').map(e => e.body.targetDate)).toEqual(['2026-12-01', '2026-12-01']);
+    });
+
+    it('кредит без своих ставки и срока в черновике — с хотелкиными', () => {
+        const draft = { enabled: [{ ref: { type: 'FUND' as const, id: 'trip' }, amount: 80_000, date: '2027-01-10' }], adhoc: [] };
+        expect(triedEntries(draft, [{ ...items[2], kind: 'CREDIT', rate: 12, termMonths: 6 }], '2026-11-20')[0].body)
+            .toEqual({ kind: 'CREDIT', amount: 80_000, targetDate: '2027-01-10', rate: 12, termMonths: 6 });
     });
 
     it('кредит — со ставкой и сроком; прошедшая дата — на 1-е следующего месяца, как на примерке', () => {
@@ -271,6 +291,7 @@ describe('примеренное пунктиром (п. 20)', () => {
     it('капитал с примеренным: дельта копится с месяца покупки; нет примеренного — нет линии', () => {
         const months = [point('2026-12', 'FUTURE', 0, { capital: 100 }), point('2027-01', 'FUTURE', 0, { capital: 100 }), point('2027-02', 'FUTURE', 0, { capital: 100 })];
         expect(triedCapital(months, [])).toBeNull();
+        expect(triedCapital([], [[{ monthIndex: 0, accountDelta: -1, capitalDelta: -1 }]])).toBeNull();
         expect(triedCapital(months, [[{ monthIndex: 1, accountDelta: -30, capitalDelta: -30 }], [{ monthIndex: 2, accountDelta: -5, capitalDelta: -5 }]]))
             .toEqual([100, 70, 65]);
     });

@@ -22,7 +22,7 @@ function Line({ l }: { l: SheetLine }) {
     return (
         <div className="flex items-baseline gap-2 py-1.5 text-sf-control">
             <span className="flex min-w-0 flex-1 items-center gap-1.5">
-                {l.repeat && <Repeat size={12} strokeWidth={2} className="shrink-0 text-sf-muted" aria-label="повторяется" />}
+                {l.repeat && <span role="img" aria-label="повторяется" className="flex shrink-0 text-sf-muted"><Repeat size={12} strokeWidth={2} aria-hidden="true" /></span>}
                 <span className="truncate">{l.name}</span>
                 {l.sub && <span className="text-sf-label text-sf-muted">{l.sub}</span>}
             </span>

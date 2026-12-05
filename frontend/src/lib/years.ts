@@ -198,7 +198,7 @@ const line = (i: { category: string; amount: number; isRecurring: boolean; isPre
  */
 export function monthSheet(p: Point, nz: number, current: string, fan: boolean): MonthSheet {
     const notes: string[] = [];
-    if (short(p.balance, nz)) notes.push(p.balance < 0 && nz <= 0 ? 'ниже нуля.' : `ниже НЗ — ${fmtNum(round(nz))}.`);
+    if (short(p.balance, nz)) notes.push(p.balance < 0 ? 'ниже нуля.' : `ниже НЗ — ${fmtNum(round(nz))}.`);
     if (fan && p.balanceLow != null && p.balanceHigh != null && p.balanceLow !== p.balanceHigh) {
         notes.push(`Разброс прогноза: ${fmtNum(round(p.balanceLow))} – ${fmtNum(round(p.balanceHigh))}.`);
     }
@@ -221,27 +221,33 @@ export interface RecomputeBody { kind: WishlistKind; amount: number; targetDate:
 export interface TriedEntry { name: string; body: RecomputeBody }
 
 /**
- * Что примерено на «Примерить покупку» — тот же черновик (`sandboxStorage`). Решённое и сконвертированное уже в плане
- * и в шкале; строка без даты не примеряется — как на примерке. Прошедшая дата — на 1-е следующего месяца (`tryOnDate`).
+ * Что примерено на «Примерить покупку» — тот же черновик (`sandboxStorage`). Примеряется только обсуждаемое: решённое и
+ * сконвертированное уже в плане и в шкале, отложенное вне плана. Строка без даты не примеряется — как на примерке.
+ * Дата до конца текущего месяца — на 1-е следующего: бэк считает дельту с месяца после текущего, а точка «сейчас» —
+ * конец этого месяца. Кредит без своих ставки и срока в черновике — с хотелкиными.
  *
  * @param today сегодня по календарю бэка
  */
 export function triedEntries(
     draft: SandboxState,
-    items: Pick<WishlistItem, 'id' | 'kind' | 'name' | 'status' | 'convertedTo'>[],
+    items: Pick<WishlistItem, 'id' | 'kind' | 'name' | 'status' | 'convertedTo' | 'rate' | 'termMonths'>[],
     today: string,
 ): TriedEntry[] {
+    // ponytail: покупка в этом месяце ляжет на 1-е следующего — точнее месяца шкала не показывает.
+    const nextMonth = tryOnDate(today, today);
+    const when = (date: string) => (date >= nextMonth ? date : nextMonth);
     const out: TriedEntry[] = [];
     for (const t of draft.enabled) {
         const item = t.ref && items.find(i => i.id === t.ref!.id);
-        if (!item || !t.date || item.status === 'FIXED' || item.convertedTo) continue;
-        const body: RecomputeBody = { kind: item.kind, amount: t.amount, targetDate: tryOnDate(t.date, today) };
-        if (item.kind === 'CREDIT' && t.creditRate != null) body.rate = t.creditRate;
-        if (item.kind === 'CREDIT' && t.creditTermMonths != null) body.termMonths = t.creditTermMonths;
+        if (!item || !t.date || item.status !== 'OPEN' || item.convertedTo) continue;
+        const body: RecomputeBody = { kind: item.kind, amount: t.amount, targetDate: when(t.date) };
+        const rate = t.creditRate ?? item.rate, term = t.creditTermMonths ?? item.termMonths;
+        if (item.kind === 'CREDIT' && rate != null) body.rate = rate;
+        if (item.kind === 'CREDIT' && term != null) body.termMonths = term;
         out.push({ name: item.name, body });
     }
     for (const t of draft.adhoc) {
-        if (t.date) out.push({ name: `а если ${fmtNum(t.amount)}`, body: { kind: 'WISHLIST', amount: t.amount, targetDate: t.date } });
+        if (t.date) out.push({ name: `а если ${fmtNum(t.amount)}`, body: { kind: 'WISHLIST', amount: t.amount, targetDate: when(t.date) } });
     }
     return out;
 }
@@ -253,7 +259,7 @@ export function triedLabel(names: string[]): string {
 
 /** Капитал с примеренным по будущим месяцам: дельта копится с месяца покупки. Нет примеренного — нет пунктира. */
 export function triedCapital(months: Point[], deltas: MonthDelta[][]): number[] | null {
-    if (deltas.length === 0) return null;
+    if (deltas.length === 0 || months.length === 0) return null;
     return composeTimeline(months.map(p => ({ account: p.balance, capital: p.capital })),
         deltas.map(delta => ({ active: true, delta }))).map(p => p.capital);
 }
