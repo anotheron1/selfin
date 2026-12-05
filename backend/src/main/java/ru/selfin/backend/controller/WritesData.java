@@ -18,4 +18,7 @@ public @interface WritesData {
 
     /** {@code false} — меняющая по методу, но данных человека не пишет: примерка, пересчёт, согласие до входа, подсказки. */
     boolean value() default true;
+
+    /** Ручка отвечает 201 на новую запись и 200 на повтор сохранённой квитанции. */
+    boolean onlyCreated() default false;
 }

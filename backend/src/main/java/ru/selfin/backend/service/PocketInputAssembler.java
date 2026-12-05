@@ -108,7 +108,10 @@ public class PocketInputAssembler {
             log.warn("Lazy-extend of indefinite rules failed; pocket continues on existing events: {}",
                     e.getMessage());
         }
+        return buildFromOccurrences(scope, asOfDate);
+    }
 
+    Assembled buildFromOccurrences(PocketScope scope, LocalDate asOfDate) {
         // Один раз на запрос: считать ли доходом только размеченные категории (ANO-35).
         boolean onlyPrimary = categoryRepository.existsByPrimaryIncomeTrueAndDeletedFalse();
 

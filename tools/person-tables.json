@@ -1,5 +1,6 @@
 [
   "visit_days",
+  "entry_drafts",
   "fund_transactions",
   "fund_account_links",
   "balance_checkpoints",

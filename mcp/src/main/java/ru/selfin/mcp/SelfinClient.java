@@ -114,28 +114,31 @@ final class SelfinClient {
         return post("/events", attemptKey, plan, 200, PlanEvent.class);
     }
 
-    FactPreview factPreview(FactInput input) throws IOException, InterruptedException {
-        var response = exchange(request("/events/fact-preview?categoryId=" + input.categoryId()
-                + "&date=" + input.date() + "&type=" + input.type() + "&priority=" + input.priority()).GET().build(),
-                200, 204);
-        if (response.statusCode() == 204) {
-            return null;
+    Map<String, Object> entryDraft(String path, boolean post, UUID attempt, Object input)
+            throws IOException, InterruptedException {
+        var builder = request("/entry-drafts" + path);
+        if (attempt != null) {
+            builder.header("Idempotency-Key", attempt.toString());
         }
-        var preview = JSON.readValue(response.body(), FactPreview.class);
-        if (preview == null || preview.id() == null || preview.date() == null
-                || preview.name() == null || preview.plannedAmount() == null || preview.recorded() == null) {
-            throw new IOException("Missing Selfin fact preview");
+        if (post) {
+            builder.POST(input == null ? HttpRequest.BodyPublishers.noBody()
+                    : HttpRequest.BodyPublishers.ofByteArray(JSON.writeValueAsBytes(input)));
+            if (input != null) builder.header("Content-Type", "application/json");
         }
-        return preview;
-    }
-
-    FactEvent createFact(UUID attemptKey, FactInput fact, UUID planId) throws IOException, InterruptedException {
-        if (planId == null) {
-            return post("/events/facts", attemptKey, fact, 201, FactEvent.class);
+        var response = exchange(builder.build(), 200, 201, 400, 404, 409, 410, 422);
+        Map<String, Object> result;
+        try {
+            result = JSON.readValue(response.body(), new TypeRef<Map<String, Object>>() {});
+        } catch (IOException | RuntimeException invalid) {
+            if (response.statusCode() < 400) throw new IOException("Invalid entry draft response", invalid);
+            result = null;
         }
-        return post("/events/" + planId + "/facts", attemptKey,
-                new LinkedFactInput(fact.date(), fact.factAmount(), fact.priority(), fact.description()),
-                200, FactEvent.class);
+        if (response.statusCode() < 400 && result != null) return result;
+        if (response.statusCode() < 400) throw new IOException("Empty entry draft response");
+        if (result != null && result.get("status") instanceof String && result.get("reason") instanceof String) {
+            return result;
+        }
+        return Map.of("status", "rejected");
     }
 
     SandboxForecast previewExpense(String scope, BigDecimal amount, LocalDate date)
@@ -231,17 +234,6 @@ final class SelfinClient {
                      String priority, String description, Recurring recurring) {}
 
     record Recurring(String frequency, int dayOfMonth, LocalDate startDate, LocalDate endDate) {}
-
-    record FactInput(LocalDate date, UUID categoryId, String type, BigDecimal factAmount,
-                     String priority, String description) {}
-
-    private record LinkedFactInput(LocalDate date, BigDecimal factAmount, String priority, String description) {}
-
-    record FactPreview(UUID id, String name, LocalDate date, BigDecimal plannedAmount, BigDecimal recorded) {}
-
-    record FactEvent(UUID id, LocalDate date, UUID categoryId, String type, BigDecimal factAmount,
-                     String priority, String description, String eventKind, boolean onCredit,
-                     UUID parentEventId, String parentPlanDescription) {}
 
     private record SandboxInput(String scope, List<TrialExpense> tryOn, List<?> exclude) {}
 

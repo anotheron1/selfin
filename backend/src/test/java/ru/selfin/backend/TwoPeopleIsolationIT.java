@@ -269,6 +269,12 @@ class TwoPeopleIsolationIT {
         // Системные категории ищутся по признаку вида — у каждого свои (ANO-150): чужую выдало бы правило 1.
         assertThat(JsonPath.<List<String>>read(ok(p, GET, "/api/v1/categories", null, null), "$[*].name"))
                 .contains("Хотелки", "Накопление", "Кредит", "Цели");
+        String draft = ok(p, POST, "/api/v1/entry-drafts", """
+                {"source":"text","rows":[{"kind":"expense","categoryId":"%s","amount":"1.01"}]}
+                """.formatted(p.id("category")), key("draft"));
+        p.ids.put("draft", JsonPath.read(draft, "$.draftId"));
+        String receipt = ok(p, POST, "/api/v1/entry-drafts/" + p.id("draft") + "/commit", null, null);
+        p.ids.put("draftRef", JsonPath.read(receipt, "$.items[0].ref"));
         return p;
     }
 
@@ -296,7 +302,7 @@ class TwoPeopleIsolationIT {
                 "/api/v1/events/search",
                 "/api/v1/events/indefinite-plan-rules",
                 // Лист «Обновить остатки» (срез 4, п. 3): чужих карт в нём нет.
-                "/api/v1/balance-checkpoints/sheet",
+                "/api/v1/balance-checkpoints/sheet", "/api/v1/entry-drafts/context",
                 // Строка листа новой цели (срез 6, п. 1): по своим доходам.
                 "/api/v1/funds/contributions/preview?amount=64000&targetDate=" + TODAY.plusMonths(6),
                 "/api/v1/events/fact-preview?categoryId=" + p.id("category") + "&date=" + TODAY + "&type=EXPENSE&priority=MEDIUM")) {
@@ -379,6 +385,13 @@ class TwoPeopleIsolationIT {
     private void attack(Person who, Person victim) throws Exception {
         String yesterday = TODAY.minusDays(1).toString();
         List<Hit> hits = List.of(
+                new Hit(GET, "/api/v1/entry-drafts/%s", "draft", null),
+                new Hit(GET, "/api/v1/entry-drafts/by-ref/%s", "draftRef", null),
+                new Hit(POST, "/api/v1/entry-drafts/%s/commit", "draft", null),
+                new Hit(POST, "/api/v1/entry-drafts/%s/decline", "draft", null),
+                new Hit(POST, "/api/v1/entry-drafts/%s/undo-preview", "draft", null),
+                new Hit(POST, "/api/v1/entry-drafts/%s/undo", "draft", """
+                        {"previewToken":"0000000000000000000000000000000000000000000000000000000000000000"}"""),
                 new Hit(GET, "/api/v1/accounts/%s", "account", null),
                 new Hit(PUT, "/api/v1/accounts/%s", "account", """
                         {"name":"Чужая","kind":"DEBIT"}"""),

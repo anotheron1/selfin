@@ -383,7 +383,7 @@ public class TargetFundService {
                 // кармашек и остаток растут. confirm=true — подтверждать нечего, это возврат
                 // своих же.
                 if (recorded.signum() != 0) {
-                    doTransfer(id, UUID.randomUUID(), recorded.negate(), true, null, null);
+                    doTransfer(id, UUID.randomUUID(), recorded.negate(), true, null, null, null, true);
                 }
             } else {
                 // Деньги потрачены на цель. Р10-А (ANO-212, решение владельца 05.10 — А): деньги
@@ -558,7 +558,12 @@ public class TargetFundService {
         return transactionRepository.findByIdempotencyKey(idempotencyKey)
                 .map(tx -> toDto(tx.getFund(), eventRepository.findByIdempotencyKey(idempotencyKey)
                         .map(FinancialEvent::getId).orElse(null)))
-                .orElseGet(() -> doTransfer(fundId, idempotencyKey, amount, confirm, scope, date, description));
+                .orElseGet(() -> doTransfer(fundId, idempotencyKey, amount, confirm, scope, date, description, true));
+    }
+
+    @Transactional
+    public void recordDraftTransfer(UUID fundId, UUID key, BigDecimal amount, LocalDate date) {
+        doTransfer(fundId, key, amount, true, null, date, null, false);
     }
 
     /**
@@ -574,13 +579,8 @@ public class TargetFundService {
      * @throws ResourceNotFoundException если фонд не найден или удалён
      */
     private TargetFundDto doTransfer(UUID fundId, UUID idempotencyKey, BigDecimal amount,
-                                     boolean confirm, String scope, LocalDate date) {
-        return doTransfer(fundId, idempotencyKey, amount, confirm, scope, date, null);
-    }
-
-    private TargetFundDto doTransfer(UUID fundId, UUID idempotencyKey, BigDecimal amount,
                                      boolean confirm, String scope, LocalDate date,
-                                     String description) {
+                                     String description, boolean audit) {
         TargetFund fund = fundRepository.findById(fundId)
                 .filter(f -> !f.isDeleted())
                 .orElseThrow(() -> new ResourceNotFoundException("TargetFund", fundId));
@@ -679,8 +679,10 @@ public class TargetFundService {
             }
         }
 
-        log.info("fund_transfer fund_id={} amount={} balance_before={} balance_after={} key={}",
-                fundId, amount, oldBalance, newBalance, idempotencyKey);
+        if (audit) {
+            log.info("fund_transfer fund_id={} amount={} balance_before={} balance_after={} key={}",
+                    fundId, amount, oldBalance, newBalance, idempotencyKey);
+        }
 
         return toDto(fund, transferEvent.getId());
     }
@@ -778,8 +780,6 @@ public class TargetFundService {
         settleEnvelope(fund);
         if (delta.signum() < 0) requireAccountKeepsMoney(fund, date, delta.negate());
 
-        log.info("fund_movement_sync fund_id={} key={} movement={} delta={} balance_after={}",
-                fund.getId(), key, desired, delta, fund.getCurrentBalance());
     }
 
     /**

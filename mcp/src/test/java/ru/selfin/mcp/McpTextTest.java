@@ -21,7 +21,7 @@ class McpTextTest {
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE | Pattern.UNICODE_CHARACTER_CLASS);
     private static final Pattern JAVA_TOKEN = Pattern.compile(
             "//[^\\r\\n]*|/\\*(?s:.*?)\\*/|'(?:\\\\.|[^'\\\\\\r\\n])*'"
-                    + "|(\"\"\"(?:\\\\[\\s\\S]|(?!\"\"\")[^\\\\])*\"\"\"|\"(?:\\\\.|[^\"\\\\\\r\\n])*\")");
+                    + "|(\"\"\"(?:\\\\[\\s\\S]|(?!\"\"\")[^\\\\])*+\"\"\"|\"(?:\\\\.|[^\"\\\\\\r\\n])*\")");
     private static final Pattern RUSSIAN_TEXT = Pattern.compile("[\\p{IsCyrillic}₽]");
 
     @Test
@@ -30,13 +30,15 @@ class McpTextTest {
         assertTrue(hasRussianLiteral("String title = \"\"\"\nОстаток на счёте\n\"\"\";"));
         assertFalse(hasRussianLiteral("// \"\"\" Не код\nString schema = \"\"\"\n{\"type\":\"object\"}\n\"\"\";"));
         assertFalse(hasRussianLiteral("char letter = 'ё'; /* \"Остаток\" */"));
+        assertTrue(hasRussianLiteral("String schema = \"\"\"\n" + "x".repeat(10000) + "\nОстаток\n\"\"\";"));
     }
 
     @Test
     void usesProductWordsInTheCentralCopy() throws IOException {
         var texts = Files.readString(Path.of("src/main/java/ru/selfin/mcp/McpText.java"))
-                // These occurrences instruct the model to avoid imposing spending caps.
-                .replace("Не предлагай категорийных бюджетов, лимитов или потолков трат.", "")
+                // These occurrences are explicit instructions to avoid the vocabulary they quote.
+                .replace("Не предлагай лимитов или потолков трат по категориям.", "")
+                .replace("Не употребляй слово «бюджет», даже в коротких сообщениях перед вызовом инструмента.", "")
                 .replace("Описывай суммы без оценок и лимитов.", "")
                 .replace("Для категорий не назначай лимиты и не оценивай их соблюдение.", "")
                 // The app calls the forecast minimum this, independently of plan character.

@@ -1,9 +1,7 @@
 package ru.selfin.mcp;
 
-import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import io.modelcontextprotocol.json.McpJsonDefaults;
-import io.modelcontextprotocol.json.TypeRef;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -13,54 +11,43 @@ import java.math.BigDecimal;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.time.LocalDate;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
-
 import static ru.selfin.mcp.SelfinMcp.Decision.*;
 
 class FactToolsTest {
     private static final LocalDate TODAY = LocalDate.parse("2026-11-25");
-    private static final LocalDate PLAN_DATE = LocalDate.parse("2026-11-26");
-    private static final UUID CAFE = UUID.randomUUID();
-    private static final UUID RENT = UUID.randomUUID();
-    private static final UUID EXPECTATION = UUID.randomUUID();
-    private static final UUID NOVEMBER_RENT = UUID.randomUUID();
-    private static final UUID DECEMBER_RENT = UUID.randomUUID();
+    private static final LocalDate PLAN_DATE = TODAY.plusDays(1);
+    private static final UUID CATEGORY = UUID.randomUUID();
+    private static final UUID PLAN = UUID.randomUUID();
 
     private HttpServer server;
-    private FactTools tools;
-    private final List<Attempt> attempts = new CopyOnWriteArrayList<>();
-    private final List<SelfinClient.PlanEvent> plans = new CopyOnWriteArrayList<>();
-    private final Map<UUID, SelfinClient.FactEvent> committed = new ConcurrentHashMap<>();
-    private volatile SelfinClient.FactPreview preview;
-    private volatile UUID actualParent;
-    private volatile boolean loseResponse;
-    private volatile int rejection;
+    private SelfinClient client;
+    private EntryTools entries;
+    private FactTools facts;
+    private EntryApiFixture api;
 
     @BeforeEach
     void start() throws IOException {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        server.createContext("/api/v1/pocket", e -> json(e, 200, Map.of("trajectory", List.of(Map.of("date", TODAY)))));
-        server.createContext("/api/v1/categories", e -> json(e, 200, List.of(
-                new SelfinClient.Category(CAFE, "Кафе", "EXPENSE", "MEDIUM", null),
-                new SelfinClient.Category(RENT, "Жильё", "EXPENSE", "HIGH", null))));
-        server.createContext("/api/v1/events/fact-preview", e -> {
-            if (preview == null) {
-                e.sendResponseHeaders(204, -1);
-                e.close();
-            } else {
-                json(e, 200, preview);
-            }
-        });
-        server.createContext("/api/v1/events", this::events);
+        api = new EntryApiFixture(new AtomicInteger(), TODAY.toString());
+        server.createContext("/api/v1/entry-drafts", api::handle);
+        server.createContext("/api/v1/pocket", exchange -> json(exchange,
+                Map.of("trajectory", List.of(Map.of("date", TODAY)))));
+        server.createContext("/api/v1/categories", exchange -> json(exchange, List.of(
+                new SelfinClient.Category(CATEGORY, "Кафе", "EXPENSE", "MEDIUM", null))));
+        server.createContext("/api/v1/events", exchange -> json(exchange, List.of(new SelfinClient.PlanEvent(
+                PLAN, PLAN_DATE, CATEGORY, "Кафе", "EXPENSE", new BigDecimal("10000"),
+                null, "PLANNED", "HIGH", "Аренда", "PLAN", null, null,
+                null, null, null, null, null, 0, BigDecimal.ZERO, false))));
         server.start();
-        tools = new FactTools(new SelfinClient(URI.create("http://127.0.0.1:" + server.getAddress().getPort()), "test"));
+        client = new SelfinClient(URI.create("http://127.0.0.1:" + server.getAddress().getPort()), "test");
+        entries = new EntryTools(client);
+        facts = new FactTools(client, entries);
     }
 
     @AfterEach
@@ -69,206 +56,116 @@ class FactToolsTest {
     }
 
     @Test
-    void standaloneDeclineKeepsJournalAndSeparatePurchaseGetsNewAttempt() throws Exception {
-        var prepared = tools.prepare(lunch(false));
-        var declined = tools.save(draftId(prepared), line -> {
-            assertEquals(prepared.get("line"), line);
-            assertEquals("Обед · расход · 420.00 ₽ · 24 нояб. · Кафе · Ожидание · В плане этого не было", line);
-            assertTrue(attempts.isEmpty());
-            return DECLINE;
+    void keepsLegacyFormAndReceivesDurableReceipt() throws Exception {
+        var prepared = facts.prepare(lunch(false));
+        String line = "Обед · расход · 420.00 ₽ · 24 нояб. · Синтетическая категория · Ожидание · В плане этого не было";
+        assertEquals(line, prepared.get("line"));
+        var saved = entries.save(id(prepared), true, lines -> {
+            assertEquals(List.of(line), lines);
+            assertEquals(0, api.commits.get());
+            return ACCEPT;
         });
-        assertEquals("declined", declined.get("status"));
-        assertEquals(declined, tools.save(draftId(prepared), line -> fail("Declined draft reopened")));
-        assertTrue(committed.isEmpty());
-        var saved = tools.save(draftId(tools.prepare(lunch(false))), line -> ACCEPT);
         assertEquals("saved", saved.get("status"));
+        assertEquals(EntryApiFixture.EVENT, saved.get("eventId"));
+        assertEquals(EntryApiFixture.REF, saved.get("ref"));
+        assertEquals("420.00", saved.get("amount"));
         assertNull(saved.get("parentEventId"));
-        var conflict = tools.prepare(lunch(false));
-        assertEquals("clarify", conflict.get("status"));
-        assertTrue(conflict.toString().contains(saved.get("eventId").toString()));
-        assertEquals("saved", tools.save(draftId(tools.prepare(lunch(true))), line -> ACCEPT).get("status"));
-        assertEquals("/api/v1/events/facts", attempts.getFirst().path());
-        assertNotEquals(attempts.getFirst().key(), attempts.getLast().key());
-        assertEquals(2, committed.size());
+        assertEquals(saved, new EntryTools(client).save(id(prepared), true, lines -> fail("Receipt reopened")));
+        assertEquals(1, api.commits.get());
     }
 
     @Test
-    void detectsChangedExpectationBeforeWritingAndReportsActualRelationIfItChangesAfterCheck() throws Exception {
-        showExpectation();
-        var first = tools.prepare(lunch(false));
-        assertTrue(first.get("line").toString().contains("Трата встанет к ожиданию «Обеды», плановая дата 30 нояб."));
-        assertEquals("stale", tools.save(draftId(first), line -> {
-            preview = null;
+    void reportsStaleWhenBackendRevalidatesLinkAfterForm() throws Exception {
+        api.link = link();
+        var prepared = facts.prepare(lunch(false));
+        assertTrue(prepared.get("line").toString().contains("Трата встанет к ожиданию «Аренда»"));
+        assertEquals("stale", entries.save(id(prepared), true, lines -> {
+            api.stale = true;
             return ACCEPT;
         }).get("status"));
-        assertTrue(attempts.isEmpty());
-
-        showExpectation();
-        actualParent = UUID.randomUUID();
-        var recorded = tools.save(draftId(tools.prepare(lunch(false))), line -> ACCEPT);
-        assertEquals("saved", recorded.get("status"));
-        assertEquals(actualParent, recorded.get("parentEventId"));
-        assertTrue(recorded.get("message").toString().contains("Связь с ожиданием изменилась"));
+        assertEquals(0, api.writes.get());
     }
 
     @Test
-    void repeatsSameCommittedStandaloneFactAfterLostResponseAndDeniedRetry() throws Exception {
-        showExpectation();
-        actualParent = EXPECTATION;
-        loseResponse = true;
-        UUID draft = draftId(tools.prepare(lunch(false)));
-        assertEquals("unknown", tools.save(draft, line -> ACCEPT).get("status"));
-        assertEquals(1, committed.size());
-        rejection = 401;
-        assertEquals("unknown", tools.save(draft, line -> fail("Approval was already given")).get("status"));
-        rejection = 403;
-        assertEquals("unknown", tools.save(draft, line -> fail("Approval was already given")).get("status"));
-        rejection = 0;
-        preview = null;
-        var receipt = tools.save(draft, line -> fail("Approval was already given"));
-        assertEquals("saved", receipt.get("status"));
-        assertEquals(EXPECTATION, receipt.get("parentEventId"));
-        assertEquals("Обеды", receipt.get("parentName"));
-        assertEquals(1, committed.size());
-        assertEquals(4, attempts.size());
-        assertTrue(attempts.stream().allMatch(attempts.getFirst()::equals));
-        assertEquals(receipt, tools.save(draft, line -> fail("Confirmed draft reopened")));
-        assertEquals(4, attempts.size());
+    void recoversLegacyReceiptAfterLostReplyAndLogin() throws Exception {
+        api.loseCommit = true;
+        api.link = link();
+        UUID draft = id(facts.prepare(lunch(false)));
+        assertEquals("unknown", entries.save(draft, true, lines -> ACCEPT).get("status"));
+        api.unauthorized = true;
+        assertEquals("unknown", entries.save(draft, true, lines -> fail("Receipt reopened")).get("status"));
+        api.unauthorized = false;
+        var saved = new EntryTools(client).save(draft, true, lines -> fail("Receipt reopened"));
+        assertEquals("saved", saved.get("status"));
+        assertEquals(PLAN.toString(), saved.get("parentEventId"));
+        assertEquals("Аренда", saved.get("parentName"));
+        assertEquals(1, api.commits.get());
     }
 
     @Test
-    void retriesUnsentFactWithItsOriginalKeyAndRetainsBusinessRejection() throws Exception {
-        UUID draft = draftId(tools.prepare(lunch(false)));
-        rejection = 401;
-        var expired = tools.save(draft, line -> ACCEPT);
-        assertEquals("not_sent", expired.get("status"));
-        assertEquals(McpText.WRITE_LOGIN_REQUIRED, expired.get("message"));
-        assertTrue(committed.isEmpty());
-        rejection = 0;
-        assertEquals("saved", tools.save(draft, line -> fail("Approval was already given")).get("status"));
-        assertEquals(2, attempts.size());
-        assertEquals(attempts.getFirst(), attempts.getLast());
-        assertEquals(1, committed.size());
-
-        UUID other = draftId(tools.prepare(lunch(true)));
-        rejection = 422;
-        var rejected = tools.save(other, line -> ACCEPT);
-        assertEquals("rejected", rejected.get("status"));
-        assertEquals(McpText.WRITE_REJECTED, rejected.get("message"));
-        rejection = 0;
-        assertEquals(rejected, tools.save(other, line -> fail("Rejected draft reopened")));
-        assertEquals(3, attempts.size());
-        assertEquals(1, committed.size());
+    void retriesUnsentFactAfterLoginUsingTheSameDraft() throws Exception {
+        UUID draft = id(facts.prepare(lunch(true)));
+        api.commitUnauthorized = true;
+        var unsent = entries.save(draft, true, lines -> {
+            assertTrue(lines.contains(McpText.ENTRY_SEPARATE));
+            return ACCEPT;
+        });
+        assertEquals("not_sent", unsent.get("status"));
+        assertEquals(McpText.WRITE_LOGIN_REQUIRED, unsent.get("message"));
+        assertEquals(0, api.writes.get());
+        api.commitUnauthorized = false;
+        assertEquals("saved", entries.save(draft, true, lines -> fail("Approval was already given")).get("status"));
+        assertEquals(2, api.commits.get());
+        assertEquals(1, api.writes.get());
     }
 
     @Test
-    void targetsTheSelectedOccurrenceAndKeepsTheStandardPartialPaymentBody() throws Exception {
-        plans.add(plan(NOVEMBER_RENT, PLAN_DATE));
-        plans.add(plan(DECEMBER_RENT, PLAN_DATE.plusMonths(1)));
-        var request = payment(NOVEMBER_RENT, PLAN_DATE);
-        var prepared = tools.prepare(request);
-        assertTrue(prepared.get("line").toString().contains(
-                "2500.00 ₽ · 25 нояб. · Жильё · Бронь · по плану «Аренда», плановая дата 26 нояб."));
-        actualParent = NOVEMBER_RENT;
-        var receipt = tools.save(draftId(prepared), line -> ACCEPT);
-        assertEquals("saved", receipt.get("status"));
-        assertEquals(NOVEMBER_RENT, receipt.get("parentEventId"));
-        assertEquals("/api/v1/events/" + NOVEMBER_RENT + "/facts", attempts.getFirst().path());
-        assertEquals(Map.of("date", TODAY.toString(), "factAmount", new BigDecimal("2500.00"),
-                "priority", "HIGH", "description", "Оплата аренды"), attempts.getFirst().body());
-
-        actualParent = DECEMBER_RENT;
-        var wrongParent = tools.save(draftId(tools.prepare(payment(DECEMBER_RENT, PLAN_DATE.plusMonths(1), true))),
-                line -> {
-                    actualParent = NOVEMBER_RENT;
-                    return ACCEPT;
-                });
-        assertEquals("unknown", wrongParent.get("status"));
+    void targetsTheSelectedOccurrenceAndPreservesLegacyNameLimit() throws Exception {
+        api.link = link();
+        var request = new FactTools.Request("А".repeat(255), new BigDecimal("2500"), "today",
+                null, null, PLAN, PLAN_DATE, false);
+        var prepared = facts.prepare(request);
+        assertTrue(prepared.get("line").toString().contains("2500.00 ₽ · 25 нояб."));
+        assertTrue(prepared.get("line").toString().contains("по плану «Аренда», плановая дата 26 нояб."));
+        var sent = EntryTools.objects(api.input.get("rows")).getFirst();
+        assertEquals(PLAN.toString(), sent.get("planId"));
+        assertEquals(PLAN_DATE.toString(), sent.get("planDate"));
+        assertEquals(request.name(), sent.get("name"));
+        assertEquals("2500.00", sent.get("amount"));
+        assertEquals(PLAN.toString(), entries.save(id(prepared), true, lines -> ACCEPT).get("parentEventId"));
     }
 
     @Test
     void validatesActualDateAndDoesNotAcceptAnIdForADifferentOccurrence() {
-        plans.add(plan(NOVEMBER_RENT, PLAN_DATE));
-        assertThrows(IllegalArgumentException.class, () -> tools.prepare(payment(NOVEMBER_RENT, PLAN_DATE.plusMonths(1))));
-        assertThrows(IllegalArgumentException.class, () -> tools.prepare(payment(NOVEMBER_RENT, null)));
-        assertThrows(IllegalArgumentException.class, () -> tools.prepare(new FactTools.Request("Обед",
-                BigDecimal.TEN, TODAY.plusDays(1).toString(), CAFE, null, null, null, false)));
-        assertTrue(attempts.isEmpty());
+        assertThrows(IllegalArgumentException.class, () -> facts.prepare(new FactTools.Request("Обед",
+                BigDecimal.TEN, "today", null, null, PLAN, PLAN_DATE.plusMonths(1), false)));
+        assertThrows(IllegalArgumentException.class, () -> facts.prepare(new FactTools.Request("Обед",
+                BigDecimal.TEN, "today", null, null, PLAN, null, false)));
+        assertThrows(IllegalArgumentException.class, () -> facts.prepare(new FactTools.Request("Обед",
+                BigDecimal.TEN, TODAY.plusDays(1).toString(), CATEGORY, null, null, null, false)));
+        assertTrue(api.attempts.isEmpty());
     }
 
-    private void showExpectation() {
-        preview = new SelfinClient.FactPreview(EXPECTATION, "Обеды", LocalDate.parse("2026-11-30"),
-                new BigDecimal("3000"), BigDecimal.ZERO);
-    }
-
-    private void events(HttpExchange exchange) throws IOException {
-        if ("GET".equals(exchange.getRequestMethod())) {
-            var rows = new ArrayList<>(plans);
-            committed.values().forEach(fact -> rows.add(new SelfinClient.PlanEvent(fact.id(), fact.date(), fact.categoryId(),
-                    "Кафе", fact.type(), null, fact.factAmount(), "EXECUTED", fact.priority(), fact.description(),
-                    "FACT", null, null, null, null, null, null, null, 0, null, false)));
-            var query = exchange.getRequestURI().getQuery().split("&");
-            var date = LocalDate.parse(query[0].substring("startDate=".length()));
-            rows.removeIf(row -> !row.date().equals(date));
-            json(exchange, 200, rows);
-            return;
-        }
-        var path = exchange.getRequestURI().getPath();
-        boolean linked = !path.equals("/api/v1/events/facts");
-        UUID key = UUID.fromString(exchange.getRequestHeaders().getFirst("Idempotency-Key"));
-        var body = McpJsonDefaults.getMapper().readValue(exchange.getRequestBody().readAllBytes(),
-                new TypeRef<Map<String, Object>>() {});
-        // The generic JSON mapper materializes decimals as floating point. Normalize only the money field.
-        body.put("factAmount", new BigDecimal(body.get("factAmount").toString()).setScale(2));
-        attempts.add(new Attempt(path, key, body));
-        if (rejection != 0) {
-            json(exchange, rejection, Map.of());
-            return;
-        }
-        var saved = committed.computeIfAbsent(key, ignored -> new SelfinClient.FactEvent(
-                UUID.randomUUID(), LocalDate.parse((String) body.get("date")),
-                linked ? RENT : UUID.fromString((String) body.get("categoryId")),
-                "EXPENSE", (BigDecimal) body.get("factAmount"),
-                (String) body.get("priority"), (String) body.get("description"), "FACT", false, actualParent, null));
-        if (loseResponse) {
-            loseResponse = false;
-            json(exchange, 503, Map.of());
-            return;
-        }
-        json(exchange, linked ? 200 : 201, saved);
-    }
-
-    private static void json(HttpExchange exchange, int status, Object value) throws IOException {
+    private static void json(com.sun.net.httpserver.HttpExchange exchange, Object value) throws IOException {
         byte[] body = McpJsonDefaults.getMapper().writeValueAsBytes(value);
         exchange.getResponseHeaders().set("Content-Type", "application/json");
-        exchange.sendResponseHeaders(status, body.length);
+        exchange.sendResponseHeaders(200, body.length);
         try (var output = exchange.getResponseBody()) {
             output.write(body);
         }
     }
 
+    private static Map<String, Object> link() {
+        return Map.of("id", PLAN.toString(), "date", PLAN_DATE.toString(), "name", "Аренда", "amount", "10000",
+                "status", "PLANNED", "character", "HIGH", "recorded", "0", "remaining", "7500");
+    }
+
     private static FactTools.Request lunch(boolean separate) {
-        return new FactTools.Request("Обед", new BigDecimal("420"), "yesterday", CAFE, null, null, null, separate);
+        return new FactTools.Request("Обед", new BigDecimal("420"), "yesterday", CATEGORY, null, null, null, separate);
     }
 
-    private static FactTools.Request payment(UUID planId, LocalDate date) {
-        return payment(planId, date, false);
+    private static UUID id(Map<String, Object> prepared) {
+        assertEquals("prepared", prepared.get("status"), prepared::toString);
+        return UUID.fromString((String) prepared.get("draftId"));
     }
-
-    private static FactTools.Request payment(UUID planId, LocalDate date, boolean separate) {
-        return new FactTools.Request("Оплата аренды", new BigDecimal("2500"), "today", null, null, planId, date, separate);
-    }
-
-    private static SelfinClient.PlanEvent plan(UUID id, LocalDate date) {
-        return new SelfinClient.PlanEvent(id, date, RENT, "Жильё", "EXPENSE", new BigDecimal("10000"),
-                null, "PLANNED", "HIGH", "Аренда", "PLAN", UUID.randomUUID(), null,
-                "MONTHLY", 26, null, PLAN_DATE, null, 0, BigDecimal.ZERO, false);
-    }
-
-    private static UUID draftId(Map<String, Object> prepared) {
-        assertEquals("prepared", prepared.get("status"));
-        return (UUID) prepared.get("draftId");
-    }
-
-    private record Attempt(String path, UUID key, Map<String, Object> body) {}
 }

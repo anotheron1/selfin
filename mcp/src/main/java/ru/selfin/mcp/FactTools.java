@@ -4,34 +4,23 @@ import java.io.IOException;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
-import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.function.Function;
 
-import ru.selfin.mcp.SelfinMcp.Decision;
-
-import static ru.selfin.mcp.SelfinClient.Category;
-import static ru.selfin.mcp.SelfinClient.FactEvent;
-import static ru.selfin.mcp.SelfinClient.FactInput;
-import static ru.selfin.mcp.SelfinClient.FactPreview;
-import static ru.selfin.mcp.SelfinClient.PlanEvent;
-
+import static ru.selfin.mcp.EntryTools.object;
+import static ru.selfin.mcp.EntryTools.objects;
 import static ru.selfin.mcp.McpText.*;
 
 final class FactTools {
     private static final String EXPENSE = "EXPENSE";
-
     private final SelfinClient selfin;
-    private final Map<UUID, Draft> drafts = new ConcurrentHashMap<>();
-    private final Object writes = new Object();
+    private final EntryTools entries;
 
-    FactTools(SelfinClient selfin) {
+    FactTools(SelfinClient selfin, EntryTools entries) {
         this.selfin = selfin;
+        this.entries = entries;
     }
 
     Map<String, Object> prepare(Request request) throws IOException, InterruptedException {
@@ -39,180 +28,100 @@ final class FactTools {
             throw new IllegalArgumentException(PLAN_FOR_PAYMENT);
         }
         BigDecimal amount = PlanTools.amountOf(request.amount());
-        LocalDate today = selfin.today();
-        LocalDate date = factDate(request.date(), today);
-        var state = readState(request, date, amount);
-        if (!Boolean.TRUE.equals(request.separatePurchase()) && !state.similar().isEmpty()) {
-            return Map.of("status", "clarify", "existing", state.similar().stream()
-                    .map(e -> Map.of("id", e.id(), "name", PlanTools.displayName(e),
-                            "date", e.date(), "amount", e.factAmount().toPlainString()))
-                    .toList());
+        // The regular forecast read can materialize recurring events.
+        var calendar = entries.context("categories", new EntryTools.Page(0, 1));
+        LocalDate date = factDate(request.date(), LocalDate.parse((String) calendar.get("today")));
+        var plan = request.planId() == null ? null : selfin.events(request.planDate(), request.planDate()).stream()
+                .filter(e -> request.planId().equals(e.id()) && request.planDate().equals(e.date()))
+                .filter(e -> PlanTools.currentPlan(e, EXPENSE) && e.plannedAmount() != null)
+                .findFirst().orElseThrow(() -> new IllegalArgumentException(CHOOSE_PLAN));
+        var category = plan == null ? selfin.categories().stream()
+                .filter(PlanTools::planCategory)
+                .filter(c -> EXPENSE.equals(c.type()) && c.id().equals(request.categoryId()))
+                .findFirst().orElseThrow(() -> new IllegalArgumentException(FACT_CATEGORY))
+                : new SelfinClient.Category(plan.categoryId(), plan.categoryName(), plan.type(), plan.priority(), null);
+        if (request.categoryId() != null && !request.categoryId().equals(category.id())) {
+            throw new IllegalArgumentException(PLAN_CATEGORY);
         }
-        UUID draftId = UUID.randomUUID();
-        var draft = new Draft(request, state, confirmationLine(state, request.planId() != null, today));
-        drafts.put(draftId, draft);
-        return Map.of("status", "prepared", "draftId", draftId, "line", draft.line);
-    }
-
-    Map<String, Object> save(UUID draftId, Function<String, Decision> confirmation) throws IOException, InterruptedException {
-        Draft draft = draftId == null ? null : drafts.get(draftId);
-        if (draft == null) {
-            throw new IllegalArgumentException(FACT_DRAFT_UNAVAILABLE);
-        }
-        synchronized (draft) {
-            boolean retry = draft.result != null && "unknown".equals(draft.result.get("status"));
-            if (draft.result != null && !retry) {
-                return draft.result;
-            }
-            if (!draft.approved) {
-                switch (confirmation.apply(draft.line)) {
-                    case DECLINE -> {
-                        draft.result = Map.of("status", "declined");
-                        return draft.result;
-                    }
-                    case CANCEL -> {
-                        return outcome("cancelled", CONFIRM_CANCELLED);
-                    }
-                    case ACCEPT -> draft.approved = true;
-                }
-            }
-            synchronized (writes) {
-                if (!retry && !stillCurrent(draft)) {
-                    draft.result = outcome("stale", FACT_STALE);
-                } else {
-                    try {
-                        draft.result = write(draft, retry);
-                    } catch (SelfinClient.LoginException error) {
-                        return outcome(retry ? "unknown" : "not_sent", WRITE_LOGIN_REQUIRED);
-                    }
-                }
-                return draft.result;
-            }
-        }
-    }
-
-    private boolean stillCurrent(Draft draft) throws IOException, InterruptedException {
-        try {
-            var fact = draft.state.fact();
-            return draft.state.equals(readState(draft.request, fact.date(), fact.factAmount()));
-        } catch (IllegalArgumentException changed) {
-            return false;
-        }
-    }
-
-    private Snapshot readState(Request request, LocalDate date, BigDecimal amount)
-            throws IOException, InterruptedException {
-        var forDay = selfin.events(date, date);
-        var plan = request.planId() == null ? null : linkedPlan(request, forDay, date);
-        Category category;
-        if (plan == null) {
-            category = selfin.categories().stream()
-                    .filter(PlanTools::planCategory)
-                    .filter(c -> EXPENSE.equals(c.type()) && c.id().equals(request.categoryId()))
-                    .findFirst().orElseThrow(() -> new IllegalArgumentException(FACT_CATEGORY));
-        } else {
-            category = new Category(plan.categoryId(), plan.categoryName(), plan.type(), plan.priority(), null);
-            if (request.categoryId() != null && !request.categoryId().equals(category.id())) {
-                throw new IllegalArgumentException(PLAN_CATEGORY);
-            }
-        }
-
-        String planName = plan != null && plan.description() != null && !plan.description().isBlank()
-                ? plan.description() : category.name();
-        String description = request.name() == null ? PlanTools.oneLine(planName) : request.name();
+        String description = request.name() != null ? request.name()
+                : PlanTools.oneLine(plan == null ? category.name() : PlanTools.displayName(plan));
         String priority = request.character() == null ? category.priority() : request.character();
         if (priority == null || !CHARACTERS.containsKey(priority)) {
             throw new IllegalArgumentException(CHARACTER_REQUIRED);
         }
-        var fact = new FactInput(date, category.id(), EXPENSE, amount, priority, PlanTools.nameOf(description));
-        var link = plan == null ? selfin.factPreview(fact) : new FactPreview(plan.id(),
-                planName, plan.date(), plan.plannedAmount(),
-                Objects.requireNonNullElse(plan.linkedFactsAmount(),
-                        Objects.requireNonNullElse(plan.factAmount(), BigDecimal.ZERO)));
-        var similar = forDay.stream()
-                .filter(e -> date.equals(e.date()) && EXPENSE.equals(e.type()) && category.id().equals(e.categoryId()))
-                .filter(e -> e.factAmount() != null && amount.compareTo(e.factAmount()) == 0)
-                .sorted(Comparator.comparing(PlanEvent::id))
-                .toList();
-        return new Snapshot(fact, category, link, similar);
+        var row = new EntryTools.Row("expense", amount.toPlainString(), date.toString(), category.id(), null,
+                PlanTools.nameOf(description), priority, null, null, request.planId(),
+                request.planDate() == null ? null : request.planDate().toString(),
+                Boolean.TRUE.equals(request.separatePurchase()) ? "separate" : null);
+        var draft = entries.prepare(new EntryTools.Preparation(EntryTools.Source.text, null, List.of(row), List.of(), null), true);
+        var items = objects(draft.get("items"));
+        if ("prepared".equals(draft.get("status"))) {
+            requireSingleExpense(items);
+            var item = items.getFirst();
+            var result = new LinkedHashMap<String, Object>();
+            result.put("status", "prepared");
+            result.put("draftId", draft.get("draftId"));
+            result.put("line", confirmation(item, draft).getFirst());
+            result.put("pocket", EntryTools.pocket(draft));
+            result.put("bookingCandidates", item.get("bookingCandidates"));
+            return result;
+        }
+        if (!items.isEmpty()) {
+            var item = items.getFirst();
+            if ("possible_duplicate".equals(item.get("reason"))) {
+                return Map.of("status", "clarify", "existing", objects(item.get("duplicates")).stream()
+                        .map(match -> Map.of("id", match.get("id"), "name",
+                                match.get("name") == null ? category.name() : match.get("name"),
+                                "date", date.toString(), "amount", factAmount(item))).toList());
+            }
+        }
+        return EntryTools.view(draft);
     }
 
-    private PlanEvent linkedPlan(Request request, List<PlanEvent> forDay, LocalDate date)
-            throws IOException, InterruptedException {
-        LocalDate planDate = request.planDate();
-        List<PlanEvent> candidates = planDate.equals(date) ? forDay : selfin.events(planDate, planDate);
-        return candidates.stream()
-                .filter(e -> request.planId().equals(e.id()) && planDate.equals(e.date()))
-                .filter(e -> PlanTools.currentPlan(e, EXPENSE) && e.plannedAmount() != null)
-                .findFirst().orElseThrow(() ->
-                        new IllegalArgumentException(CHOOSE_PLAN));
-    }
-
-    private Map<String, Object> write(Draft draft, boolean retry) throws SelfinClient.LoginException {
-        try {
-            FactInput fact = draft.state.fact();
-            UUID requestedPlan = draft.request.planId();
-            FactEvent saved = selfin.createFact(draft.key, fact, requestedPlan);
-            if (!matches(fact, requestedPlan, saved)) {
-                return outcome("unknown", RECEIPT_MISMATCH);
-            }
-            Map<String, Object> receipt = new LinkedHashMap<>();
-            receipt.put("status", "saved");
-            receipt.put("eventId", saved.id());
-            receipt.put("name", saved.description());
-            receipt.put("date", saved.date());
-            receipt.put("amount", saved.factAmount().toPlainString());
-            receipt.put("category", draft.state.category().name());
-            receipt.put("parentEventId", saved.parentEventId());
-            FactPreview preview = draft.state.link();
-            boolean changed = !Objects.equals(preview == null ? null : preview.id(), saved.parentEventId());
-            if (saved.parentEventId() != null) {
-                String parentName = saved.parentPlanDescription();
-                if (parentName == null && !changed) {
-                    parentName = preview.name();
-                }
-                if (parentName != null) {
-                    receipt.put("parentName", parentName);
-                }
-            }
-            if (changed) {
-                receipt.put("message", FACT_LINK_CHANGED);
-            }
-            return receipt;
-        } catch (SelfinClient.LoginException error) {
-            throw error;
-        } catch (SelfinClient.ApiException error) {
-            return error.rejectedWrite() && !retry
-                    ? outcome("rejected", error.accessDenied() ? ACCESS_DENIED : WRITE_REJECTED)
-                    : outcome("unknown", WRITE_UNKNOWN);
-        } catch (IOException error) {
-            return outcome("unknown", WRITE_RESPONSE_LOST);
-        } catch (InterruptedException error) {
-            Thread.currentThread().interrupt();
-            return outcome("unknown", WRITE_INTERRUPTED);
+    static void requireSingleExpense(List<Map<String, Object>> items) {
+        if (items.size() != 1 || !"expense".equals(items.getFirst().get("kind"))
+                || Boolean.TRUE.equals(items.getFirst().get("onCredit")) || !EntryTools.selected(items.getFirst())) {
+            throw new IllegalArgumentException(FACT_DRAFT_UNAVAILABLE);
         }
     }
 
-    private static boolean matches(FactInput fact, UUID requestedPlan, FactEvent saved) {
-        return saved != null && saved.id() != null && "FACT".equals(saved.eventKind()) && !saved.onCredit()
-                && EXPENSE.equals(saved.type()) && fact.date().equals(saved.date())
-                && fact.categoryId().equals(saved.categoryId()) && fact.priority().equals(saved.priority())
-                && fact.description().equals(saved.description()) && saved.factAmount() != null
-                && fact.factAmount().compareTo(saved.factAmount()) == 0
-                && (requestedPlan == null || requestedPlan.equals(saved.parentEventId()));
+    static List<String> confirmation(Map<String, Object> item, Map<String, Object> draft) {
+        LocalDate today = LocalDate.parse((String) draft.get("today"));
+        boolean linked = item.containsKey("booking");
+        var link = object(item.get("linkBefore"));
+        String relation = link == null ? FACT_OUTSIDE_PLAN
+                : FACT_LINK_LINE.formatted(linked ? FACT_LINK_PLAN : FACT_LINK_EXPECTATION,
+                        PlanTools.oneLine((String) link.get("name")), formDate(LocalDate.parse((String) link.get("date")), today),
+                        link.get("recorded"), link.get("amount"));
+        String line = FACT_LINE.formatted(PlanTools.oneLine((String) item.get("name")), factAmount(item),
+                formDate(LocalDate.parse((String) item.get("date")), today),
+                PlanTools.oneLine((String) item.get("categoryName")), CHARACTERS.get(item.get("character")), relation);
+        return Boolean.TRUE.equals(item.get("separate")) ? List.of(line, ENTRY_SEPARATE) : List.of(line);
     }
 
-    private static String confirmationLine(Snapshot state, boolean linked, LocalDate today) {
-        FactInput fact = state.fact();
-        var link = state.link();
-        String relation = link == null ? FACT_OUTSIDE_PLAN
-                : FACT_LINK_LINE.formatted(
-                        linked ? FACT_LINK_PLAN : FACT_LINK_EXPECTATION, PlanTools.oneLine(link.name()),
-                        formDate(link.date(), today),
-                        link.recorded().toPlainString(), link.plannedAmount().toPlainString());
-        return FACT_LINE.formatted(fact.description(),
-                fact.factAmount().toPlainString(), formDate(fact.date(), today), PlanTools.oneLine(state.category().name()),
-                CHARACTERS.get(fact.priority()), relation);
+    static Map<String, Object> receipt(Map<String, Object> draft) {
+        var items = objects(draft.get("items"));
+        requireSingleExpense(items);
+        var item = items.getFirst();
+        Map<String, Object> receipt = new LinkedHashMap<>();
+        receipt.put("status", "saved");
+        receipt.put("eventId", item.get("eventId"));
+        receipt.put("name", item.get("name"));
+        receipt.put("date", item.get("date"));
+        receipt.put("amount", factAmount(item));
+        receipt.put("category", item.get("categoryName"));
+        receipt.put("parentEventId", item.get("parentEventId"));
+        if (item.get("linkAfter") instanceof Map<?, ?> parent) receipt.put("parentName", parent.get("name"));
+        receipt.put("draftId", draft.get("draftId"));
+        receipt.put("ref", item.get("ref"));
+        receipt.put("pocket", EntryTools.pocket(draft));
+        receipt.put("bookingCandidates", item.get("bookingCandidates"));
+        if (Boolean.TRUE.equals(item.get("undone"))) receipt.put("undone", true);
+        return receipt;
+    }
+
+    private static String factAmount(Map<String, Object> item) {
+        return new BigDecimal((String) item.get("amount")).setScale(2).toPlainString();
     }
 
     private static LocalDate factDate(String value, LocalDate today) {
@@ -222,36 +131,13 @@ final class FactTools {
                 case "yesterday" -> today.minusDays(1);
                 default -> LocalDate.parse(value);
             };
-            if (date.isAfter(today)) {
-                throw new IllegalArgumentException(FACT_FUTURE);
-            }
+            if (date.isAfter(today)) throw new IllegalArgumentException(FACT_FUTURE);
             return date;
         } catch (DateTimeParseException error) {
             throw new IllegalArgumentException(FACT_DATE);
         }
     }
 
-    private static Map<String, Object> outcome(String status, String message) {
-        return Map.of("status", status, "message", message);
-    }
-
     record Request(String name, BigDecimal amount, String date, UUID categoryId, String character,
                    UUID planId, LocalDate planDate, Boolean separatePurchase) {}
-
-    private record Snapshot(FactInput fact, Category category, FactPreview link, List<PlanEvent> similar) {}
-
-    private static final class Draft {
-        private final UUID key = UUID.randomUUID();
-        private final Request request;
-        private final Snapshot state;
-        private final String line;
-        private boolean approved;
-        private Map<String, Object> result;
-
-        private Draft(Request request, Snapshot state, String line) {
-            this.request = request;
-            this.state = state;
-            this.line = line;
-        }
-    }
 }

@@ -35,11 +35,11 @@ class VisitMarks implements HandlerInterceptor, WebMvcConfigurer {
                                 Exception ex) {
         if (OwnerContext.get() == null) return;
         visits.mark(ex == null && response.getStatus() / 100 == 2
-                && handler instanceof HandlerMethod method && writes(method));
+                && handler instanceof HandlerMethod method && writes(method, response.getStatus()));
     }
 
-    private static boolean writes(HandlerMethod method) {
+    private static boolean writes(HandlerMethod method, int status) {
         WritesData mark = method.getMethodAnnotation(WritesData.class);
-        return mark != null && mark.value();
+        return mark != null && mark.value() && (!mark.onlyCreated() || status == 201);
     }
 }
