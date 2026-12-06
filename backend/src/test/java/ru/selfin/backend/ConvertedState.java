@@ -24,16 +24,16 @@ final class ConvertedState {
      */
     static String toPlan(JdbcTemplate jdbc, Object wishId, LocalDate date) {
         String planId = UUID.randomUUID().toString();
-        jdbc.update("""
+        one(jdbc.update("""
                 INSERT INTO financial_events
                     (id, user_id, date, category_id, type, planned_amount, status, is_deleted, description,
                      created_at, priority, event_kind)
                 SELECT ?::uuid, user_id, COALESCE(?::date, date), category_id, 'EXPENSE', planned_amount, 'PLANNED', FALSE,
                        description, now(), 'HIGH', 'PLAN'
                 FROM financial_events WHERE id = ?::uuid
-                """, planId, date, wishId.toString());
-        jdbc.update("UPDATE financial_events SET wishlist_status = 'FIXED', converted_to_event_id = ?::uuid WHERE id = ?::uuid",
-                planId, wishId.toString());
+                """, planId, date, wishId.toString()));
+        one(jdbc.update("UPDATE financial_events SET wishlist_status = 'FIXED', converted_to_event_id = ?::uuid WHERE id = ?::uuid",
+                planId, wishId.toString()));
         return planId;
     }
 
@@ -44,15 +44,20 @@ final class ConvertedState {
      */
     static String toFund(JdbcTemplate jdbc, Object wishId) {
         String fundId = UUID.randomUUID().toString();
-        jdbc.update("""
+        one(jdbc.update("""
                 INSERT INTO target_funds
                     (id, user_id, name, target_amount, target_date, current_balance, status, purchase_type,
                      wishlist_status, is_deleted, created_at)
                 SELECT ?::uuid, user_id, description, planned_amount, date, 0, 'FUNDING', 'SAVINGS', 'FIXED', FALSE, now()
                 FROM financial_events WHERE id = ?::uuid
-                """, fundId, wishId.toString());
-        jdbc.update("UPDATE financial_events SET wishlist_status = 'FIXED', converted_to_fund_id = ?::uuid WHERE id = ?::uuid",
-                fundId, wishId.toString());
+                """, fundId, wishId.toString()));
+        one(jdbc.update("UPDATE financial_events SET wishlist_status = 'FIXED', converted_to_fund_id = ?::uuid WHERE id = ?::uuid",
+                fundId, wishId.toString()));
         return fundId;
+    }
+
+    /** Неверный id хотелки — не тихий id несуществующей строки, а падение подготовки. */
+    private static void one(int rows) {
+        if (rows != 1) throw new IllegalStateException("ожидалась одна строка, задето " + rows);
     }
 }
