@@ -136,3 +136,13 @@ describe('страница строит списки без созданного
         for (const s of ['OPEN', 'FIXED', 'DISMISSED']) expect(page).toContain(`rows.filter(w => w.status === '${s}')`);
     });
 });
+
+describe('«Решено»: «Отложить» и «Удалить» прямо у строки, как у старой карточки (опись П11, П23)', () => {
+    it('у решённой — «Вернуть в обсуждение», «Отложить» и «Удалить» с теми же вопросами', () => {
+        const page = read(PAGE);
+        const block = page.slice(page.indexOf('{fixed.map(w => {'), page.indexOf('{dismissed.length > 0 && ('));
+        expect(block).toContain("status(w, 'OPEN')");
+        expect(block).toContain("status(w, 'DISMISSED')");
+        expect(block).toContain('openRemove(w)');
+    });
+});

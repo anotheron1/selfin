@@ -408,7 +408,11 @@ export default function Wishlist() {
                     return (
                         <Row key={w.id} name={w.name} amount={w.amount} sub={decidedLine(w, fundOf(w)) + extra}
                             lead={<Circle on disabled label={`«${w.name}» решено`} />}>
-                            <button type="button" onClick={() => status(w, 'OPEN')} className="text-sf-label text-sf-accent underline">Вернуть в обсуждение</button>
+                            <span className="flex flex-wrap gap-x-4">
+                                <button type="button" onClick={() => status(w, 'OPEN')} className="text-sf-label text-sf-accent underline">Вернуть в обсуждение</button>
+                                <button type="button" onClick={() => status(w, 'DISMISSED')} className="text-sf-label text-sf-accent underline">Отложить</button>
+                                <button type="button" onClick={() => openRemove(w)} className="text-sf-label text-sf-accent underline">Удалить</button>
+                            </span>
                             {statusErrors[w.id] && <p className="text-sf-label text-sf-error">{statusErrors[w.id]}</p>}
                         </Row>
                     );
