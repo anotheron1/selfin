@@ -1,399 +1,468 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { ChevronDown, TrendingUp } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Plus, Trash2, X } from 'lucide-react';
+import { Button, Choices, IconButton, Money } from '@/ds';
+import { cn } from '@/lib/utils';
 import {
-    postPocketSandbox, fixSandboxItem, setEventWishlistStatus, setFundWishlistStatus,
-    createWishlistItem, fetchMe,
+    createWishlistItem, deleteEvent, deleteFund, fetchFunds, fetchMe, fetchWishlistSimulation, postPocketSandbox,
+    setEventWishlistStatus, setFundWishlistStatus,
 } from '../api';
 import type {
-    SandboxItem, SandboxRef, SandboxRequest, SandboxResponse, SandboxTryOn,
+    FundMoney, HintsSettings, SandboxItem, SandboxRef, SandboxRequest, SandboxResponse, SandboxTryOn, TargetFund, WishlistItem,
+    WishlistStatus,
 } from '../types/api';
-import { fmtRub } from '../lib/format';
-import { pocketResult } from '../lib/gapMode';
-import { LOAD_FAILED, writeFailure } from '../lib/writeFailure';
+import { AmountInput, amountValue } from '../components/ui/amount-input';
+import { DaySheet } from '../components/today/DaySheet';
+import TryOnChart from '../components/tryon/TryOnChart';
+import DecideSheet from '../components/tryon/DecideSheet';
+import NewWishSheet from '../components/tryon/NewWishSheet';
+import DeleteWishlistDialog from '../components/wishlist/DeleteWishlistDialog';
+import DismissWishlistDialog from '../components/wishlist/DismissWishlistDialog';
+import { dismissedNotice, dismissQuestion, withoutMade } from '../components/wishlist/wishlistUtils';
+import { fmtDayShort, fmtNum } from '../lib/format';
 import { serverTodayIso } from '../lib/factDate';
-import {
-    defaultTryOn, realizationScope, refKey, sameRef, tryOnDate,
-} from '../lib/sandboxMath';
-import {
-    emptyState, loadSandbox, saveSandbox, forgetRef, reconcile, differs, type SandboxState,
-} from '../lib/sandboxStorage';
-import SandboxChart from '../components/sandbox/SandboxChart';
-import SandboxItemRow from '../components/sandbox/SandboxItemRow';
-import AdhocRow from '../components/sandbox/AdhocRow';
-import CapitalWhatIf from '../components/sandbox/CapitalWhatIf';
-import { dismissedNotice } from '../components/wishlist/wishlistUtils';
+import { closeHint, firstTryOn, hideAllHints, loadHints, saveHints, TRYON_HINT } from '../lib/hints';
+import { pocketResult } from '../lib/gapMode';
+import { defaultTryOn, realizationScope, sameRef } from '../lib/sandboxMath';
+import { differs, emptyState, forgetRef, loadSandbox, reconcile, saveSandbox, type SandboxState } from '../lib/sandboxStorage';
+import { addDays, decidedLine, requestTry, wishLine } from '../lib/tryOn';
+import { triedLabel } from '../lib/years';
+import { asksWhereMoney, attempt, deleteTogether, dismissFailure, LOAD_FAILED, writeFailure, type Deletable } from '../lib/writeFailure';
 
-const SCOPES: { key: string | undefined; label: string }[] = [
-    { key: undefined, label: 'До дохода' },
-    { key: 'SECOND_INCOME', label: '2-й доход' },
-    { key: 'MONTHS:3', label: '3 мес' },
-    { key: 'MONTHS:6', label: '6 мес' },
+/**
+ * «Примерить покупку» (срез 6, пп. 10–18; S6-PA, на 1440 — S6-X2; новый человек — S6-PE): ответ двумя числами и график
+ * по дням, хотелки кружком, нажал на строку — «Решить». Черновик примерки — в браузере, свой у каждого (`sandboxStorage`),
+ * сверяется с бэком. «Что с капиталом» ушло в «На годы вперёд» (п. 18). Опись П1–П26 — в спеке.
+ */
+
+const SCOPES = [
+    { value: 'NEXT', label: 'До дохода' },
+    { value: 'SECOND_INCOME', label: '2-й доход' },
+    { value: 'MONTHS:3', label: '3 мес' },
+    { value: 'MONTHS:6', label: '6 мес' },
 ];
+const REALIZATION = 'REALIZATION';
 
-/** Зафиксировано = решение принято: элемент в реальном плане, тумблер заперт. */
-function isFixed(item: SandboxItem): boolean {
-    return item.wishlistStatus === 'FIXED';
+const refOf = (w: Pick<WishlistItem, 'id' | 'kind'>): SandboxRef => ({ type: w.kind === 'WISHLIST' ? 'EVENT' : 'FUND', id: w.id });
+const keyOf = (r: SandboxRef) => `${r.type}:${r.id}`;
+
+function Circle({ on, disabled, label, onClick }: { on: boolean; disabled?: boolean; label: string; onClick?: () => void }) {
+    return (
+        <button type="button" role="checkbox" aria-checked={on} aria-label={label} disabled={disabled} onClick={onClick}
+            className="flex size-11 shrink-0 items-center justify-center disabled:cursor-default disabled:opacity-40">
+            <span className={cn('flex size-6 items-center justify-center rounded-full border-2',
+                on ? 'border-sf-kind-hot bg-sf-kind-hot text-sf-on-accent' : 'border-sf-kind-hot bg-transparent text-transparent')}>
+                <Check size={14} strokeWidth={3} aria-hidden="true" />
+            </span>
+        </button>
+    );
+}
+
+function Row({ lead, name, sub, amount, onOpen, children }: {
+    lead: React.ReactNode; name: string; sub: string; amount: number; onOpen?: () => void; children?: React.ReactNode;
+}) {
+    const body = (
+        <>
+            <span className="flex min-w-0 flex-1 flex-col text-left">
+                <span className="truncate text-sf-body font-semibold">{name}</span>
+                <span className="text-sf-label leading-[1.35] text-sf-muted">{sub}</span>
+            </span>
+            <span className="shrink-0 whitespace-nowrap text-sf-body tabular-nums">{fmtNum(amount)}<span className="text-[.6em]"> ₽</span></span>
+            {onOpen && <ChevronRight size={16} className="shrink-0 text-sf-muted" aria-hidden="true" />}
+        </>
+    );
+    return (
+        <div className="flex flex-col border-b border-sf-rule py-1.5">
+            <div className="flex items-center gap-1">
+                {lead}
+                {onOpen
+                    ? <button type="button" onClick={onOpen} aria-label={`Решить «${name}»`} className="flex min-w-0 flex-1 items-center gap-2 py-1.5">{body}</button>
+                    : <div className="flex min-w-0 flex-1 items-center gap-2 py-1.5">{body}</div>}
+            </div>
+            {children && <div className="pl-12">{children}</div>}
+        </div>
+    );
+}
+
+/** «Примерить сумму» (п. 11; П13): сумма и когда; строка «а если» не сохраняется, «Сохранить хотелкой» делает хотелку. */
+function TryAmount({ tomorrow, adhoc, onAdd, onRemove, onSave }: {
+    tomorrow: string;
+    adhoc: SandboxTryOn[];
+    onAdd: (amount: number, date: string) => void;
+    onRemove: (i: number) => void;
+    onSave: (i: number) => void;
+}) {
+    const [amount, setAmount] = useState('');
+    const [date, setDate] = useState('');
+    const sum = amountValue(amount);
+    const can = sum != null && sum > 0 && date >= tomorrow;
+    return (
+        <div className="flex flex-col gap-1">
+            <form onSubmit={e => { e.preventDefault(); if (can) { onAdd(sum!, date); setAmount(''); setDate(''); } }}
+                className="flex flex-wrap items-center gap-2 rounded-[18px] border-[1.5px] border-dashed border-sf-bar-go px-3 py-2.5">
+                <button type="submit" disabled={!can} className="flex items-center gap-2 text-sf-control disabled:cursor-default">
+                    <Plus size={18} strokeWidth={1.8} aria-hidden="true" />Примерить сумму
+                </button>
+                <span className="ml-auto flex gap-1.5">
+                    <AmountInput value={amount} onChange={setAmount} placeholder="сумма ₽" aria-label="Примерить сумму, ₽" hidePreview
+                        className="h-10 w-24 rounded-sf-field border-0 bg-sf-chip px-2.5 text-sf-note" />
+                    <input type="date" aria-label="Примерить сумму — когда" min={tomorrow} value={date} onChange={e => setDate(e.target.value)}
+                        className="h-10 w-[8.5rem] rounded-sf-field bg-sf-chip px-2 text-sf-note outline-none" />
+                </span>
+            </form>
+            {adhoc.map((t, i) => (
+                <div key={`${t.amount}${t.date}${i}`} className="flex items-center gap-2 border-b border-sf-rule py-2">
+                    <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-sf-muted text-sf-on-accent" aria-hidden="true">
+                        <Check size={14} strokeWidth={3} />
+                    </span>
+                    <span className="flex min-w-0 flex-1 flex-col">
+                        <span className="text-sf-body font-semibold">«а если» {fmtNum(t.amount)}</span>
+                        <span className="text-sf-label text-sf-muted">{fmtDayShort(t.date)} · не сохраняется</span>
+                    </span>
+                    <Button variant="soft" size="s" onClick={() => onSave(i)}>Сохранить хотелкой</Button>
+                    <IconButton aria-label="Убрать «а если»" onClick={() => onRemove(i)} className="text-sf-muted"><X size={16} /></IconButton>
+                </div>
+            ))}
+        </div>
+    );
 }
 
 export default function Wishlist() {
-    const navigate = useNavigate();
-    const [scope, setScope] = useState<string | undefined>(undefined);
+    const today = serverTodayIso(new Date());
+    const tomorrow = addDays(today, 1);
+    const [scope, setScope] = useState('NEXT');
     /** Чей черновик (ANO-152): пока /me не ответил, примерка не читается и не пишется. */
     const [owner, setOwner] = useState<string | null>(null);
-    const [state, setState] = useState<SandboxState>(emptyState);
+    const [draft, setDraft] = useState<SandboxState>(emptyState);
     const [resp, setResp] = useState<SandboxResponse | null>(null);
     const [error, setError] = useState<string | null>(null);
-    /** Заметка о сбросе примерки; гасится следующим действием пользователя. */
+    /** Заметка о сбросе примерки или о записи; гасится следующим действием. */
     const [notice, setNotice] = useState<string | null>(null);
-    const [showCapital, setShowCapital] = useState(false);
-    /**
-     * Счётчик смен хотелок на странице (ANO-209). Примерка и «Что с капиталом» показывают одни хотелки,
-     * а перечитывал каждый блок только свой список: зафиксированная внизу строка наверху оставалась
-     * незафиксированной до перезагрузки. Теперь после записи в любом блоке перечитываются оба.
-     */
-    const [wishlistVersion, setWishlistVersion] = useState(0);
-    const wishlistChanged = useCallback(() => setWishlistVersion(v => v + 1), []);
-    const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    /** Хотелки со статусом и созданным — для «Решено», «Отложено» и вопросов (`/wishlist/simulation`). */
+    const [wishes, setWishes] = useState<WishlistItem[] | null>(null);
+    const [funds, setFunds] = useState<TargetFund[]>([]);
+    const [version, setVersion] = useState(0);
+    const changed = useCallback(() => setVersion(v => v + 1), []);
+    const [hints, setHints] = useState<HintsSettings | null>(null);
+    const [deciding, setDeciding] = useState<string | null>(null);
+    const [day, setDay] = useState<string | null>(null);
+    const [adding, setAdding] = useState(false);
+    const [showDismissed, setShowDismissed] = useState(false);
+    const [statusErrors, setStatusErrors] = useState<Record<string, string>>({});
+    const [dismiss, setDismiss] = useState<{ item: WishlistItem; to: 'DISMISSED' | 'OPEN' } | null>(null);
+    const [dismissBusy, setDismissBusy] = useState(false);
+    const [dismissError, setDismissError] = useState<string | null>(null);
+    const [remove, setRemove] = useState<WishlistItem | null>(null);
+    const [removeBusy, setRemoveBusy] = useState(false);
+    const [removeError, setRemoveError] = useState<string | null>(null);
+    const [removeAsksMoney, setRemoveAsksMoney] = useState(false);
 
     useEffect(() => {
-        fetchMe()
-            .then(me => { setOwner(me.id); setState(loadSandbox(me.id)); })
-            .catch(() => setError(LOAD_FAILED));
+        fetchMe().then(me => { setOwner(me.id); setDraft(loadSandbox(me.id)); }).catch(() => setError(LOAD_FAILED));
+        loadHints().then(setHints).catch(() => setHints(null));
     }, []);
-    useEffect(() => { if (owner) saveSandbox(owner, state); }, [owner, state]);
-
-    // ANO-236: хотелка с прошедшей датой примеряется на 1-е следующего месяца — сервер ждёт строго будущую.
-    // В черновике дата остаётся своя: подставленную «Зафиксировать» молча не запишет (SandboxItemRow).
-    const today = serverTodayIso(new Date());
-
-    // Скоуп «до реализации»: max дата включённых датированных элементов (§7) — тех же подставленных, что уходят
-    // в запрос: по исходным он с прошедшей хотелкой уходил в прошлое (ревью Codex на #211).
-    const realization = useMemo(() => {
-        const dates = [
-            ...state.enabled.map(t => (t.date ? tryOnDate(t.date, today) : t.date)),
-            ...state.adhoc.map(t => t.date),
-        ];
-        return realizationScope(dates);
-    }, [state.enabled, state.adhoc, today]);
-
-    const effectiveScope = scope === '__REALIZATION__' ? (realization ?? undefined) : scope;
-
-    // Чип «до реализации» пропал (сняли последний датированный элемент) — вернуть скоуп
-    // на дефолт, иначе выбор завис бы на несуществующем чипе без подсветки.
+    useEffect(() => { if (owner) saveSandbox(owner, draft); }, [owner, draft]);
     useEffect(() => {
-        if (scope === '__REALIZATION__' && realization == null) setScope(undefined);
-    }, [scope, realization]);
+        let cancelled = false;
+        Promise.all([fetchWishlistSimulation(1), fetchFunds()])
+            .then(([sim, f]) => { if (!cancelled) { setWishes(sim.items); setFunds(f.funds); } })
+            .catch(() => { if (!cancelled) setError(LOAD_FAILED); });
+        return () => { cancelled = true; };
+    }, [version]);
 
-    // tryOn = включённые (незафиксированные) + ad-hoc. exclude не используется:
-    // зафиксированное заперто и живёт в baseline, выключать его примеркой нельзя.
+    // «До покупки» (П3): срок — до самой поздней примеренной даты; те же подставленные даты, что уходят в запрос.
+    const realization = useMemo(() => realizationScope([
+        ...draft.enabled.map(t => (t.date ? requestTry(t, today).date : t.date)),
+        ...draft.adhoc.map(t => t.date),
+    ]), [draft, today]);
+    useEffect(() => { if (scope === REALIZATION && realization == null) setScope('NEXT'); }, [scope, realization]);
+    const effectiveScope = scope === REALIZATION ? realization ?? undefined : scope === 'NEXT' ? undefined : scope;
+
     const request = useMemo<SandboxRequest>(() => ({
         scope: effectiveScope,
-        tryOn: [   // без даты не шлём
-            ...state.enabled.filter(t => t.date).map(t => ({ ...t, date: tryOnDate(t.date, today) })),
-            ...state.adhoc.filter(t => t.date),
+        tryOn: [
+            ...draft.enabled.filter(t => t.date).map(t => requestTry(t, today)),
+            ...draft.adhoc.filter(t => t.date),
         ],
         exclude: [],
-    }), [effectiveScope, state, today]);
+    }), [effectiveScope, draft, today]);
 
-    const load = useCallback(() => {
-        postPocketSandbox(request)
-            .then(r => {
-                setResp(r);
-                setError(null);
-                // Элемент могли зафиксировать в другом месте (в т.ч. в секции «что с
-                // капиталом» ниже) — тогда он уже в baseline и его нельзя слать в tryOn.
-                setState(s => { const n = reconcile(s, r.items); return differs(s, n) ? n : s; });
-            })
-            .catch(() => {
-                // Возможная причина 400 — протухший ref в черновике (элемент удалён/
-                // сконвертирован на другой странице). Берём ЧИСТЫЙ baseline (без tryOn —
-                // по refs он упасть не может), показываем актуальный список и вычищаем
-                // черновик; вычистка сдвигает state → debounce перезапрашивает валидный набор.
-                postPocketSandbox({ scope: effectiveScope, tryOn: [], exclude: [] })
-                    .then(clean => {
-                        setResp(clean);
-                        // Функциональная форма обязательна: пока запрос летел, пользователь
-                        // мог что-то переключить — значение из замыкания затёрло бы правку.
-                        setState(s => { const n = reconcile(s, clean.items); return differs(s, n) ? n : s; });
-                        // Заметка живёт до следующего действия пользователя, а не до
-                        // следующего успешного запроса — иначе гасла бы через 200 мс (ANO-30).
-                        // ANO-245: без текста сервера — он по-английски («tryOn.date обязательна…»).
-                        setNotice('Примерка сброшена — попробуйте ещё раз');
-                        setError(null);
-                    })
-                    .catch(() => setError(LOAD_FAILED));
-            });
-    }, [request, effectiveScope]);
-
-    // Debounce 200 мс на любое изменение (тумблер/правка/скоуп) и на смену хотелок в «Что с капиталом».
+    // Примерка — через 200 мс после изменения; опоздавший ответ не применяется.
+    const seq = useRef(0);
     useEffect(() => {
-        if (debounceRef.current) clearTimeout(debounceRef.current);
-        debounceRef.current = setTimeout(load, 200);
-        return () => { if (debounceRef.current) clearTimeout(debounceRef.current); };
-    }, [load, wishlistVersion]);
+        if (!owner) return;
+        const n = ++seq.current;
+        const t = setTimeout(() => {
+            postPocketSandbox(request)
+                .then(r => {
+                    if (n !== seq.current) return;
+                    setResp(r);
+                    setError(null);
+                    setDraft(s => { const next = reconcile(s, r.items); return differs(s, next) ? next : s; });
+                })
+                .catch(() => {
+                    if (n !== seq.current) return;
+                    // 400 — протухшая ссылка в черновике (хотелку решили или удалили в другом месте): чистый ответ без
+                    // примерки, черновик сверяется, заметка — до следующего действия (ANO-30).
+                    postPocketSandbox({ scope: effectiveScope, tryOn: [], exclude: [] })
+                        .then(clean => {
+                            if (n !== seq.current) return;
+                            setResp(clean);
+                            setDraft(s => { const next = reconcile(s, clean.items); return differs(s, next) ? next : s; });
+                            setNotice('Примерка сброшена — попробуйте ещё раз');
+                            setError(null);
+                        })
+                        .catch(() => setError(LOAD_FAILED));
+                });
+        }, 200);
+        return () => clearTimeout(t);
+    }, [owner, request, effectiveScope, version]);
 
-    const items = resp?.items ?? [];
+    const sandboxItems = resp?.items ?? [];
+    const sandboxOf = (w: WishlistItem): SandboxItem | undefined => sandboxItems.find(s => sameRef(s.ref, refOf(w)));
+    const paramsOf = (ref: SandboxRef): SandboxTryOn | null => draft.enabled.find(t => sameRef(t.ref, ref)) ?? null;
+    const fundOf = (w: WishlistItem) => (w.convertedTo?.kind === 'FUND' ? funds.find(f => f.id === w.convertedTo!.id) ?? null : null);
 
-    // ── управление состоянием одного item ───────────────────────────────────
-
-    const enabledParams = (ref: SandboxRef): SandboxTryOn | null =>
-        state.enabled.find(t => sameRef(t.ref, ref)) ?? null;
-
-    /**
-     * Модель тумблера (решение Кирилла 2026-07-30):
-     * ВЫКЛ — вне примерки (состояние по умолчанию при входе);
-     * ВКЛ — участвует только в линии «с примеркой», в плане и на Dashboard НЕ виден;
-     * ВКЛ + замок — зафиксировано: в реальном плане, тумблер не переключается,
-     * выход только через «вернуть в обсуждение».
-     * Зафиксированное никогда не попадает в tryOn/exclude — оно уже в baseline.
-     */
-    const isToggled = (item: SandboxItem): boolean =>
-        isFixed(item) || state.enabled.some(t => sameRef(t.ref, item.ref));
-
-    const toggle = (item: SandboxItem, next: boolean) => {
-        if (isFixed(item)) return;   // заперт: только «вернуть в обсуждение»
+    const toggle = (s: SandboxItem, on: boolean) => {
         setNotice(null);
-        setState(s => next
-            ? { ...s, enabled: [...s.enabled.filter(t => !sameRef(t.ref, item.ref)), defaultTryOn(item)] }
-            : { ...s, enabled: s.enabled.filter(t => !sameRef(t.ref, item.ref)) });
+        setDraft(d => ({ ...d, enabled: on ? [...d.enabled.filter(t => !sameRef(t.ref, s.ref)), defaultTryOn(s)] : d.enabled.filter(t => !sameRef(t.ref, s.ref)) }));
     };
+    const setParams = (p: SandboxTryOn) => setDraft(d => ({ ...d, enabled: [...d.enabled.filter(t => !sameRef(t.ref, p.ref)), p] }));
+    const afterWrite = (ref: SandboxRef) => { setDraft(s => forgetRef(s, ref)); changed(); };
 
-    const changeParams = (item: SandboxItem, next: SandboxTryOn) => {
-        if (isFixed(item)) return;   // параметры запертого меняются после возврата в обсуждение
+    const changeStatus = (w: WishlistItem, status: WishlistStatus, deleteArtifact = false) =>
+        (w.kind === 'WISHLIST' ? setEventWishlistStatus : setFundWishlistStatus)(w.id, status, deleteArtifact);
+
+    /** «Отложить» и «Вернуть в обсуждение»: с созданным — сначала вопрос (ANO-210, ANO-226); отказ — строкой у хотелки. */
+    const status = async (w: WishlistItem, to: 'DISMISSED' | 'OPEN') => {
         setNotice(null);
-        setState(s => ({
-            ...s,
-            enabled: [...s.enabled.filter(t => !sameRef(t.ref, item.ref)), next],
-        }));
+        if (dismissQuestion(w)) { setDismissError(null); setDismiss({ item: w, to }); return; }
+        setStatusErrors(e => { const n = { ...e }; delete n[w.id]; return n; });
+        const failure = await attempt(() => changeStatus(w, to));
+        if (failure) { setStatusErrors(e => ({ ...e, [w.id]: failure })); return; }
+        setDeciding(null);
+        afterWrite(refOf(w));
+        if (to === 'DISMISSED') setNotice(dismissedNotice(w.name));
     };
-
-    // ── фиксация / отложить ─────────────────────────────────────────────────
-
-    /**
-     * Фиксация переносит подкрученные параметры в план (ANO-34 §1). Раньше здесь было
-     * три ветки, и все три теряли подкрутку: статус менялся, а сумма/дата/растяжка
-     * оставались в черновике — примерка показывала одно, план получал другое.
-     *
-     * Ветвление уехало на сервер целиком: только там безопасно знать, что amount копилки —
-     * это остаток, что хотелка обязана остаться LOW, и что растяжка задаёт дату цели.
-     */
-    const fix = (item: SandboxItem) => {
-        const p = enabledParams(item.ref);
-        fixSandboxItem(item.ref.id, {
-            sourceKind: item.kind,
-            amount: p?.amount ?? item.amount ?? 0,
-            date: p?.date || item.date || null,
-            stretchMonths: p?.stretchMonths ?? item.stretchMonthsDefault ?? 0,
-            creditRate: p?.creditRate ?? null,
-            creditTermMonths: p?.creditTermMonths ?? null,
-        }).then(() => afterFix(item.ref)).catch(failed);
+    const confirmDismiss = async (alsoArtifact: boolean) => {
+        if (!dismiss?.item.convertedTo) return;
+        const { item, to } = dismiss;
+        setDismissBusy(true);
+        setDismissError(null);
+        const failure = await attempt(() => changeStatus(item, to, alsoArtifact), err => dismissFailure(err, item.convertedTo!.kind, to));
+        setDismissBusy(false);
+        if (failure) { setDismissError(failure); return; }
+        setDismiss(null);
+        setDeciding(null);
+        afterWrite(refOf(item));
+        if (to === 'DISMISSED') setNotice(dismissedNotice(item.name));
     };
+    const closeDismiss = () => { setDismiss(null); if (dismissError) changed(); };
 
-    /**
-     * Сбой изменения статуса виден пользователю. Черновик при этом НЕ чистим:
-     * элемент не изменился, и молчаливая чистка выглядела бы как «кнопка сработала».
-     */
-    const failed = (e: unknown) => setError(writeFailure(e));
-
-    /**
-     * «Вернуть в обсуждение»: FIXED → OPEN. Единственный выход из запертого состояния —
-     * раньше его не было вовсе, и приходилось удалять хотелку (ОС Кирилла, ANO-30).
-     * Обратимо: после возврата элемент снова свободно примеряется и фиксируется.
-     */
-    const unfix = (item: SandboxItem) => {
-        const call = item.kind === 'WISHLIST' ? setEventWishlistStatus : setFundWishlistStatus;
-        call(item.ref.id, 'OPEN').then(() => afterFix(item.ref)).catch(failed);
+    const openRemove = (w: WishlistItem) => { setRemoveError(null); setRemoveAsksMoney(false); setRemove(w); };
+    /** @param money ответ «что с деньгами» (ANO-198); нет — первая попытка: копилка с деньгами ответит вопросом */
+    const confirmRemove = async (alsoArtifact: boolean, money?: FundMoney) => {
+        if (!remove) return;
+        const w = remove;
+        setRemoveBusy(true);
+        setRemoveError(null);
+        const part = (kind: Deletable, id: string) => ({ kind, run: () => (kind === 'EVENT' ? deleteEvent(id) : deleteFund(id, money)) });
+        const parts = [part(w.kind === 'WISHLIST' ? 'EVENT' : 'FUND', w.id)];
+        if (alsoArtifact && w.convertedTo) parts.push(part(w.convertedTo.kind, w.convertedTo.id));
+        const failure = await deleteTogether(parts);
+        setRemoveBusy(false);
+        if (!money && asksWhereMoney(failure)) { setRemoveAsksMoney(true); return; }
+        if (failure) { setRemoveError(failure); return; }
+        setRemove(null);
+        setDeciding(null);
+        afterWrite(refOf(w));
     };
+    const closeRemove = () => { setRemove(null); if (removeError || removeAsksMoney) changed(); };
 
-    /**
-     * «Отложить»: строка уходит из примерки, а вернуть её можно ниже, в разделе «Отложено» блока
-     * «Что с капиталом» (ANO-107). Заметка говорит, где, — иначе путь назад не найти.
-     */
-    const dismiss = (item: SandboxItem) => {
-        const call = item.kind === 'WISHLIST' ? setEventWishlistStatus : setFundWishlistStatus;
-        call(item.ref.id, 'DISMISSED').then(() => {
-            afterFix(item.ref);
-            setNotice(dismissedNotice(item.name));
-        }).catch(failed);
-    };
-
-    const afterFix = (ref: SandboxRef) => {
-        // Только чистим черновик — сдвиг state сам перезапустит debounce-примерку.
-        // Явный load() был бы гонкой: он бы стрельнул старым request с ещё живым ref
-        // (сконвертирован/DISMISSED) → лишний 400-мигание до перезапроса.
-        setState(s => forgetRef(s, ref));
-        wishlistChanged();
-    };
-
-    // ── ad-hoc ──────────────────────────────────────────────────────────────
-
-    const addAdhoc = (amount: number, date: string) => {
+    const addAdhoc = (amount: number, date: string) => { setNotice(null); setDraft(s => ({ ...s, adhoc: [...s.adhoc, { ref: null, amount, date }] })); };
+    const removeAdhoc = (i: number) => { setNotice(null); setDraft(s => ({ ...s, adhoc: s.adhoc.filter((_, k) => k !== i) })); };
+    const saveAdhoc = (i: number) => {
+        const t = draft.adhoc[i];
         setNotice(null);
-        setState(s => ({ ...s, adhoc: [...s.adhoc, { ref: null, amount, date }] }));
-    };
-    const removeAdhoc = (index: number) => {
-        setNotice(null);
-        setState(s => ({ ...s, adhoc: s.adhoc.filter((_, i) => i !== index) }));
-    };
-    /**
-     * Ad-hoc «а если» → настоящая хотелка (OPEN + срок ставит бэк, ANO-34).
-     * Строку-черновик убираем: она превратилась в элемент списка, и держать обе —
-     * значит показывать одно и то же дважды.
-     */
-    const saveAdhocAsWishlist = (amount: number, date: string) => {
-        setNotice(null);
-        createWishlistItem({ description: 'Из примерки', plannedAmount: amount, date })
-            .then(() => {
-                setState(s => ({
-                    ...s,
-                    adhoc: s.adhoc.filter(t => !(t.amount === amount && t.date === date)),
-                }));
-                wishlistChanged();
-            })
-            .catch(failed);
+        createWishlistItem({ description: 'Из примерки', plannedAmount: t.amount, date: t.date })
+            .then(() => { setDraft(s => ({ ...s, adhoc: s.adhoc.filter(x => !(x.amount === t.amount && x.date === t.date)) })); changed(); })
+            .catch(e => setError(writeFailure(e)));
     };
 
-    // ── рендер ──────────────────────────────────────────────────────────────
+    const changeHints = (next: HintsSettings) => { setHints(next); saveHints(next); };
 
-    const baseline = resp?.baseline;
-    const fitted = resp?.fitted;
-    const diff = baseline && fitted ? fitted.pocket - baseline.pocket : 0;
+    const rows = withoutMade(wishes ?? []);
+    const open = rows.filter(w => w.status === 'OPEN');
+    const fixed = rows.filter(w => w.status === 'FIXED');
+    const dismissed = rows.filter(w => w.status === 'DISMISSED');
+    const triedNames = [
+        // Без даты в примерку не идёт (запрос выше) — и в шапке не называется.
+        ...draft.enabled.filter(t => t.date).flatMap(t => { const s = sandboxItems.find(x => sameRef(x.ref, t.ref)); return s ? [s.name] : []; }),
+        ...draft.adhoc.filter(t => t.date).map(t => `а если ${fmtNum(t.amount)}`),
+    ];
+    const decidingWish = deciding ? open.find(w => keyOf(refOf(w)) === deciding) : undefined;
+    const decidingItem = decidingWish && sandboxOf(decidingWish);
+    const noWishes = wishes != null && wishes.length === 0;
+    const hint = firstTryOn(hints);
+
+    const traj = resp?.fitted.trajectory ?? [];
+    const end = resp?.fitted.horizon.endDate ?? '';
+    const shown = traj.flatMap((p, i) => (p.date <= end ? [i] : []));
+    const marks = resp ? resp.itemDeltas.flatMap(d => {
+        const first = d.days[0]?.date;
+        const name = d.ref ? sandboxItems.find(s => sameRef(s.ref, d.ref))?.name : 'а если';
+        return first && name && first <= end ? [{ date: first, name }] : [];
+    }) : [];
+    const now = resp && pocketResult(resp.baseline);
+    const tried = resp && pocketResult(resp.fitted);
+
+    const answer = resp && now && tried && (
+        <section className="flex flex-col gap-3 rounded-sf-plate bg-sf-plate px-3.5 py-3.5 lg:px-5 lg:py-[18px]">
+            <Choices name="tryon-scope" label="До какого дня" look="chip"
+                options={[...SCOPES, ...(realization ? [{ value: REALIZATION, label: 'До покупки' }] : [])]} value={scope}
+                onChange={v => { setNotice(null); setScope(v); }} />
+            <div className="flex items-end justify-between gap-3">
+                <span className="flex flex-col">
+                    <span className="text-sf-label text-sf-muted">{now.label} до {fmtDayShort(end)} — сейчас</span>
+                    <Money value={fmtNum(now.amount)} size="s" className="text-sf-muted" />
+                </span>
+                {triedNames.length > 0 && (
+                    <>
+                        <span aria-hidden="true" className="pb-1 text-sf-muted">→</span>
+                        <span className="flex flex-col items-end text-right">
+                            <span className="text-sf-label text-sf-muted">{triedLabel(triedNames)}{tried.label !== now.label ? ` · ${tried.label.toLowerCase()}` : ''}</span>
+                            <Money value={fmtNum(tried.amount)} size="m" />
+                        </span>
+                    </>
+                )}
+            </div>
+            {triedNames.length > 0 && resp.fitted.pocket < 0 && (
+                <p className="text-sf-label text-sf-kind-ozh">
+                    не хватит {fmtNum(-resp.fitted.pocket)} — {fmtDayShort(resp.fitted.minPoint.date)}
+                </p>
+            )}
+            <TryOnChart dates={shown.map(i => traj[i].date)} base={triedNames.length ? shown.map(i => Number(resp.baseline.trajectory[i]?.balance ?? 0)) : null}
+                fit={shown.map(i => Number(traj[i].balance))} marks={marks} onDay={setDay} label="Остаток по дням со всем примеренным" />
+            <p className="text-sf-label leading-[1.4] text-sf-muted">Нажми на день — что в нём. Ничего не сохраняется, пока не нажмёшь «В план».</p>
+        </section>
+    );
 
     return (
-        <div className="px-3 pt-3 pb-6 space-y-3">
-            <div className="flex items-baseline justify-between gap-2">
-                <div>
-                    <h1 className="text-xl font-semibold">Примерка</h1>
-                    <p className="text-xs" style={{ color: 'var(--color-text-muted)' }}>
-                        Двигайте хотелки — смотрите, что станет со свободными деньгами, ничего не сохраняя
-                    </p>
-                </div>
-                <button onClick={() => navigate('/')}
-                    className="text-xs px-2.5 py-1 rounded-lg shrink-0"
-                    style={{ border: '1px solid var(--color-border)', color: 'var(--color-text-muted)' }}>
-                    На дашборд
-                </button>
+        <div className="px-sf-gutter pb-8 pt-3 font-sf text-sf-ink lg:grid lg:grid-cols-[minmax(0,1fr)_440px] lg:items-start lg:gap-x-10">
+            <div className="flex flex-col gap-3">
+                {error && <div className="rounded-sf-plate bg-sf-plate p-4 text-center text-sf-note">{error}</div>}
+                {notice && !error && <div className="rounded-sf-plate bg-sf-plate px-4 py-2.5 text-sf-label text-sf-muted">{notice}</div>}
+                {hint && hints && (
+                    <div role="note" className="relative flex flex-col gap-2 rounded-[20px] bg-sf-accent-soft px-4 py-3.5">
+                        <IconButton aria-label="Скрыть подсказку" onClick={() => changeHints(closeHint(hints, 'tryon'))} className="absolute right-1 top-1 text-sf-muted">
+                            <X size={16} strokeWidth={1.8} />
+                        </IconButton>
+                        <span className="pr-9 text-sf-body font-semibold">{TRYON_HINT.title}</span>
+                        <span className="text-sf-note leading-[1.45]">{TRYON_HINT.text}</span>
+                        <button type="button" onClick={() => changeHints(hideAllHints(hints))} className="self-start text-sf-label text-sf-accent underline">
+                            Скрыть все подсказки
+                        </button>
+                    </div>
+                )}
+                {answer}
+                {!resp && !error && <div className="animate-pulse p-6 text-center text-sf-muted">Загрузка…</div>}
             </div>
 
-            {error && (
-                <div className="rounded-lg p-4 text-sm text-center"
-                    style={{ background: 'var(--color-surface)', border: '1px solid var(--color-border)' }}>
-                    {error}
-                </div>
-            )}
+            <div className="mt-3 flex flex-col gap-1 lg:mt-0">
+                <TryAmount tomorrow={tomorrow} adhoc={draft.adhoc} onAdd={addAdhoc} onRemove={removeAdhoc} onSave={saveAdhoc} />
 
-            {notice && !error && (
-                <div className="rounded-lg px-4 py-2.5 text-xs"
-                    style={{ background: 'var(--color-surface)', border: '1px solid var(--color-border)',
-                        color: 'var(--color-text-muted)' }}>
-                    {notice}
-                </div>
-            )}
-
-            {/* Шапка: два числа + разница + скоупы */}
-            {baseline && fitted && (
-                <div className="rounded-2xl p-4"
-                    style={{ background: 'linear-gradient(135deg, var(--color-accent) 0%, var(--sf-usual) 100%)' }}>
-                    {/*
-                      Оба числа — словами по состоянию, как итог расшифровки (ANO-76, ревью Codex #80):
-                      при нехватке «Свободно сейчас −25 612 ₽» противоречило себе. Сумма — без минуса;
-                      разница ниже — изменение свободных денег, со знаком и словами, как на графике.
-                    */}
-                    {(() => {
-                        const now = pocketResult(baseline);
-                        const tried = pocketResult(fitted);
-                        const lower = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
-                        return (
-                            <div className="flex items-end justify-between gap-3">
-                                <div>
-                                    <p className="text-xs text-white/70">Сейчас · {lower(now.label)}</p>
-                                    <p className="text-2xl font-bold text-white">{fmtRub(now.amount)}</p>
-                                </div>
-                                <div className="text-right">
-                                    <p className="text-xs text-white/70">С примеркой · {lower(tried.label)}</p>
-                                    <p className="text-2xl font-bold text-white">{fmtRub(tried.amount)}</p>
-                                </div>
-                            </div>
-                        );
-                    })()}
-                    {diff !== 0 && (
-                        <p className="text-sm text-white/90 mt-1 text-right font-medium">
-                            {diff < 0 ? '' : '+'}{fmtRub(diff)} к свободным деньгам
-                        </p>
-                    )}
-                    <div className="flex gap-1.5 mt-3 flex-wrap">
-                        {SCOPES.map(sc => (
-                            <button key={sc.label} onClick={() => { setNotice(null); setScope(sc.key); }}
-                                className={`text-xs px-2.5 py-1 rounded-full transition-colors ${
-                                    scope === sc.key ? 'bg-white/90 text-black font-semibold'
-                                        : 'bg-white/15 text-white/80 hover:bg-white/25'}`}>
-                                {sc.label}
-                            </button>
-                        ))}
-                        {realization && (
-                            <button onClick={() => setScope('__REALIZATION__')}
-                                className={`text-xs px-2.5 py-1 rounded-full transition-colors ${
-                                    scope === '__REALIZATION__' ? 'bg-white/90 text-black font-semibold'
-                                        : 'bg-white/15 text-white/80 hover:bg-white/25'}`}>
-                                До реализации
-                            </button>
-                        )}
+                {noWishes && draft.adhoc.length === 0 && (
+                    <div className="mt-2 flex flex-col gap-1.5 rounded-[20px] border-[1.5px] border-dashed border-sf-bar-go px-4 py-3.5">
+                        <span className="text-sf-label leading-[1.4] text-sf-muted">Как это выглядит</span>
+                        <span className="text-sf-note leading-[1.45]"><b>Телефон</b>, 30 000 после зарплаты → свободно до 25 дек. станет 8 000 вместо 38 000.</span>
+                        <span className="text-sf-note leading-[1.45]">Частями на 12 мес под 18 % — по 2 750 в месяц, переплата 3 005.</span>
                     </div>
-                </div>
-            )}
+                )}
 
-            {baseline && fitted && <SandboxChart baseline={baseline} fitted={fitted} />}
+                <h2 className="mt-3 px-1 text-sf-label font-semibold text-sf-muted">Хотелки</h2>
+                {noWishes && <p className="px-1 text-sf-label leading-[1.4] text-sf-muted">Пока нет. Хотелка — покупка, о которой думаешь: её можно примерять, пока не решишь.</p>}
+                {wishes != null && !noWishes && open.length === 0 && <p className="px-1 text-sf-label text-sf-muted">В обсуждении пусто.</p>}
+                {open.map(w => {
+                    const s = sandboxOf(w);
+                    const p = s ? paramsOf(s.ref) : null;
+                    const on = p != null;
+                    return (
+                        <Row key={w.id} name={w.name} amount={p?.amount ?? s?.amount ?? w.amount}
+                            sub={s ? wishLine(s, p, today) : 'из неё уже создан план — вне примерки'}
+                            lead={<Circle on={on} disabled={!s} label={on ? `Убрать «${w.name}» из примерки` : `Примерить «${w.name}»`}
+                                onClick={() => s && toggle(s, !on)} />}
+                            onOpen={s ? () => setDeciding(keyOf(s.ref)) : undefined}>
+                            {!s && (
+                                <span className="flex gap-4">
+                                    <button type="button" onClick={() => status(w, 'DISMISSED')} className="text-sf-label text-sf-accent underline">Отложить</button>
+                                    <button type="button" onClick={() => openRemove(w)} className="text-sf-label text-sf-accent underline">Удалить</button>
+                                </span>
+                            )}
+                            {statusErrors[w.id] && <p className="text-sf-label text-sf-error">{statusErrors[w.id]}</p>}
+                        </Row>
+                    );
+                })}
 
-            {/* Список хотелок/копилок */}
-            <div className="space-y-2">
-                {items.map(item => (
-                    <SandboxItemRow
-                        key={`${item.ref.type}:${item.ref.id}`}
-                        item={item}
-                        enabled={isToggled(item)}
-                        locked={isFixed(item)}
-                        params={enabledParams(item.ref)}
-                        today={today}
-                        onToggle={next => toggle(item, next)}
-                        onParamsChange={next => changeParams(item, next)}
-                        onFix={() => fix(item)}
-                        onUnfix={() => unfix(item)}
-                        onDismiss={() => dismiss(item)}
-                    />
+                {fixed.length > 0 && <h2 className="mt-4 px-1 text-sf-label font-semibold text-sf-muted">Решено</h2>}
+                {fixed.map(w => {
+                    const s = sandboxOf(w);
+                    const extra = s && !s.inBaseline && w.kind === 'SAVINGS' && w.targetDate ? ' · не резервируется' : '';
+                    return (
+                        <Row key={w.id} name={w.name} amount={w.amount} sub={decidedLine(w, fundOf(w)) + extra}
+                            lead={<Circle on disabled label={`«${w.name}» решено`} />}>
+                            <span className="flex flex-wrap gap-x-4">
+                                <button type="button" onClick={() => status(w, 'OPEN')} className="text-sf-label text-sf-accent underline">Вернуть в обсуждение</button>
+                                <button type="button" onClick={() => status(w, 'DISMISSED')} className="text-sf-label text-sf-accent underline">Отложить</button>
+                                <button type="button" onClick={() => openRemove(w)} className="text-sf-label text-sf-accent underline">Удалить</button>
+                            </span>
+                            {statusErrors[w.id] && <p className="text-sf-label text-sf-error">{statusErrors[w.id]}</p>}
+                        </Row>
+                    );
+                })}
+
+                {dismissed.length > 0 && (
+                    <button type="button" aria-expanded={showDismissed} onClick={() => setShowDismissed(v => !v)}
+                        className="mt-2 flex h-12 items-center justify-between border-b border-sf-rule px-1 text-sf-control">
+                        <span>Отложено — {dismissed.length}</span>
+                        <ChevronDown size={16} className={cn('text-sf-muted transition-transform', showDismissed && 'rotate-180')} aria-hidden="true" />
+                    </button>
+                )}
+                {showDismissed && dismissed.map(w => (
+                    <Row key={w.id} name={w.name} amount={w.amount} sub={w.targetDate ? fmtDayShort(w.targetDate) : 'срок не задан'}
+                        lead={<IconButton aria-label={`Удалить «${w.name}»`} onClick={() => openRemove(w)} className="text-sf-muted"><Trash2 size={16} /></IconButton>}>
+                        <button type="button" onClick={() => status(w, 'OPEN')} className="text-sf-label text-sf-accent underline">Вернуть в обсуждение</button>
+                        {statusErrors[w.id] && <p className="text-sf-label text-sf-error">{statusErrors[w.id]}</p>}
+                    </Row>
                 ))}
-                {items.length === 0 && !error && (
-                    <p className="text-xs text-center py-4" style={{ color: 'var(--color-text-muted)' }}>
-                        Хотелок пока нет — добавьте ad-hoc примерку ниже.
-                    </p>
-                )}
-            </div>
 
-            <AdhocRow
-                items={state.adhoc}
-                onAdd={addAdhoc}
-                onRemove={removeAdhoc}
-                onSaveAsWishlist={saveAdhocAsWishlist}
-            />
-
-            {/* Что с капиталом — вторичный месячный вид, ленивый */}
-            <div className="rounded-2xl overflow-hidden"
-                style={{ background: 'var(--color-surface)', border: '1px solid var(--color-border)' }}>
-                <button onClick={() => setShowCapital(v => !v)}
-                    className="w-full flex items-center justify-between px-4 py-3 text-sm font-medium">
-                    <span className="flex items-center gap-2">
-                        <TrendingUp size={15} style={{ color: 'var(--color-accent)' }} />
-                        Что с капиталом
-                    </span>
-                    <ChevronDown size={16}
-                        style={{ transform: showCapital ? 'rotate(180deg)' : 'none', transition: 'transform 0.2s' }} />
+                <button type="button" onClick={() => setAdding(true)}
+                    className="mt-3 flex h-12 items-center justify-center gap-1.5 rounded-[18px] border-[1.5px] border-dashed border-sf-bar-go text-sf-control font-semibold text-sf-accent transition-colors hover:bg-sf-accent-soft">
+                    <Plus size={16} strokeWidth={2} aria-hidden="true" />Новая хотелка
                 </button>
-                {showCapital && (
-                    <div className="px-3 pb-3">
-                        <CapitalWhatIf refreshSignal={wishlistVersion} onChanged={wishlistChanged} />
-                    </div>
-                )}
             </div>
+
+            {decidingWish && decidingItem && resp && (
+                <DecideSheet item={decidingItem} tried={paramsOf(decidingItem.ref) != null} params={paramsOf(decidingItem.ref)}
+                    page={resp} request={request} today={today} was={resp.baseline.pocket} onParams={setParams}
+                    onFixed={() => { setDeciding(null); afterWrite(decidingItem.ref); }}
+                    onDismiss={() => { setDeciding(null); status(decidingWish, 'DISMISSED'); }}
+                    onDelete={() => { setDeciding(null); openRemove(decidingWish); }}
+                    onClose={() => setDeciding(null)} />
+            )}
+            {day && resp && (
+                <>
+                    <DaySheet data={resp.fitted} date={day} size="narrow" onDate={setDay} onClose={() => setDay(null)} />
+                    <DaySheet data={resp.fitted} date={day} size="wide" floating onDate={setDay} onClose={() => setDay(null)} />
+                </>
+            )}
+            {adding && <NewWishSheet tomorrow={tomorrow} onCreated={changed} onClose={() => setAdding(false)} />}
+            {dismiss && dismissQuestion(dismiss.item) && (
+                <DismissWishlistDialog open item={dismiss.item} question={dismissQuestion(dismiss.item, fundOf(dismiss.item)?.purchaseType)!} to={dismiss.to}
+                    busy={dismissBusy} error={dismissError} onClose={closeDismiss} onConfirm={confirmDismiss} />
+            )}
+            {remove && (
+                <DeleteWishlistDialog open item={remove} busy={removeBusy} error={removeError} asksMoney={removeAsksMoney}
+                    onClose={closeRemove} onConfirm={confirmRemove} />
+            )}
         </div>
     );
 }

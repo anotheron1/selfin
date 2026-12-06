@@ -290,6 +290,15 @@ describe('примеренное пунктиром (п. 20)', () => {
             .toEqual({ kind: 'CREDIT', amount: 80_000, targetDate: '2026-12-01', rate: 18, termMonths: 12 });
     });
 
+    it('способ из «Решить»: хотелка «Частями» — кредит, «Копить» — копилка, кредит «Разом» — трата', () => {
+        const parts = { enabled: [{ ref: { type: 'EVENT' as const, id: 'phone' }, amount: 30_000, date: '2026-12-10', creditRate: 0, creditTermMonths: 6 }], adhoc: [] };
+        expect(triedEntries(parts, items, '2026-11-20')[0].body).toEqual({ kind: 'CREDIT', amount: 30_000, targetDate: '2026-12-10', rate: 0, termMonths: 6 });
+        const save = { enabled: [{ ref: { type: 'EVENT' as const, id: 'phone' }, amount: 30_000, date: '2027-02-28', stretchMonths: 3 }], adhoc: [] };
+        expect(triedEntries(save, items, '2026-11-20')[0].body.kind).toBe('SAVINGS');
+        const once = { enabled: [{ ref: { type: 'FUND' as const, id: 'trip' }, amount: 80_000, date: '2027-01-10', stretchMonths: 0 }], adhoc: [] };
+        expect(triedEntries(once, [{ ...items[2], kind: 'SAVINGS' }], '2026-11-20')[0].body.kind).toBe('WISHLIST');
+    });
+
     it('подпись: одно — по имени, несколько — «и ещё N»', () => {
         expect(triedLabel(['Телефон'])).toBe('с примеркой «Телефон»');
         expect(triedLabel(['Телефон', 'Ноутбук', 'а если 15 000'])).toBe('с примеркой «Телефон» и ещё 2');
