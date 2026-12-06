@@ -77,7 +77,7 @@ describe('примерка с прошедшей датой (ANO-236)', () => {
 
     it('страница шлёт подставленную дату только у хотелок; «Решить» не записывает подставленную молча (сторож)', () => {
         const page = readFileSync(new URL('../pages/Wishlist.tsx', import.meta.url), 'utf8');
-        expect(page).toMatch(/draft\.enabled\.filter\(t => t\.date\)\.map\(t => \(\{ \.\.\.t, date: tryOnDate\(t\.date, today\) \}\)\)/);
+        expect(page).toMatch(/draft\.enabled\.filter\(t => t\.date\)\.map\(t => requestTry\(t, today\)\)/);
         expect(page).toMatch(/const today = serverTodayIso\(new Date\(\)\);/);
         expect(page).toMatch(/today=\{today\}/);
         // «Решить» не берёт прошедшую дату: «Когда» пусто, «В план» ждёт новую — план получает то, что выбрали (ANO-236).
@@ -89,7 +89,7 @@ describe('примерка с прошедшей датой (ANO-236)', () => {
         // По исходным датам срок с прошедшей хотелкой уходил в прошлое, а с ещё одной на 15.11 кончался раньше
         // 1 декабря — и подставленный отток в расчёт не попадал.
         const page = readFileSync(new URL('../pages/Wishlist.tsx', import.meta.url), 'utf8');
-        expect(page).toMatch(/\.\.\.draft\.enabled\.map\(t => \(t\.date \? tryOnDate\(t\.date, today\) : t\.date\)\)/);
+        expect(page).toMatch(/\.\.\.draft\.enabled\.map\(t => \(t\.date \? requestTry\(t, today\)\.date : t\.date\)\)/);
         expect(realizationScope(['2026-09-01', '2026-11-15'].map(d => tryOnDate(d, '2026-11-08')))).toBe('DATE:2026-12-01');
     });
 });

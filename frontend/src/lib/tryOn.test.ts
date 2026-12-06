@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-    addDays, amountLimit, annuity, cumOn, decide, decidedLine, defaultWay, nextMonthDay, wishLine, onceCum, plus, saveDate, saveText, without,
+    addDays, amountLimit, annuity, cumOn, decide, decidedLine, defaultWay, nextMonthDay, requestTry, wishLine, onceCum, plus, saveDate, saveText, without,
     amountText as amountRaw, totalText as totalRaw, whenText as whenRaw,
 } from './tryOn';
 
@@ -171,6 +171,24 @@ describe('строки списка (S6-PA)', () => {
         expect(defaultWay({ kind: 'SAVINGS', stretchMonthsDefault: 0 }, null)).toBe('SAVE');
         expect(defaultWay({ kind: 'WISHLIST', stretchMonthsDefault: 0 }, { ref: null, amount: 1, date: '', stretchMonths: 3 })).toBe('SAVE');
         expect(defaultWay({ kind: 'WISHLIST', stretchMonthsDefault: 0 }, null)).toBe('ONCE');
+    });
+    it('примеренная — способ из черновика, как его читает бэк, а не из вида (ревью: «Копить» у кредита терялся)', () => {
+        const p = (x: object) => ({ ref: null, amount: 1, date: '2026-12-20', ...x });
+        expect(defaultWay({ kind: 'CREDIT', stretchMonthsDefault: 0 }, p({ stretchMonths: 3 }))).toBe('SAVE');
+        expect(defaultWay({ kind: 'CREDIT', stretchMonthsDefault: 0 }, p({ stretchMonths: 0 }))).toBe('ONCE');
+        expect(defaultWay({ kind: 'SAVINGS', stretchMonthsDefault: 5 }, p({ stretchMonths: 0 }))).toBe('ONCE');
+        expect(defaultWay({ kind: 'WISHLIST', stretchMonthsDefault: 0 }, p({ creditRate: null, creditTermMonths: 12 }))).toBe('PARTS');
+        expect(defaultWay({ kind: 'WISHLIST', stretchMonthsDefault: 0 }, p({ creditRate: 18, creditTermMonths: 12 }))).toBe('PARTS');
+    });
+    it('в запрос: «Копить» из прошлого месяца — дата от сегодня, иначе бэк ответит 400; прочее — прошедшая на 1-е', () => {
+        const T = '2027-01-10';
+        const t = (x: { date: string; stretchMonths: number }) => ({ ref: null, amount: 1, ...x });
+        // В декабре «Копить 3» — к 31 марта; в январе 3 взноса — уже к 30 апр.
+        expect(requestTry(t({ date: '2027-03-31', stretchMonths: 3 }), T).date).toBe('2027-04-30');
+        // Цель дальше, чем нужно взносам, — дата та же
+        expect(requestTry(t({ date: '2027-06-15', stretchMonths: 3 }), T).date).toBe('2027-06-15');
+        expect(requestTry(t({ date: '2027-01-05', stretchMonths: 0 }), T).date).toBe('2027-02-01');
+        expect(requestTry(t({ date: '2027-01-20', stretchMonths: 0 }), T).date).toBe('2027-01-20');
     });
     it('решённая: в плане, частями, копить', () => {
         const w = { kind: 'WISHLIST' as const, amount: 12_000, targetDate: '2026-11-30', rate: null, termMonths: null, monthlyPMT: null };

@@ -43,16 +43,20 @@ export function tryOnOf(item: SandboxItem, way: Way, amount: number, date: strin
 function TermChips({ name, label, value, max, onChange }: { name: string; label: string; value: number; max: number; onChange: (n: number) => void }) {
     const own = !TERMS.includes(String(value) as typeof TERMS[number]);
     const [raw, setRaw] = useState(own ? String(value) : '');
+    const n = Number(raw);
+    const bad = raw !== '' && !(Number.isInteger(n) && n >= 1 && n <= max);
     return (
         <div className="flex flex-wrap items-center gap-1.5">
             <Choices name={name} label={label} look="chip" value={own ? 'own' : String(value)}
                 options={[...TERMS.map(t => ({ value: t, label: t === '12' ? '12 мес' : t })), { value: 'own', label: 'своё' }]}
-                onChange={v => { if (v === 'own') setRaw(String(value)); else onChange(Number(v)); }} />
+                onChange={v => { if (v === 'own') setRaw(String(value)); else { setRaw(''); onChange(Number(v)); } }} />
             {own || raw !== ''
-                ? <input inputMode="numeric" aria-label={`${label}, мес.`} value={raw} placeholder="мес."
+                ? <input inputMode="numeric" aria-label={`${label}, мес.`} value={raw} placeholder="мес." aria-invalid={bad || undefined}
+                    title={bad ? `от 1 до ${max}` : undefined}
                     onChange={e => { setRaw(e.target.value); const n = Number(e.target.value); if (Number.isInteger(n) && n >= 1 && n <= max) onChange(n); }}
-                    className="h-sf-chip w-16 rounded-sf-pill bg-sf-plate px-3 text-center text-sf-note outline-none" />
+                    className={cn('h-sf-chip w-16 rounded-sf-pill bg-sf-plate px-3 text-center text-sf-note outline-none', bad && 'shadow-[inset_0_0_0_2px_var(--sf-error)]')} />
                 : null}
+            {bad && <span className="text-sf-label text-sf-error">от 1 до {max}</span>}
         </div>
     );
 }
@@ -90,7 +94,7 @@ export default function DecideSheet({ item, tried, params, page, request, today,
     });
     const [months, setMonths] = useState(() => {
         const s = params?.stretchMonths ?? item.stretchMonthsDefault ?? 0;
-        return s >= 1 ? s : item.date && item.date > today ? Math.max(1, monthsTo(today, item.date)) : 3;
+        return Math.min(60, s >= 1 ? s : item.date && item.date > today ? Math.max(1, monthsTo(today, item.date)) : 3);
     });
     const [term, setTerm] = useState(() => params?.creditTermMonths ?? item.creditTermMonths ?? 12);
     const [rateRaw, setRateRaw] = useState(() => String(params?.creditRate ?? item.creditRate ?? 0).replace('.', ','));
@@ -106,6 +110,7 @@ export default function DecideSheet({ item, tried, params, page, request, today,
 
     // Ответ бэка — после паузы 200 мс; опоздавший не применяется (ANO-111).
     const [resp, setResp] = useState<{ key: string; amount: number; data: SandboxResponse } | null>(null);
+    const [failed, setFailed] = useState<string | null>(null);
     const seq = useRef(0);
     const mineJson = mine ? JSON.stringify(mine) : null;
     useEffect(() => {
@@ -117,15 +122,19 @@ export default function DecideSheet({ item, tried, params, page, request, today,
         const n = ++seq.current;
         const t = setTimeout(() => {
             postPocketSandbox(body)
-                .then(data => { if (n === seq.current) setResp({ key, amount: (JSON.parse(mineJson) as SandboxTryOn).amount, data }); })
-                .catch(() => { /* график остаётся по прежнему ответу */ });
+                .then(data => { if (n === seq.current) { setResp({ key, amount: (JSON.parse(mineJson) as SandboxTryOn).amount, data }); setFailed(null); } })
+                .catch(() => { if (n === seq.current) setFailed(key); });
         }, 200);
         return () => clearTimeout(t);
     }, [mineJson, key, request, item.ref]);
 
     // Черновик примеренной хотелки — то, что на листе.
+    // Только после действия на листе: открыть и закрыть — черновик тот же (ревью).
+    const opened = useRef(mineJson);
+    const touched = useRef(false);
     useEffect(() => {
-        if (tried && mineJson) onParams(JSON.parse(mineJson) as SandboxTryOn);
+        if (mineJson !== opened.current) touched.current = true;
+        if (tried && mineJson && touched.current) onParams(JSON.parse(mineJson) as SandboxTryOn);
     }, [tried, mineJson]);   // eslint-disable-line react-hooks/exhaustive-deps
 
     const src = resp?.data ?? page;
@@ -141,6 +150,9 @@ export default function DecideSheet({ item, tried, params, page, request, today,
         : resp && resp.key === key && own && resp.amount > 0
             ? cumOn(dates, own.days).map(c => c / resp.amount)
             : dates.map(() => 0);
+    // «Копить» и «Частями» без ответа на этот способ — дельты нет: не «влезает даром», а «считаю» или «не посчиталось».
+    const known = way === 'ONCE' || resp?.key === key;
+    const pendingText = failed === key ? 'Не посчиталось — проверь связь. «В план» запишет и так.' : 'Считаю…';
     const v = decide({ dates, rest, unit, end, buffer, amount, date: way === 'ONCE' && date ? date : null, tomorrow });
     const lim = amountLimit(item.amount, was);
     const sliderMax = Math.max(lim.limit, amount, 1000);
@@ -185,7 +197,7 @@ export default function DecideSheet({ item, tried, params, page, request, today,
                 <span className="shrink-0 text-sf-label text-sf-muted">{tried ? 'хотелка · примерена' : 'хотелка'}</span>
             </div>
 
-            {way !== 'PARTS' && (
+            {way !== 'PARTS' && known && (
                 <div className="rounded-[18px] bg-sf-plate px-3 py-2.5">
                     <div className="flex flex-wrap justify-between gap-x-3 text-sf-label text-sf-muted">
                         <span>Остаток по дням до {fmtDayShort(end)}</span>
@@ -213,8 +225,8 @@ export default function DecideSheet({ item, tried, params, page, request, today,
                 </div>
                 {editing && <Button size="s" variant="text" className="self-end" onClick={commitRaw}>Готово</Button>}
                 <ZoneSlider label="Сколько" min={0} max={sliderMax} step={sliderMax >= 20_000 ? 500 : 100} value={amount}
-                    fit={[0, v.max ?? sliderMax]} valueText={`${fmtNum(amount)} ₽`} onChange={n => { setEditing(false); setAmount(n); }} />
-                <p className="text-sf-label leading-[1.4] text-sf-muted">{amountText(v, amount, end, lim)}</p>
+                    fit={known ? [0, v.max ?? sliderMax] : null} valueText={`${fmtNum(amount)} ₽`} onChange={n => { setEditing(false); setAmount(n); }} />
+                <p className="text-sf-label leading-[1.4] text-sf-muted">{known ? amountText(v, amount, end, lim) : pendingText}</p>
             </div>
 
             {way !== 'SAVE' && (
@@ -284,7 +296,7 @@ export default function DecideSheet({ item, tried, params, page, request, today,
             <p className="text-sf-note font-medium leading-[1.4]">
                 {way === 'PARTS' && firstPay && firstPay > end && v.fits
                     ? `«Свободно» до ${fmtDayShort(end)} не изменится: ${stop(`первый платёж — ${fmtDayShort(firstPay)}`)} Дальше каждый месяц — на ${fmtNum(pay.monthly)} меньше.`
-                    : totalText(was, v, end)}
+                    : known ? totalText(was, v, end) : pendingText}
             </p>
             {way === 'PARTS' && <p className="text-sf-label text-sf-muted">В плане — {term} {ruPlural(term, ['платёж', 'платежа', 'платежей'])} бронью, как у кредита сейчас.</p>}
 

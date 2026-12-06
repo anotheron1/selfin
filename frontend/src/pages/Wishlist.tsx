@@ -22,9 +22,9 @@ import { fmtDayShort, fmtNum } from '../lib/format';
 import { serverTodayIso } from '../lib/factDate';
 import { closeHint, firstTryOn, hideAllHints, loadHints, saveHints, TRYON_HINT } from '../lib/hints';
 import { pocketResult } from '../lib/gapMode';
-import { defaultTryOn, realizationScope, sameRef, tryOnDate } from '../lib/sandboxMath';
+import { defaultTryOn, realizationScope, sameRef } from '../lib/sandboxMath';
 import { differs, emptyState, forgetRef, loadSandbox, reconcile, saveSandbox, type SandboxState } from '../lib/sandboxStorage';
-import { addDays, decidedLine, wishLine } from '../lib/tryOn';
+import { addDays, decidedLine, requestTry, wishLine } from '../lib/tryOn';
 import { triedLabel } from '../lib/years';
 import { asksWhereMoney, attempt, deleteTogether, dismissFailure, LOAD_FAILED, writeFailure, type Deletable } from '../lib/writeFailure';
 
@@ -171,7 +171,7 @@ export default function Wishlist() {
 
     // «До покупки» (П3): срок — до самой поздней примеренной даты; те же подставленные даты, что уходят в запрос.
     const realization = useMemo(() => realizationScope([
-        ...draft.enabled.map(t => (t.date ? tryOnDate(t.date, today) : t.date)),
+        ...draft.enabled.map(t => (t.date ? requestTry(t, today).date : t.date)),
         ...draft.adhoc.map(t => t.date),
     ]), [draft, today]);
     useEffect(() => { if (scope === REALIZATION && realization == null) setScope('NEXT'); }, [scope, realization]);
@@ -180,7 +180,7 @@ export default function Wishlist() {
     const request = useMemo<SandboxRequest>(() => ({
         scope: effectiveScope,
         tryOn: [
-            ...draft.enabled.filter(t => t.date).map(t => ({ ...t, date: tryOnDate(t.date, today) })),
+            ...draft.enabled.filter(t => t.date).map(t => requestTry(t, today)),
             ...draft.adhoc.filter(t => t.date),
         ],
         exclude: [],
@@ -295,8 +295,9 @@ export default function Wishlist() {
     const fixed = rows.filter(w => w.status === 'FIXED');
     const dismissed = rows.filter(w => w.status === 'DISMISSED');
     const triedNames = [
-        ...draft.enabled.flatMap(t => { const s = sandboxItems.find(x => sameRef(x.ref, t.ref)); return s ? [s.name] : []; }),
-        ...draft.adhoc.map(t => `а если ${fmtNum(t.amount)}`),
+        // Без даты в примерку не идёт (запрос выше) — и в шапке не называется.
+        ...draft.enabled.filter(t => t.date).flatMap(t => { const s = sandboxItems.find(x => sameRef(x.ref, t.ref)); return s ? [s.name] : []; }),
+        ...draft.adhoc.filter(t => t.date).map(t => `а если ${fmtNum(t.amount)}`),
     ];
     const decidingWish = deciding ? open.find(w => keyOf(refOf(w)) === deciding) : undefined;
     const decidingItem = decidingWish && sandboxOf(decidingWish);

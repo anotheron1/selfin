@@ -52,7 +52,7 @@ describe('скорость «Решить» и примерки (ANO-111, сто
     it('ответ бэка — после паузы 200 мс, опоздавший не применяется', () => {
         const decide = read('./DecideSheet.tsx');
         expect(decide).toMatch(/const n = \+\+seq\.current;/);
-        expect(decide).toMatch(/if \(n === seq\.current\) setResp\(/);
+        expect(decide).toMatch(/if \(n === seq\.current\) \{ setResp\(/);
         expect(decide).toMatch(/\}, 200\);/);
         const page = read('../../pages/Wishlist.tsx');
         expect(page).toMatch(/if \(n !== seq\.current\) return;\s*setResp\(r\);/);
@@ -86,5 +86,25 @@ describe('строки «Решить» после даты (стенд: «пе�
 describe('1440 (Т32): «Примерить покупку» — две колонки на всю ширину', () => {
     it('узкой колонки max-w-2xl у «Примерить покупку» нет — как у «Целей» и «На годы вперёд»', () => {
         expect(read('../../App.tsx')).toMatch(/\[[^\]]*'\/wishlist'[^\]]*\]\.includes\(path\) \? undefined : 'max-w-2xl mx-auto'/);
+    });
+});
+
+describe('«Решить» после ревью (сторож по исходнику)', () => {
+    const decide = read('./DecideSheet.tsx');
+    it('«Копить» и «Частями» без ответа бэка не «влезают» даром: зон нет, строка — «Считаю…» или «Не посчиталось»', () => {
+        expect(decide).toMatch(/const known = way === 'ONCE' \|\| resp\?\.key === key;/);
+        expect(decide).toMatch(/fit=\{known \? \[0, v\.max \?\? sliderMax\] : null\}/);
+        expect(decide).toContain('Считаю…');
+        expect(decide).toMatch(/\.catch\(\(\) => \{ if \(n === seq\.current\) setFailed\(key\); \}\)/);
+    });
+    it('срок «Копить» с даты хотелки — не больше 60: иначе «В план» молча выключена', () => {
+        expect(decide).toMatch(/Math\.min\(60, /);
+    });
+    it('открытие листа черновик не переписывает — только действие на листе', () => {
+        expect(decide).toMatch(/if \(mineJson !== opened\.current\) touched\.current = true;/);
+        expect(decide).toMatch(/if \(tried && mineJson && touched\.current\) onParams\(/);
+    });
+    it('чип срока гасит «своё»', () => {
+        expect(decide).toMatch(/else \{ setRaw\(''\); onChange\(Number\(v\)\); \}/);
     });
 });

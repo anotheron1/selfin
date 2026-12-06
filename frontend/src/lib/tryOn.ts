@@ -163,6 +163,17 @@ export function saveDate(today: string, months: number): string {
     return new Date(Date.UTC(y, m + Math.max(1, months), 0)).toISOString().slice(0, 10);
 }
 
+/**
+ * Строка черновика — в запрос примерки. «Копить» n месяцев: дата не раньше месяца n-го взноса от сегодня — черновик из
+ * прошлого месяца иначе бэк отвергнет (`maxStretchMonths`), и сбросится вся примерка. Прочее — прошедшая дата на 1-е.
+ */
+export function requestTry(t: SandboxTryOn, today: string): SandboxTryOn {
+    const n = t.stretchMonths ?? 0;
+    if (n < 1) return { ...t, date: tryOnDate(t.date, today) };
+    const fresh = saveDate(today, n);
+    return t.date.slice(0, 7) >= fresh.slice(0, 7) ? t : { ...t, date: fresh };
+}
+
 /** «по 10 000 в месяц, 3 взноса — купишь к 28 февр.» (п. 14). */
 export function saveText(amount: number, months: number, today: string): string {
     const n = Math.max(1, months);
@@ -177,10 +188,14 @@ export function nextMonthDay(date: string): string {
     return new Date(Date.UTC(y, m, Math.min(d, lastDay))).toISOString().slice(0, 10);
 }
 
-/** Способ по умолчанию — по тому, что о хотелке уже известно: черновик, вид. */
+/**
+ * Способ по умолчанию. Примеренная — из черновика, как его читает бэк (`PocketSandboxService`: кредит — есть ставка
+ * или срок, «Копить» — растяжка от месяца): выбранное в «Решить» не теряется у кредита и копилки. Иначе — по виду.
+ */
 export function defaultWay(item: { kind: string; stretchMonthsDefault: number | null }, p: SandboxTryOn | null): Way {
-    if (p?.creditRate != null || item.kind === 'CREDIT') return 'PARTS';
-    if ((p?.stretchMonths ?? item.stretchMonthsDefault ?? 0) >= 1 || item.kind === 'SAVINGS') return 'SAVE';
+    if (p) return p.creditRate != null || p.creditTermMonths != null ? 'PARTS' : (p.stretchMonths ?? 0) >= 1 ? 'SAVE' : 'ONCE';
+    if (item.kind === 'CREDIT') return 'PARTS';
+    if ((item.stretchMonthsDefault ?? 0) >= 1 || item.kind === 'SAVINGS') return 'SAVE';
     return 'ONCE';
 }
 
