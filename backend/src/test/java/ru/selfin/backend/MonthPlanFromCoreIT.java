@@ -84,7 +84,7 @@ class MonthPlanFromCoreIT {
         String fixed = wishlist("Зафиксирована", 7_000);
         setStatus(fixed, "FIXED");
         String twin = wishlist("Сконвертирована", 20_000);
-        String artifact = convertToPlan(twin);
+        String artifact = ConvertedState.toPlan(jdbc, twin, null);
         return new Seeded(regular, open, dismissed, fixed, twin, artifact);
     }
 
@@ -197,15 +197,10 @@ class MonthPlanFromCoreIT {
         mockMvc.perform(delete("/api/v1/events/{id}", deleted)).andExpect(status().is2xxSuccessful());
         String wish = wishlist("Обсуждается", 50_000, day);
         String toFund = wishlist("В копилку", 40_000, day);
-        mockMvc.perform(post("/api/v1/wishlist/items/{id}/convert", toFund).contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"sourceKind\": \"WISHLIST\", \"target\": \"FUND\"}"))
-                .andExpect(status().isOk());
+        ConvertedState.toFund(jdbc, toFund);
         // План из конверсии — позже хотелки: её деньги несёт он, своей датой (ревью PR 1 без контекста).
         String toPlan = wishlist("В план", 30_000, day);
-        mockMvc.perform(post("/api/v1/wishlist/items/{id}/convert", toPlan).contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"sourceKind\": \"WISHLIST\", \"target\": \"PLAN_EVENT\", \"planDate\": \"%s\"}"
-                                .formatted(later)))
-                .andExpect(status().isOk());
+        ConvertedState.toPlan(jdbc, toPlan, later);
 
         assertThat(firstRowDate()).as("удалённая, обсуждаемая и сконвертированные — не строки месяца")
                 .isEqualTo(later);
@@ -313,16 +308,6 @@ class MonthPlanFromCoreIT {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(Map.of("status", status))))
                 .andExpect(status().is2xxSuccessful());
-    }
-
-    /** Конверсия хотелки в план; возвращает id плана. */
-    private String convertToPlan(String id) throws Exception {
-        String json = mockMvc.perform(post("/api/v1/wishlist/items/{id}/convert", id)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(Map.of("sourceKind", "WISHLIST", "target", "PLAN_EVENT"))))
-                .andExpect(status().isOk())
-                .andReturn().getResponse().getContentAsString();
-        return objectMapper.readTree(json).get("convertedTo").get("id").asText();
     }
 
     private String fund(String name) {

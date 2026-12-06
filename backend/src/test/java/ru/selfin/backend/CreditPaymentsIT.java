@@ -168,67 +168,30 @@ class CreditPaymentsIT {
     }
 
     @Test
-    @DisplayName("Р2-Б: диалог «Кредит» с графиком — то же, на месте: ссылки конверсии нет, копий нет")
-    void dialogCredit_schedulesInPlace() throws Exception {
-        TargetFund c = credit(WishlistStatus.OPEN, purchase);
-
-        mockMvc.perform(post("/api/v1/wishlist/items/" + c.getId() + "/convert")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"sourceKind":"CREDIT","target":"FUND_WITH_CREDIT","createRecurringPayments":true}"""))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.newStatus").value("FIXED"))
-                .andExpect(jsonPath("$.recurringRuleId").isNotEmpty());
-
-        assertThat(fundRepository.count()).isEqualTo(1);
-        TargetFund after = fundRepository.findById(c.getId()).orElseThrow();
-        assertThat(after.getWishlistStatus()).isEqualTo(WishlistStatus.FIXED);
-        assertThat(after.getConvertedToFundId()).isNull();
-        assertThat(livePayments(c.getId())).hasSize(12);
-    }
-
-    @Test
-    @DisplayName("ANO-223: «Копилка (эта же)» у кредита с графиком — копилка становится накоплением, будущие платежи сняты")
-    void dialogFund_onScheduledCredit_unschedulesBeforeBecomingSavings() throws Exception {
+    @DisplayName("ANO-223: «копить» у кредита с графиком — копилка становится накоплением на месте, будущие платежи сняты")
+    void fixSave_onScheduledCredit_unschedulesBeforeBecomingSavings() throws Exception {
         // Ревью Codex на #213: правило графика ищется у копилок-кредитов (findCreditPaymentRuleIds), а смену вида
         // Hibernate сбрасывает в базу перед этим запросом. Сменить вид раньше снятия — и правило не найдётся: будущие
         // платежи кредита остались бы в плане рядом с накоплением. Моки этого не видят — только настоящая база.
+        // Было через диалог «Копилка (эта же)» (ручка convert снята) — то же правило держит «Решить» → «копить».
         TargetFund c = credit(WishlistStatus.OPEN, purchase);
-        mockMvc.perform(post("/api/v1/wishlist/items/" + c.getId() + "/convert")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"sourceKind":"CREDIT","target":"FUND_WITH_CREDIT","createRecurringPayments":true}"""))
-                .andExpect(status().isOk());
+        fixInSandbox(c.getId());
         assertThat(livePayments(c.getId())).hasSize(12);
 
-        mockMvc.perform(post("/api/v1/wishlist/items/" + c.getId() + "/convert")
+        mockMvc.perform(post("/api/v1/wishlist/items/" + c.getId() + "/fix")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"sourceKind":"CREDIT","target":"FUND"}"""))
+                                {"sourceKind":"CREDIT","method":"SAVE","amount":120000,"date":"%s","stretchMonths":0}"""
+                                .formatted(purchase)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.convertedTo").isEmpty());
 
         TargetFund after = fundRepository.findById(c.getId()).orElseThrow();
         assertThat(after.getPurchaseType()).isEqualTo(FundPurchaseType.SAVINGS);
         assertThat(fundRepository.count()).as("копии нет").isEqualTo(1);
-        assertThat(livePayments(c.getId())).as("будущих платежей кредита в плане нет").isEmpty();
-    }
-
-    @Test
-    @DisplayName("Р2-Б: диалог «Кредит» без галочки «Создать график платежей» — фиксация без графика")
-    void dialogCredit_withoutPayments_noSchedule() throws Exception {
-        TargetFund c = credit(WishlistStatus.OPEN, purchase);
-
-        mockMvc.perform(post("/api/v1/wishlist/items/" + c.getId() + "/convert")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"sourceKind":"CREDIT","target":"FUND_WITH_CREDIT","createRecurringPayments":false}"""))
-                .andExpect(status().isOk());
-
-        assertThat(fundRepository.count()).isEqualTo(1);
-        assertThat(fundRepository.findById(c.getId()).orElseThrow().getWishlistStatus())
-                .isEqualTo(WishlistStatus.FIXED);
-        assertThat(livePayments(c.getId())).isEmpty();
+        assertThat(livePayments(c.getId()).stream()
+                .filter(e -> e.getType() == ru.selfin.backend.model.enums.EventType.EXPENSE))
+                .as("будущих платежей кредита в плане нет — остались только взносы цели").isEmpty();
     }
 
     @ParameterizedTest(name = "{0}")
@@ -512,15 +475,6 @@ class CreditPaymentsIT {
         return events.stream().map(FinancialEvent::getId).toList();
     }
 
-    private void convertWithPayments(UUID id, boolean payments) throws Exception {
-        mockMvc.perform(post("/api/v1/wishlist/items/" + id + "/convert")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"sourceKind":"CREDIT","target":"FUND_WITH_CREDIT","createRecurringPayments":%s}"""
-                                .formatted(payments)))
-                .andExpect(status().isOk());
-    }
-
     @Test
     @DisplayName("ANO-225, край 1: правка срока в редакторе копилок переставляет график — платежи по новому сроку и новой сумме")
     void editorTermChange_reschedules() throws Exception {
@@ -681,8 +635,8 @@ class CreditPaymentsIT {
     @Test
     @DisplayName("ANO-225, край 1: кредиту, зафиксированному без графика, правка условий график не заводит")
     void editorTermChange_creditWithoutSchedule_staysWithout() throws Exception {
-        TargetFund c = credit(WishlistStatus.OPEN, purchase);
-        convertWithPayments(c.getId(), false);
+        // Кредит, зафиксированный без графика (прежний диалог «Кредит» со снятой галочкой), лежит в живых данных.
+        TargetFund c = credit(WishlistStatus.FIXED, purchase);
 
         putFund(c.getId(), 24, "120000", purchase);
 
@@ -742,9 +696,9 @@ class CreditPaymentsIT {
     void oneMonthCredit_editOnlyPayment_keepsLink() throws Exception {
         TargetFund c = fundRepository.save(TargetFund.builder()
                 .name("Месячный кредит").purchaseType(FundPurchaseType.CREDIT).status(FundStatus.FUNDING)
-                .wishlistStatus(WishlistStatus.OPEN).targetAmount(new BigDecimal("120000")).targetDate(purchase)
+                .wishlistStatus(WishlistStatus.FIXED).targetAmount(new BigDecimal("120000")).targetDate(purchase)
                 .creditRate(new BigDecimal("12")).creditTermMonths(1).build());
-        convertWithPayments(c.getId(), true);
+        creditPayments.schedule(c);
         List<FinancialEvent> payments = livePayments(c.getId());
         assertThat(payments).hasSize(1);
         FinancialEvent only = payments.get(0);
@@ -764,18 +718,5 @@ class CreditPaymentsIT {
 
         assertThat(eventRepository.findById(only.getId()).orElseThrow().isDeleted())
                 .as("отказ от кредита снимает и поправленный платёж").isTrue();
-    }
-
-    @Test
-    @DisplayName("ANO-225, край 3: повторная фиксация со снятой галочкой «Создать график платежей» снимает прежний график")
-    void refixWithoutPayments_unschedules() throws Exception {
-        TargetFund c = credit(WishlistStatus.OPEN, purchase);
-        fixInSandbox(c.getId());
-        assertThat(livePayments(c.getId())).hasSize(12);
-
-        convertWithPayments(c.getId(), false);
-
-        assertThat(livePayments(c.getId())).as("без галочки — без графика: явный выбор").isEmpty();
-        assertThat(fundRepository.findById(c.getId()).orElseThrow().getWishlistStatus()).isEqualTo(WishlistStatus.FIXED);
     }
 }

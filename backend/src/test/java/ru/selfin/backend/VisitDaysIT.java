@@ -150,7 +150,7 @@ class VisitDaysIT {
                         })));
 
         assertThat(unmarked).as("меняющие ручки без разметки — пишет или нет").isEmpty();
-        assertThat(marks).as("сторож не холостой: меняющих ручек 49").hasSize(49);
+        assertThat(marks).as("сторож не холостой: меняющих ручек 48").hasSize(48);  // 49 → 48: снята /wishlist/items/{id}/convert
         // Закрыть подсказку — не запись (срез 2, п. 12): иначе крестик засчитался бы днём ввода (ANO-78).
         assertThat(marks).as("не пишут: примерка, пересчёт, согласие до входа, подсказки")
                 .containsEntry("POST /api/v1/pocket/sandbox", false)

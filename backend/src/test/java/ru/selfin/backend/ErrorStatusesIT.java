@@ -63,8 +63,9 @@ class ErrorStatusesIT {
     @Test
     @DisplayName("ANO-85: id в пути не UUID — 400")
     void malformedPathId_400() throws Exception {
-        expect(mockMvc.perform(post("/api/v1/wishlist/items/{id}/convert", "undefined")
-                .contentType(MediaType.APPLICATION_JSON).content("{}")), 400);
+        // Тело валидное: 400 обязан дать id в пути, а не проверка полей.
+        expect(mockMvc.perform(post("/api/v1/wishlist/items/{id}/fix", "undefined")
+                .contentType(MediaType.APPLICATION_JSON).content("{\"sourceKind\":\"WISHLIST\",\"amount\":1}")), 400);
         expect(mockMvc.perform(put("/api/v1/events/{id}", "not-a-uuid")
                 .contentType(MediaType.APPLICATION_JSON).content("{}")), 400);
     }

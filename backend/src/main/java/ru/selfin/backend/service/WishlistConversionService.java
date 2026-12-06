@@ -6,21 +6,15 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
-import ru.selfin.backend.dto.wishlist.ConvertWishlistRequestDto;
 import ru.selfin.backend.dto.wishlist.ConvertWishlistResponseDto;
 import ru.selfin.backend.dto.wishlist.SandboxFixRequestDto;
 import ru.selfin.backend.dto.wishlist.SandboxFixRequestDto.Method;
 import ru.selfin.backend.dto.wishlist.WishlistItemDto;
 import ru.selfin.backend.exception.ResourceNotFoundException;
-import ru.selfin.backend.model.Category;
-import ru.selfin.backend.model.EventKind;
 import ru.selfin.backend.model.FinancialEvent;
 import ru.selfin.backend.model.TargetFund;
-import ru.selfin.backend.model.enums.EventStatus;
-import ru.selfin.backend.model.enums.EventType;
 import ru.selfin.backend.model.enums.FundPurchaseType;
 import ru.selfin.backend.model.enums.FundStatus;
-import ru.selfin.backend.model.enums.Priority;
 import ru.selfin.backend.model.enums.WishlistStatus;
 import ru.selfin.backend.repository.FinancialEventRepository;
 import ru.selfin.backend.repository.TargetFundRepository;
@@ -31,17 +25,12 @@ import java.time.LocalDate;
 import java.util.UUID;
 
 /**
- * Конвертирует wishlist-item (OPEN-хотелку / копилку / кредит) в реальный артефакт:
- * PLAN-событие, копилку (SAVINGS-фонд) или кредит (CREDIT-фонд) с опциональным
- * recurring-правилом ежемесячных платежей (PMT).
+ * «Решить» хотелку (срез 6): одна запись {@code POST /wishlist/items/{id}/fix} — «разом», «копить» или «частями».
+ * Хотелка-событие при «копить»/«частями» получает копилку и ссылку {@code convertedToFundId} на неё; копилка и
+ * кредит решаются на месте, график кредита — бронью на ту же копилку ({@link CreditPaymentService}).
  *
- * <p>Источник переводится в статус {@link WishlistStatus#FIXED} и получает ссылку
- * {@code convertedToEventId}/{@code convertedToFundId} на созданный артефакт. Повторная
- * конверсия уже сконвертированного item'а → 409. Не найден → 404.
- *
- * <p>Кредит — исключение (Р2-Б, решение владельца 05.10): артефакта нет, график платежей ставится
- * бронью на ту же копилку ({@link CreditPaymentService}), и в примерке, и в диалоге «Что с капиталом».
- * Копия заводила вторую карточку с тем же именем на «Целях».
+ * <p>Прежняя ручка {@code /convert} снята: фронт её не зовёт с «Примерить покупку». Заведённые ею строки — план из
+ * хотелки ({@code convertedToEventId}) и копилки-копии — остались в данных; их снова решить нельзя: 409. Не найден → 404.
  *
  * <p>Вся логика в одном {@link Transactional}-методе: при любой ошибке откатывается
  * целиком (all-or-nothing) — источник не остаётся помеченным FIXED без артефакта.
@@ -61,39 +50,6 @@ public class WishlistConversionService {
 
     /** Потолок растяжки при фиксации — как горизонт симуляции хотелок (60 мес). */
     private static final int MAX_STRETCH_MONTHS = 60;
-
-    /**
-     * Конвертирует item в артефакт. Источник определяется по {@code sourceKind}:
-     * WISHLIST → событие; SAVINGS/CREDIT → фонд.
-     *
-     * @param itemId id исходного item'а
-     * @param req    параметры конверсии
-     * @return ссылка на созданный артефакт + новый статус
-     * @throws ResourceNotFoundException 404, если источник не найден
-     * @throws ResponseStatusException   409, если источник уже сконвертирован;
-     *                                   400, если у плана нет срока или он не в будущем,
-     *                                   и если правило платежей просят не у кредита (ANO-104)
-     */
-    @Transactional
-    public ConvertWishlistResponseDto convertItem(UUID itemId, ConvertWishlistRequestDto req) {
-        return convertItem(itemId, req, LocalDate.now(clock));
-    }
-
-    /** Тестовый вход с явным «сегодня»: проверка даты плана календарно-зависима. */
-    @Transactional
-    ConvertWishlistResponseDto convertItem(UUID itemId, ConvertWishlistRequestDto req, LocalDate today) {
-        // ANO-104: правило платежей бывает только у кредита. У копилки и плана флаг молча
-        // выбрасывался — 200, правила нет, — и «копить по N в месяц» пропадало без слова.
-        // Взносы копилки откладывает расчёт свободных по её сроку; строками журнала — ANO-207.
-        if (Boolean.TRUE.equals(req.createRecurringPayments()) && !"FUND_WITH_CREDIT".equals(req.target())) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "createRecurringPayments is supported only for FUND_WITH_CREDIT, not " + req.target());
-        }
-        boolean fromEvent = "WISHLIST".equals(req.sourceKind());
-        return fromEvent
-                ? convertFromEvent(itemId, req, today)
-                : convertFromFund(itemId, req);
-    }
 
     // ====== ANO-34 §1: фиксация переносит параметры примерки ======
 
@@ -209,7 +165,7 @@ public class WishlistConversionService {
         if (req.creditTermMonths() != null) src.setCreditTermMonths(req.creditTermMonths());
 
         // Срез 6, п. 4: способ задаёт вид. Без способа — тип фонда, как до среза. График кредита снимается ДО смены
-        // вида: правило ищется у копилок-кредитов (ревью Codex на #213, как в convertFromFund).
+        // вида: правило ищется у копилок-кредитов (ревью Codex на #213).
         Method method = req.method();
         if (method == Method.PARTS) {
             src.setPurchaseType(FundPurchaseType.CREDIT);
@@ -251,142 +207,7 @@ public class WishlistConversionService {
         return date;
     }
 
-    // ====== WISHLIST event source ======
-
-    private ConvertWishlistResponseDto convertFromEvent(UUID itemId, ConvertWishlistRequestDto req,
-                                                        LocalDate today) {
-        FinancialEvent src = eventRepository.findById(itemId)
-                .filter(e -> !e.isDeleted())
-                .orElseThrow(() -> new ResourceNotFoundException("FinancialEvent", itemId));
-        ensureNotConverted(src.getConvertedToEventId(), src.getConvertedToFundId());
-
-        WishlistItemDto.ConvertedToDto convertedTo;
-        String artifactKind;
-        UUID recurringRuleId = null;
-
-        switch (req.target()) {
-            case "PLAN_EVENT" -> {
-                // ANO-138: срок обязан быть в будущем — ровно то же правило, что на /fix.
-                // Пустая дата давала событие, невидимое в Бюджете, /strategy и кармашке
-                // (все выборки идут по диапазону дат), а хотелка при этом уходила в FIXED:
-                // введённое пропадало молча.
-                LocalDate planDate = requireFutureDate(
-                        req.planDate() != null ? req.planDate() : src.getDate(), today);
-                FinancialEvent created = buildPlanEvent(
-                        src.getCategory(), src.getPlannedAmount(), planDate, src.getDescription());
-                FinancialEvent saved = eventRepository.save(created);
-                src.setConvertedToEventId(saved.getId());
-                convertedTo = new WishlistItemDto.ConvertedToDto("EVENT", saved.getId());
-                artifactKind = "PLAN_EVENT";
-            }
-            case "FUND" -> {
-                TargetFund saved = fundRepository.save(buildSavingsFund(
-                        src.getDescription(), src.getPlannedAmount(),
-                        req.fundTargetDate() != null ? req.fundTargetDate() : src.getDate()));
-                src.setConvertedToFundId(saved.getId());
-                convertedTo = new WishlistItemDto.ConvertedToDto("FUND", saved.getId());
-                artifactKind = "FUND";
-            }
-            default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "Unsupported target for WISHLIST source: " + req.target());
-        }
-
-        src.setWishlistStatus(WishlistStatus.FIXED);
-        eventRepository.save(src);
-        return new ConvertWishlistResponseDto(itemId, "FIXED", convertedTo, artifactKind, recurringRuleId);
-    }
-
-    // ====== SAVINGS / CREDIT fund source ======
-
-    private ConvertWishlistResponseDto convertFromFund(UUID itemId, ConvertWishlistRequestDto req) {
-        TargetFund src = fundRepository.findById(itemId)
-                .filter(f -> !f.isDeleted())
-                .orElseThrow(() -> new ResourceNotFoundException("TargetFund", itemId));
-        ensureNotConverted(src.getConvertedToEventId(), src.getConvertedToFundId());
-
-        WishlistItemDto.ConvertedToDto convertedTo;
-        String artifactKind;
-        UUID recurringRuleId = null;
-
-        switch (req.target()) {
-            case "PLAN_EVENT" -> {
-                FinancialEvent created = buildPlanEvent(
-                        creditPayments.creditCategory(), src.getTargetAmount(), src.getTargetDate(), src.getName());
-                FinancialEvent saved = eventRepository.save(created);
-                src.setConvertedToEventId(saved.getId());
-                convertedTo = new WishlistItemDto.ConvertedToDto("EVENT", saved.getId());
-                artifactKind = "PLAN_EVENT";
-            }
-            case "FUND" -> {
-                // ANO-223, решение владельца 26.10: копилка фиксируется на месте — как «Кредит» ниже (Р2-Б) и как
-                // «Зафиксировать» в примерке (fixFund). Копия заводила на «Целях» вторую карточку с тем же именем,
-                // со своими деньгами и взносами. Параметры примерки «Что с капиталом» пишет до конверсии.
-                if (req.fundTargetDate() != null) src.setTargetDate(req.fundTargetDate());
-                convertedTo = null;
-                artifactKind = "FUND";
-                // Копия заводилась накоплением; на месте вид меняется у самой копилки, а график кредита, если был,
-                // снимается: копить и платить по кредиту за одну покупку разом нельзя. Снимается ДО смены вида, как
-                // в TargetFundService.update: правило ищется у копилок-кредитов, а смену вида Hibernate сбросит
-                // в базу перед этим запросом — и правило не найдётся (ревью Codex на #213).
-                creditPayments.unschedule(src.getId());
-                src.setPurchaseType(FundPurchaseType.SAVINGS);
-            }
-            case "FUND_WITH_CREDIT" -> {
-                if (src.getCreditRate() == null
-                        || src.getCreditTermMonths() == null
-                        || src.getCreditTermMonths() <= 0) {
-                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                            "credit rate and positive term are required for FUND_WITH_CREDIT conversion");
-                }
-                // Р2-Б (решение владельца 05.10): график — на эту же копилку, копии нет. Копия
-                // заводила вторую карточку с тем же именем на «Целях», а «Вернуть в обсуждение»
-                // оставляло её платежи в плане.
-                convertedTo = null;
-                artifactKind = "FUND_WITH_CREDIT";
-                // Источник мог быть копилкой-накоплением со ставкой и сроком: копия раньше заводилась
-                // кредитом, на месте вид меняется у самой копилки (ревью Codex на #138), иначе ядро не
-                // опознало бы её график.
-                src.setPurchaseType(FundPurchaseType.CREDIT);
-                if (Boolean.TRUE.equals(req.createRecurringPayments())) {
-                    recurringRuleId = creditPayments.schedule(src);
-                } else {
-                    // ANO-225: галочка «Создать график платежей» стоит по умолчанию — снять её у уже
-                    // зафиксированного кредита значит отказаться от графика; прежний снимается.
-                    creditPayments.unschedule(src.getId());
-                }
-            }
-            default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "Unsupported target for fund source: " + req.target());
-        }
-
-        src.setWishlistStatus(WishlistStatus.FIXED);
-        fundRepository.save(src);
-        contributions.refresh(src); // ревью #270, второй круг: стала кредитом — взносы сняты, новый срок — пересчитаны
-        return new ConvertWishlistResponseDto(itemId, "FIXED", convertedTo, artifactKind, recurringRuleId);
-    }
-
     // ====== Builders ======
-
-    /**
-     * План покупки из зафиксированной хотелки — бронь (ANO-215, карта C1, Р11-А). Сумма и дата
-     * известны, решение принято: держится, пока нет факта или переноса, как платёж по кредиту из
-     * той же конверсии (ANO-188). «Хотелкой» его отпускали, как только прошла дата, — правило
-     * писалось против копящихся еженедельных трат и решённую покупку накрывало случайно.
-     */
-    private FinancialEvent buildPlanEvent(Category category, BigDecimal amount,
-                                          java.time.LocalDate date, String description) {
-        return FinancialEvent.builder()
-                .eventKind(EventKind.PLAN)
-                .status(EventStatus.PLANNED)
-                .type(EventType.EXPENSE)
-                .priority(Priority.HIGH)
-                .wishlistStatus(null)
-                .category(category)
-                .plannedAmount(amount)
-                .date(date)
-                .description(description)
-                .build();
-    }
 
     private TargetFund buildSavingsFund(String name, BigDecimal amount, java.time.LocalDate targetDate) {
         return TargetFund.builder()
