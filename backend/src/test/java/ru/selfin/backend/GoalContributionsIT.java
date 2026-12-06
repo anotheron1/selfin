@@ -572,14 +572,16 @@ class GoalContributionsIT {
     }
 
     @Test
-    @DisplayName("ревью #270, второй круг: «Что с капиталом» → «Кредит» у цели со взносами — взносы сняты, график кредита стоит")
-    void convertToCredit_dropsContributions() throws Exception {
+    @DisplayName("ревью #270, второй круг: цель со взносами решили «частями» — взносы сняты, график кредита стоит")
+    void fixPartsGoal_dropsContributions() throws Exception {
+        // Было через «Что с капиталом» → «Кредит» (ручка convert снята) — то же правило держит «Решить» → «частями».
         salaryOn25th();
         String id = goal("64000", target, true);
-        jdbc.update("UPDATE target_funds SET wishlist_status = 'FIXED', credit_rate = 12, credit_term_months = 12 WHERE id = ?::uuid", id);
+        jdbc.update("UPDATE target_funds SET wishlist_status = 'FIXED' WHERE id = ?::uuid", id);
 
-        mvc.perform(post("/api/v1/wishlist/items/" + id + "/convert").contentType(MediaType.APPLICATION_JSON).content("""
-                        {"sourceKind":"SAVINGS","target":"FUND_WITH_CREDIT","createRecurringPayments":true}"""))
+        mvc.perform(post("/api/v1/wishlist/items/" + id + "/fix").contentType(MediaType.APPLICATION_JSON).content("""
+                        {"sourceKind":"SAVINGS","method":"PARTS","amount":64000,"date":"%s","stretchMonths":0,
+                         "creditRate":12,"creditTermMonths":12}""".formatted(target)))
                 .andExpect(status().isOk());
 
         assertThat(contributions(id)).isEmpty();

@@ -175,15 +175,7 @@ async function main() {
       : record('9.6', 'РАСХОЖДЕНИЕ', 'зафиксированная хотелка легла на стратегию не один раз',
         { было: b0, стало: bFixed, сдвиг: bFixed - b0, суммаХотелки: 50000 });
 
-    const conv = await api(`/wishlist/items/${wish.id}/convert`, send('POST', {
-      sourceKind: 'WISHLIST', target: 'PLAN_EVENT',
-    }));
-    if (conv.ok && conv.body.convertedTo?.id) made.push(conv.body.convertedTo.id);
-    const bConv = balAt(await strategy());
-    eq(bConv, bFixed)
-      ? record('9.6', 'СОШЛОСЬ', 'после конверсии стратегия не сдвинулась — задвоения нет')
-      : record('9.6', 'РАСХОЖДЕНИЕ', 'конверсия сдвинула стратегию — хотелка наложилась поверх своего же события',
-        { доКонверсии: bFixed, после: bConv, сдвиг: bConv - bFixed });
+    // Шаг «после конверсии» снят вместе с ручкой convert (срез 6); план из хотелки — WishlistCountedOnceIT.
 
     for (const id of made.slice().reverse()) await del(id);
     made.length = 0;

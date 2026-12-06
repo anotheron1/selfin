@@ -430,16 +430,12 @@ class TwoPeopleIsolationIT {
                         {"plannedAmount":1}"""),
                 new Hit(PATCH, "/api/v1/events/%s/wishlist-status", "wish", """
                         {"status":"DISMISSED"}"""),
-                new Hit(POST, "/api/v1/wishlist/items/%s/convert", "wish", """
-                        {"sourceKind":"WISHLIST","target":"PLAN_EVENT"}"""),
                 new Hit(POST, "/api/v1/wishlist/items/%s/fix", "wish", """
                         {"sourceKind":"WISHLIST","amount":1}"""),
-                // У fix и convert вторая ветка — от копилки: другой репозиторий, свой удар.
+                // У fix вторая ветка — от копилки: другой репозиторий, свой удар.
                 new Hit(POST, "/api/v1/wishlist/items/%s/fix", "credit", """
                         {"sourceKind":"CREDIT","amount":1,"date":"%s","stretchMonths":0,"creditRate":12,"creditTermMonths":12}"""
                         .formatted(TODAY.plusMonths(6))),
-                new Hit(POST, "/api/v1/wishlist/items/%s/convert", "credit", """
-                        {"sourceKind":"CREDIT","target":"PLAN_EVENT"}"""),
                 new Hit(PUT, "/api/v1/funds/%s", "fund", """
                         {"name":"Чужая","targetAmount":1}"""),
                 new Hit(POST, "/api/v1/funds/%s/transfer", "fund", """

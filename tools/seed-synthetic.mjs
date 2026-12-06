@@ -273,18 +273,20 @@ const bike = await post('/funds', { name: 'Велосипед', targetAmount: 40
 await post(`/funds/${bike.id}/transfer`, { amount: 5000, confirm: true });
 await del(`/funds/${bike.id}?money=RETURN`);
 
-// ── Хотелки: открытая, зафиксированная без конверсии, отклонённая, две сконвертированные ──
+// ── Хотелки: открытая, зафиксированная без конверсии, отклонённая, две решённые копилкой ──
+// Ручка convert снята (срез 6): «Решить» — одна запись /fix. План из хотелки (converted_to_event_id) API больше
+// не заводит — такие строки остались только в старых данных.
 await post('/events/wishlist', { description: 'Самокат', plannedAmount: 25000 });
 const chair = await post('/events/wishlist', { description: 'Кресло', plannedAmount: 18000, date: monthDay(4, 10) });
 await patch(`/events/${chair.id}/wishlist-status`, { status: 'FIXED' });
 const phone = await post('/events/wishlist', { description: 'Новый телефон', plannedAmount: 60000, date: monthDay(5, 1) });
 await patch(`/events/${phone.id}/wishlist-status`, { status: 'DISMISSED' });
 const course = await post('/events/wishlist', { description: 'Курс английского', plannedAmount: 40000, date: monthDay(3, 1) });
-await post(`/wishlist/items/${course.id}/convert`, { sourceKind: 'WISHLIST', target: 'PLAN_EVENT', planDate: monthDay(3, 1) });
-const tent = await post('/events/wishlist', { description: 'Палатка', plannedAmount: 15000, date: monthDay(6, 1) });
-await post(`/wishlist/items/${tent.id}/convert`, {
-  sourceKind: 'WISHLIST', target: 'FUND', fundTargetDate: monthDay(6, 1), createRecurringPayments: false,
+await post(`/wishlist/items/${course.id}/fix`, {
+  sourceKind: 'WISHLIST', method: 'PARTS', amount: 40000, date: monthDay(3, 1), creditRate: 12, creditTermMonths: 12,
 });
+const tent = await post('/events/wishlist', { description: 'Палатка', plannedAmount: 15000, date: monthDay(6, 1) });
+await post(`/wishlist/items/${tent.id}/fix`, { sourceKind: 'WISHLIST', method: 'SAVE', amount: 15000, date: monthDay(6, 1) });
 
 // ── Настройки, капитал ──────────────────────────────────────────────────────
 // Срез 4, п. 7: НЗ — копилка, «сколько держать» на основной правится как любая цель; `/settings/pocket` снят.
