@@ -288,6 +288,7 @@ describe('строки листа', () => {
 describe('«Не та же ли это кредитка?» (п. 14)', () => {
     const debt = (name: string, isArchived = false, kind: CapitalItem['kind'] = 'LIABILITY'): CapitalItem => ({
         id: name, kind, name, description: null, createdAt: '', currentValue: 15000, lastValuedAt: '2026-09-01', isArchived,
+        rate: null, paymentRuleId: null,
     });
 
     it('только живые ручные долги; похожие на имя карты — первыми', () => {

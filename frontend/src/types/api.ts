@@ -570,6 +570,17 @@ export interface CapitalItem {
     currentValue: number;
     lastValuedAt: string | null;  // ISO date
     isArchived: boolean;
+    /** Годовая ставка долга, %; null — не задана. С привязанной бронью долг тает на тело платежей (V45). */
+    rate: number | null;
+    /** Бронь с повтором, которая гасит долг; null — не привязана. */
+    paymentRuleId: string | null;
+}
+
+/** Бронь с повтором, которой можно гасить долг: имя — как в журнале, сумма платежа. */
+export interface DebtPaymentOption {
+    ruleId: string;
+    name: string;
+    amount: number;
 }
 
 export interface CapitalItemCreateDto {

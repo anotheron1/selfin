@@ -3,9 +3,10 @@ import { ChevronRight, House, Landmark, Pencil } from 'lucide-react';
 import { Button, Choices, Field, Money } from '@/ds';
 import {
     addCapitalRevaluation, createCapitalItem, deleteCapitalItem, deleteCapitalRevaluation, fetchCapitalHistory,
+    fetchDebtPaymentOptions, setDebtPayment,
     fetchCapitalItem, updateCapitalItem, updateCapitalRevaluation,
 } from '../../api';
-import type { CapitalItem, CapitalItemKind, CapitalRevaluation } from '../../types/api';
+import type { CapitalItem, CapitalItemKind, CapitalRevaluation, DebtPaymentOption } from '../../types/api';
 import { amountValue } from '../ui/amount-input';
 import FormSheet from '../FormSheet';
 import { latestAllowedIso } from '../../lib/factDate';
@@ -43,12 +44,41 @@ export const deleteRevisionAsk = (only: boolean) => only
     ? 'Удалить единственную запись? Оценки не останется — уйдёт в «Архивные».'
     : 'Удалить запись? Если она последняя, оценкой станет предыдущая.';
 
+/** Основы слов имени: «Остаток ипотеки» и «Ипотека» сходятся на «ипоте». */
+const stems = (s: string) => s.toLowerCase().replace(/ё/g, 'е').split(/[^a-zа-я0-9]+/)
+    .filter(w => w.length >= 4).map(w => w.slice(0, 5));
+
+/**
+ * Бронь, которую Selfin предлагает к долгу: имя сходится по основе слова, первая — самая крупная (бэк отдаёт по сумме).
+ * Привязывает человек сам — предложение только выбрано в списке (ответ владельца 05.12).
+ */
+export function suggestDebtPayment(debtName: string, options: DebtPaymentOption[]): DebtPaymentOption | null {
+    const debt = new Set(stems(debtName));
+    return options.find(o => stems(o.name).some(s => debt.has(s))) ?? null;
+}
+
+/** Ставка из поля: пусто — не задана (null); 0–99,99, до двух знаков, как в базе — число; иное — undefined. */
+export function rateValue(raw: string): number | null | undefined {
+    const t = raw.trim().replace(',', '.');
+    if (!t) return null;
+    return /^\d{1,2}(\.\d{1,2})?$/.test(t) ? Number(t) : undefined;
+}
+
+/** Что будет с долгом при этих бронь и ставке. */
+export function debtPaymentHint(ruleId: string, rate: number | null | undefined): string {
+    if (!ruleId) return 'Привяжи бронь, которой гасишь долг, и ставку — долг будет таять на тело платежей.';
+    if (rate == null) return 'Без ставки долг стоит, пока не переоценишь.';
+    return 'Долг тает на тело каждого платежа — около. Число банка — через «Переоценить».';
+}
+
 /** Лист с чтениями: вещь и история перечитываются после каждой записи. */
 /** Экран перечитывается сам — по событию удачной записи (api/client, CHANGED). */
 export default function CapitalItemSheet({ mode, onClose }: { mode: ItemSheetMode; onClose: () => void }) {
     const [current, setCurrent] = useState(mode);
     const [history, setHistory] = useState<CapitalRevaluation[]>([]);
+    const [options, setOptions] = useState<DebtPaymentOption[] | undefined>();
     const id = mode.type === 'view' ? mode.item.id : null;
+    const debt = mode.type === 'view' && mode.item.kind === 'LIABILITY';
 
     const reload = useCallback(() => {
         if (!id) return;
@@ -56,19 +86,24 @@ export default function CapitalItemSheet({ mode, onClose }: { mode: ItemSheetMod
         fetchCapitalHistory(id).then(setHistory).catch(() => {});
     }, [id]);
     useEffect(reload, [reload]);
+    useEffect(() => {
+        if (debt) fetchDebtPaymentOptions().then(setOptions).catch(() => {});
+    }, [debt]);
 
     const title = current.type === 'view' ? current.item.name : 'Имущество или долг';
     return (
         <FormSheet label={title} onClose={onClose}>
-            <CapitalItemForm mode={current} history={history} onDone={onClose}
+            <CapitalItemForm mode={current} history={history} paymentOptions={options} onDone={onClose}
                 onChanged={reload} />
         </FormSheet>
     );
 }
 
-export function CapitalItemForm({ mode, history, onChanged, onDone }: {
+export function CapitalItemForm({ mode, history, paymentOptions, onChanged, onDone }: {
     mode: ItemSheetMode;
     history: CapitalRevaluation[];
+    /** Брони, которыми можно гасить долг; пока не пришли — блока «Чем гасишь» нет. */
+    paymentOptions?: DebtPaymentOption[];
     /** Запись прошла — перечитать вещь, историю и экран. */
     onChanged: () => void;
     /** Закрыть лист: создано, продано, удалено. Экран перечитается сам (CHANGED), удалённую вещь не читаем. */
@@ -142,7 +177,8 @@ export function CapitalItemForm({ mode, history, onChanged, onDone }: {
                 <span className="flex min-w-[150px] flex-1 flex-col">
                     <span className="text-[20px] font-semibold leading-6">{item.name}</span>
                     <span className="text-sf-label text-sf-muted">
-                        {[w.kind, item.lastValuedAt && `оценка ${fmtDayYear(item.lastValuedAt, today())}`].filter(Boolean).join(' · ')}
+                        {[w.kind, item.lastValuedAt && `оценка ${fmtDayYear(item.lastValuedAt, today())}`,
+                            item.paymentRuleId && item.rate != null && 'дальше — по платежам'].filter(Boolean).join(' · ')}
                     </span>
                 </span>
                 <Money value={fmtNum(item.currentValue)} size="m" className="ml-auto" />
@@ -186,6 +222,11 @@ export function CapitalItemForm({ mode, history, onChanged, onDone }: {
                         </li>
                     ))}
             </ul>
+
+            {item.kind === 'LIABILITY' && !item.isArchived && paymentOptions && (
+                <DebtPayment key={`${item.paymentRuleId}-${item.rate}`} item={item} options={paymentOptions} busy={busy}
+                    onSave={dto => void run(() => setDebtPayment(item.id, dto), onChanged)} />
+            )}
 
             <ul>
                 <li className="flex min-h-[52px] items-center justify-between border-b border-sf-rule text-sf-body">
@@ -231,6 +272,51 @@ export function CapitalItemForm({ mode, history, onChanged, onDone }: {
                 <Button variant="soft" className="flex-1 px-3" onClick={() => toggle('delete')}>Удалить насовсем</Button>
             </div>
         </div>
+    );
+}
+
+/**
+ * «Чем гасишь» (V45; разбор s6-mortgage-capital, вариант В): бронь с повтором и ставка. Не привязан — Selfin выбирает
+ * в списке бронь с похожим именем и говорит об этом; сохраняет человек.
+ */
+function DebtPayment({ item, options, busy, onSave }: {
+    item: CapitalItem; options: DebtPaymentOption[]; busy: boolean;
+    onSave: (dto: { ruleId: string | null; rate: number | null }) => void;
+}) {
+    const suggested = item.paymentRuleId ? null : suggestDebtPayment(item.name, options);
+    const [ruleId, setRuleId] = useState(item.paymentRuleId ?? suggested?.ruleId ?? '');
+    const [raw, setRaw] = useState(item.rate != null ? String(item.rate).replace('.', ',') : '');
+    const rate = rateValue(raw);
+    const gone = item.paymentRuleId && !options.some(o => o.ruleId === item.paymentRuleId);
+    const unchanged = ruleId === (item.paymentRuleId ?? '') && rate === item.rate;
+    return (
+        <form className="flex flex-col gap-3" onSubmit={e => {
+            e.preventDefault();
+            if (rate !== undefined) onSave({ ruleId: ruleId || null, rate });
+        }}>
+            <h3 className="text-sf-body font-semibold">Чем гасишь</h3>
+            {suggested && ruleId === suggested.ruleId && (
+                <span className="text-sf-label text-sf-muted">
+                    {`Похоже, долг гасит «${suggested.name}», ${fmtAmount(suggested.amount)} — проверь и сохрани.`}
+                </span>
+            )}
+            <div className="flex gap-2.5">
+                <Labeled label="Бронь с повтором">
+                    <select value={ruleId} onChange={e => setRuleId(e.target.value)}
+                        className="h-sf-tile min-w-0 rounded-sf-field bg-sf-plate px-3 font-sf text-sf-body text-sf-ink outline-none focus:shadow-[inset_0_0_0_2px_var(--sf-accent)]">
+                        <option value="">Не привязан</option>
+                        {gone && <option value={item.paymentRuleId!}>Бронь, которой нет в плане</option>}
+                        {options.map(o => <option key={o.ruleId} value={o.ruleId}>{`${o.name} · ${fmtAmount(o.amount)}`}</option>)}
+                    </select>
+                </Labeled>
+                <Labeled label="Ставка, % годовых">
+                    <Field inputMode="decimal" value={raw} onChange={e => setRaw(e.target.value)} placeholder="например, 6"
+                        suffix="%" invalid={rate === undefined} />
+                </Labeled>
+            </div>
+            <span className="text-sf-label text-sf-muted">{debtPaymentHint(ruleId, rate)}</span>
+            <Button type="submit" disabled={busy || rate === undefined || unchanged}>Сохранить</Button>
+        </form>
     );
 }
 

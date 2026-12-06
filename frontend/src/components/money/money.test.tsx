@@ -5,7 +5,9 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import MoneyView from './MoneyView';
-import { CapitalItemForm, deleteRevisionAsk, revisionUpdate } from './CapitalItemSheet';
+import {
+    CapitalItemForm, debtPaymentHint, deleteRevisionAsk, rateValue, revisionUpdate, suggestDebtPayment,
+} from './CapitalItemSheet';
 import type { Account, CapitalItem, CapitalSummary, CapitalTrajectory, TargetFund } from '../../types/api';
 
 const acc = (over: Partial<Account>): Account => ({
@@ -15,7 +17,7 @@ const acc = (over: Partial<Account>): Account => ({
 });
 const item = (name: string, kind: 'ASSET' | 'LIABILITY', currentValue: number, isArchived = false): CapitalItem => ({
     id: name, kind, name, description: null, createdAt: '2026-05-12T00:00:00Z', currentValue,
-    lastValuedAt: '2026-10-01', isArchived,
+    lastValuedAt: '2026-10-01', isArchived, rate: null, paymentRuleId: null,
 });
 
 const main = acc({ name: 'Основная карта', isDefault: true, balance: 48800, balanceDate: '2026-11-12' });
@@ -191,6 +193,50 @@ describe('лист вещи и долга (п. 15, S4-P1)', () => {
         expect(html).toContain('Имущество или долг');
         expect(html).toMatch(/checked="" value="ASSET"/);
         expect(html).toContain('value="LIABILITY"');
+    });
+});
+
+describe('долг: «Чем гасишь» (V45, ответы владельца 05.12)', () => {
+    const mortgage = { ruleId: 'm', name: 'Ипотека', amount: 23598 };
+    const phone = { ruleId: 'p', name: 'Связь', amount: 600 };
+    const sheet = (i: CapitalItem, options = [phone, mortgage]) => renderToStaticMarkup(
+        <CapitalItemForm mode={{ type: 'view', item: i }} history={[]} paymentOptions={options} onChanged={noop} onDone={noop} />,
+    ).replace(/ /g, ' ');
+
+    it('Selfin предлагает бронь по основе слова, а не по совпадению строки', () => {
+        expect(suggestDebtPayment('Остаток ипотеки', [phone, mortgage])).toBe(mortgage);
+        expect(suggestDebtPayment('Кредит на машину', [phone, mortgage])).toBeNull();
+    });
+
+    it('не привязан: предложение выбрано в списке и сказано словами; сохраняет человек', () => {
+        const html = sheet(item('Остаток ипотеки', 'LIABILITY', 5200000));
+        expect(html).toContain('Чем гасишь');
+        expect(html).toContain('Похоже, долг гасит «Ипотека», 23 598 ₽ — проверь и сохрани.');
+        expect(html).toMatch(/<option value="m" selected="">Ипотека · 23 598 ₽<\/option>/);
+        expect(html).toContain('Без ставки долг стоит, пока не переоценишь.');
+    });
+
+    it('привязан со ставкой: предложения нет, в шапке — «дальше — по платежам»', () => {
+        const html = sheet({ ...item('Остаток ипотеки', 'LIABILITY', 5190000), paymentRuleId: 'm', rate: 3.5 });
+        expect(html).not.toContain('Похоже');
+        expect(html).toContain('value="3,5"');
+        expect(html).toContain('дальше — по платежам');
+        expect(html).toContain('Долг тает на тело каждого платежа — около.');
+    });
+
+    it('у имущества и погашенного долга блока нет', () => {
+        expect(sheet(item('Квартира', 'ASSET', 9000000))).not.toContain('Чем гасишь');
+        expect(sheet(item('Остаток ипотеки', 'LIABILITY', 0, true))).not.toContain('Чем гасишь');
+    });
+
+    it('ставка: пусто — не задана, запятая — дробь, 100 и буквы — нельзя', () => {
+        expect(rateValue('')).toBeNull();
+        expect(rateValue('3,5')).toBe(3.5);
+        expect(rateValue('0')).toBe(0);
+        expect(rateValue('100')).toBeUndefined();
+        expect(rateValue('шесть')).toBeUndefined();
+        expect(rateValue('6,125')).toBeUndefined(); // в базе два знака — третий исчез бы молча
+        expect(debtPaymentHint('', 6)).toContain('Привяжи бронь');
     });
 });
 

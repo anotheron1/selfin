@@ -47,6 +47,19 @@ public class CapitalController {
         return service.update(id, dto);
     }
 
+    /** Чем гасится долг: бронь с повтором и ставка (V45). */
+    @WritesData
+    @PutMapping("/items/{id}/payment")
+    public CapitalItemDto setPayment(@PathVariable UUID id, @Valid @RequestBody DebtPaymentDto dto) {
+        return service.setPayment(id, dto);
+    }
+
+    /** Брони с повтором, которыми можно гасить долг. */
+    @GetMapping("/payment-options")
+    public List<DebtPaymentOptionDto> paymentOptions() {
+        return service.paymentOptions();
+    }
+
     @WritesData
     @DeleteMapping("/items/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)

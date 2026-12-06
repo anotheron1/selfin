@@ -63,7 +63,8 @@ class CapitalServiceLiquidTest {
         AccountBalanceService accountBalanceService =
                 new AccountBalanceService(accountRepo, checkpointRepo, eventRepo, fundTxRepo, org.mockito.Mockito.mock(ru.selfin.backend.repository.FundAccountLinkRepository.class));
         service = new CapitalService(itemRepo, revRepo, checkpointRepo,
-                accountBalanceService, Clock.systemDefaultZone());
+                accountBalanceService, Clock.systemDefaultZone(), eventRepo,
+                org.mockito.Mockito.mock(ru.selfin.backend.repository.RecurringRuleRepository.class));
     }
 
     private static BalanceCheckpoint checkpoint(Account account, LocalDate date, String amount) {

@@ -255,7 +255,7 @@ describe('«Деньги»: «+» в группе и «Не та же ли эт�
     const cash = acc({ id: 'cash', name: 'Наличные', kind: 'CASH', trackBalance: false });
     const deposit = acc({ id: 'd', name: 'Вклад', kind: 'DEPOSIT', balance: 1, balanceDate: '2026-11-01' });
     const debt: CapitalItem = { id: 'i', kind: 'LIABILITY', name: 'Кредитка Т-Банка', description: null, createdAt: '',
-        currentValue: 15000, lastValuedAt: '2026-09-01', isArchived: false };
+        currentValue: 15000, lastValuedAt: '2026-09-01', isArchived: false, rate: null, paymentRuleId: null };
     const view = (creditCheck?: { accountId: string; item: CapitalItem }) => clean(renderToStaticMarkup(
         <MoneyView summary={summary([debt])} accounts={[main, credit, cash, deposit]} funds={[]} points={[]} today="2026-11-22"
             onUpdate={noop} onAddCard={noop} onAccount={noop} onItem={noop} onAddItem={noop}
