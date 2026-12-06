@@ -115,7 +115,6 @@ export function amountLimit(itemAmount: number | null, free: number): { limit: n
 }
 
 const day = fmtDayShort;
-/** Точка в конце одна: «26 дек.» уже с точкой. */
 /** Точка в конце фразы — одна, даже если фраза кончается датой «10 янв.». */
 export const stop = (s: string): string => s.replace(/\.?$/, '.');
 
