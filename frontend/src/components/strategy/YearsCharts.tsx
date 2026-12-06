@@ -41,7 +41,7 @@ export function CapitalChart({ now, months, current, fan, tried, triedName, thre
     onMonth: (p: Point) => void;
 }) {
     const all = [now, ...months];
-    // Разброс капитала — разброс остатка: прогноз обычных трат двигает только деньги на картах.
+    // Разброс капитала — разброс остатка: будущий капитал идёт за остатком на картах (#277).
     // У текущего месяца разброс нулевой — полоса начинается точкой.
     const spread = (p: Point) => (fan && p.balanceLow != null && p.balanceHigh != null
         ? [p.capital - (p.balance - p.balanceLow), p.capital + (p.balanceHigh - p.balance)] as const : null);

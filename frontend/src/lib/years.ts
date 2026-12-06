@@ -143,7 +143,8 @@ export function hasForecast(points: Point[]): boolean {
 
 /**
  * «Только план, без обычных трат»: остаток — по планам (`balanceConfirmed`), разброса нет, прогноз уходит из разбивки
- * и из «уйдёт». Капитал — как пришёл: бэк считает его без прогноза.
+ * и из «уйдёт». Будущий капитал бэк ведёт за остатком с прогнозом (#277) — без прогноза он выше на ту же разницу;
+ * текущий — с «Денег», как пришёл.
  */
 export function planOnly(p: Point): Point {
     if (p.balanceConfirmed == null) return p;   // прошлый месяц: плана у него нет
@@ -151,6 +152,7 @@ export function planOnly(p: Point): Point {
     const predicted = items.filter(i => i.isPredicted).reduce((s, i) => s + i.amount, 0);
     return {
         ...p,
+        capital: p.phase === 'FUTURE' ? p.capital + p.balanceConfirmed - p.balance : p.capital,
         balance: p.balanceConfirmed,
         balanceLow: null,
         balanceHigh: null,

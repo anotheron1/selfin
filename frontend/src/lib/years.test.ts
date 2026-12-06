@@ -181,7 +181,14 @@ describe('«Только план, без обычных трат» (п. 22)', (
         expect(p.balanceHigh).toBeNull();
         expect(p.expense).toBe(49_000);
         expect(p.breakdown!.expenseItems.map(i => i.category)).toEqual(['Аренда', 'Страховка']);
-        expect(p.capital).toBe(mar.capital);
+        // Будущий капитал бэка идёт за остатком с прогнозом (#277): без прогноза — выше на столько же.
+        expect(p.capital).toBe(mar.capital + 24_000);
+        expect(p.liabilities).toBe(mar.liabilities);
+    });
+
+    it('капитал текущего месяца — с «Денег», без прогноза не меняется', () => {
+        const now = point('2026-11', 'CURRENT', 40_000, { balanceConfirmed: 45_000 });
+        expect(planOnly(now).capital).toBe(now.capital);
     });
 
     it('прошлый месяц не трогается', () => {
