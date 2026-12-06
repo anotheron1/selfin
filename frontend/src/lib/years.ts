@@ -242,10 +242,14 @@ export function triedEntries(
     for (const t of draft.enabled) {
         const item = t.ref && items.find(i => i.id === t.ref!.id);
         if (!item || !t.date || item.status !== 'OPEN' || item.convertedTo) continue;
-        const body: RecomputeBody = { kind: item.kind, amount: t.amount, targetDate: when(t.date) };
+        // Способ из «Решить» (срез 6, п. 13): «Частями» — кредит, «Копить» — копилка, «Разом» — трата, какой бы ни была
+        // хотелка; черновик без способа — по виду хотелки.
+        const kind: WishlistKind = t.creditRate != null ? 'CREDIT' : (t.stretchMonths ?? 0) >= 1 ? 'SAVINGS'
+            : item.kind === 'CREDIT' ? 'CREDIT' : 'WISHLIST';
+        const body: RecomputeBody = { kind, amount: t.amount, targetDate: when(t.date) };
         const rate = t.creditRate ?? item.rate, term = t.creditTermMonths ?? item.termMonths;
-        if (item.kind === 'CREDIT' && rate != null) body.rate = rate;
-        if (item.kind === 'CREDIT' && term != null) body.termMonths = term;
+        if (kind === 'CREDIT' && rate != null) body.rate = rate;
+        if (kind === 'CREDIT' && term != null) body.termMonths = term;
         out.push({ name: item.name, body });
     }
     for (const t of draft.adhoc) {

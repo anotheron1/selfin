@@ -17,10 +17,4 @@ describe('остаток по месяцам называется «остато
         expect(src).toContain('>На картах на конец<');
         expect(src).not.toMatch(/Баланс/);
     });
-
-    it('подсказка графика «Что с капиталом»', () => {
-        const src = read('../wishlist/WishlistImpactChart.tsx');
-        expect(src).toContain('Остаток: {fmtRub(row.account)}');
-        expect(src).not.toContain('Счёт:');
-    });
 });

@@ -7,7 +7,6 @@ import type {
     FactPreview,
     SearchResult,
     Priority,
-    FundWishlistParams,
     Account,
     AccountCreateDto,
     AccountUpdateDto,
@@ -393,16 +392,6 @@ export const recomputeWishlistItem = (body: {
     kind: WishlistKind; amount: number; targetDate: string; rate?: number; termMonths?: number;
 }) => post<RecomputeResponse>('/wishlist/simulation/recompute', body);
 
-export const convertWishlistItem = (itemId: string, body: {
-    sourceKind: WishlistKind; target: 'PLAN_EVENT' | 'FUND' | 'FUND_WITH_CREDIT';
-    /** ANO-104: только для FUND_WITH_CREDIT — у остальных целей сервер отвечает 400. */
-    createRecurringPayments?: boolean;
-    /** ANO-16 §8: дата цели создаваемой копилки (фиксация растянутой примерки). */
-    fundTargetDate?: string;
-    /** ANO-138: срок создаваемого плана; без него бэкенд отвечает 400, а не молчит. */
-    planDate?: string;
-}) => post<ConvertResponse>(`/wishlist/items/${itemId}/convert`, body);
-
 /**
  * ANO-34 §1: «Зафиксировать» из окна примерки — переносит подкрученные параметры
  * в реальный план и ставит FIXED одной транзакцией.
@@ -418,6 +407,8 @@ export const fixSandboxItem = (itemId: string, body: {
     stretchMonths?: number;
     creditRate?: number | null;
     creditTermMonths?: number | null;
+    /** Способ «Решить» (срез 6, п. 4): разом — трата на дату, копить — цель с взносами, частями — график бронью. */
+    method: 'ONCE' | 'SAVE' | 'PARTS';
 }) => post<ConvertResponse>(`/wishlist/items/${itemId}/fix`, body);
 
 /**
@@ -439,9 +430,6 @@ export const setFundWishlistStatus = (id: string, status: WishlistStatus, delete
  */
 export const setEventWishlistParams = (id: string, body: EventWishlistParams) =>
     patch<void>(`/events/${id}/wishlist-params`, body);
-
-export const setFundWishlistParams = (id: string, body: FundWishlistParams) =>
-    patch<void>(`/funds/${id}/wishlist-params`, body);
 
 export const updateWishlistSettings = (body: WishlistThresholds) =>
     put<WishlistThresholds>('/settings/wishlist', body);

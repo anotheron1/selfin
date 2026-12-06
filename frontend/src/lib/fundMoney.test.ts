@@ -86,20 +86,20 @@ describe('«Цели» спрашивают, что с деньгами (ANO-198
     });
 });
 
-describe('«Что с капиталом» спрашивает, что с деньгами (ANO-198, сторож по исходнику)', () => {
-    const BLOCK = '../components/sandbox/CapitalWhatIf.tsx';
+describe('«Примерить покупку» спрашивает, что с деньгами (ANO-198, сторож по исходнику)', () => {
+    const BLOCK = '../pages/Wishlist.tsx';
     const DIALOG = '../components/wishlist/DeleteWishlistDialog.tsx';
 
     it('ответ уходит каждой удаляемой копилке; 409 копилки без ответа — вопрос', () => {
-        const body = handlerBody(BLOCK, 'handleDeleteConfirm');
+        const body = handlerBody(BLOCK, 'confirmRemove');
         expect(body).toMatch(/\(alsoArtifact: boolean, money\?: FundMoney\)/);
         expect(body).toMatch(/deleteFund\(id, money\)/);
-        expect(body).toMatch(/if \(!money && asksWhereMoney\(failure\)\) \{\s*setDeleteAsksMoney\(true\);\s*return;\s*\}/);
+        expect(body).toMatch(/if \(!money && asksWhereMoney\(failure\)\) \{ setRemoveAsksMoney\(true\); return; \}/);
     });
 
     it('вопрос сбрасывается при каждом открытии и доходит до диалога', () => {
-        expect(handlerBody(BLOCK, 'openDelete')).toMatch(/setDeleteAsksMoney\(false\)/);
-        expect(read(BLOCK)).toMatch(/asksMoney=\{deleteAsksMoney\}/);
+        expect(handlerBody(BLOCK, 'openRemove')).toMatch(/setRemoveAsksMoney\(false\)/);
+        expect(read(BLOCK)).toMatch(/asksMoney=\{removeAsksMoney\}/);
     });
 
     it('диалог показывает вопрос и повторяет удаление с ответом и той же галочкой', () => {

@@ -87,10 +87,11 @@ const PLACES: Record<string, () => void> = {
         expect(why(fresh())).toContain('НЗ не задан');
         expect(src('../components/pocket/NzSheet.tsx')).toContain('{NZ_MEANING}');
     },
-    // НЗ на примерке говорит сам экран: подпись графика и метка риска (срез 6 — справка ушла вместе с карточкой «Свободно» на «Целях»).
+    // НЗ по месяцам говорит «На годы вперёд»: фраза о самом низком остатке и лист месяца, ниже НЗ — песком (срез 6, П15,
+    // П16: «Что с капиталом» ушло с примерки).
     'НЗ 2': () => {
-        expect(src('../components/wishlist/wishlistUtils.ts')).toContain('Жёлтым — месяцы, где остаток ниже НЗ');
-        expect(src('../components/wishlist/WishlistRiskBadge.tsx')).toContain('Впритык: в каком-то месяце остаток ниже НЗ');
+        expect(src('../lib/years.ts')).toContain("low.balance < nz ? ': ниже НЗ.'");
+        expect(src('../lib/years.ts')).toContain('ниже НЗ — ${fmtNum(round(nz))}.');
     },
     'Когда денег не хватает 1': () => {
         const gap = buildGapMode(short(-5_000))!;

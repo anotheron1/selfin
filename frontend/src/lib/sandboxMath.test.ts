@@ -1,24 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import {
-    monthlyFor, monthsFor, refKey, sameRef, realizationScope, defaultTryOn, tryOnDate, movedTryOnNote,
+    refKey, sameRef, realizationScope, defaultTryOn, tryOnDate,
 } from './sandboxMath';
 import type { SandboxItem } from '../types/api';
-
-describe('sandboxMath: ползунок взнос ↔ месяцы', () => {
-    it('monthlyFor делит сумму на месяцы, ≤1 → вся сумма', () => {
-        expect(monthlyFor(80000, 5)).toBe(16000);
-        expect(monthlyFor(8500, 1)).toBe(8500);
-        expect(monthlyFor(8500, 0)).toBe(8500);
-        expect(monthlyFor(100, 3)).toBe(33.33);
-    });
-
-    it('monthsFor обратно к monthlyFor, минимум 1', () => {
-        expect(monthsFor(80000, 16000)).toBe(5);
-        expect(monthsFor(8500, 8500)).toBe(1);
-        expect(monthsFor(8500, 0)).toBe(1);
-    });
-});
 
 describe('sandboxMath: refs', () => {
     it('refKey и sameRef', () => {
@@ -90,28 +75,21 @@ describe('примерка с прошедшей датой (ANO-236)', () => {
         expect(tryOnDate('2027-09-06', today)).toBe('2027-09-06');
     });
 
-    it('пометка — о дате, а не о человеке; у будущей даты её нет', () => {
-        expect(movedTryOnNote('2026-09-01', today)).toBe('Дата прошла — примеряю на 1 ноября');
-        expect(movedTryOnNote('2026-10-27', today)).toBe('Дата сегодня — примеряю на 1 ноября');
-        expect(movedTryOnNote('2026-10-28', today)).toBeNull();
-    });
-
-    it('страница шлёт подставленную дату только у хотелок; строка показывает пометку и не фиксирует молча (сторож)', () => {
+    it('страница шлёт подставленную дату только у хотелок; «Решить» не записывает подставленную молча (сторож)', () => {
         const page = readFileSync(new URL('../pages/Wishlist.tsx', import.meta.url), 'utf8');
-        expect(page).toMatch(/state\.enabled\.filter\(t => t\.date\)\.map\(t => \(\{ \.\.\.t, date: tryOnDate\(t\.date, today\) \}\)\)/);
+        expect(page).toMatch(/draft\.enabled\.filter\(t => t\.date\)\.map\(t => \(\{ \.\.\.t, date: tryOnDate\(t\.date, today\) \}\)\)/);
         expect(page).toMatch(/const today = serverTodayIso\(new Date\(\)\);/);
         expect(page).toMatch(/today=\{today\}/);
-        const row = readFileSync(new URL('../components/sandbox/SandboxItemRow.tsx', import.meta.url), 'utf8');
-        expect(row).toMatch(/const moved = date \? movedTryOnNote\(date, today\) : null;/);
-        expect(row).toMatch(/\{moved && enabled && !locked && \(/);
-        expect(row).toMatch(/disabled=\{needsDate \|\| moved != null\}/);
+        // «Решить» не берёт прошедшую дату: «Когда» пусто, «В план» ждёт новую — план получает то, что выбрали (ANO-236).
+        const decide = readFileSync(new URL('../components/tryon/DecideSheet.tsx', import.meta.url), 'utf8');
+        expect(decide).toMatch(/return d && d > today \? d : '';/);
     });
 
     it('срок «до реализации» — из тех же подставленных дат, что уходят в запрос (ревью Codex на #211)', () => {
         // По исходным датам срок с прошедшей хотелкой уходил в прошлое, а с ещё одной на 15.11 кончался раньше
         // 1 декабря — и подставленный отток в расчёт не попадал.
         const page = readFileSync(new URL('../pages/Wishlist.tsx', import.meta.url), 'utf8');
-        expect(page).toMatch(/\.\.\.state\.enabled\.map\(t => \(t\.date \? tryOnDate\(t\.date, today\) : t\.date\)\)/);
+        expect(page).toMatch(/\.\.\.draft\.enabled\.map\(t => \(t\.date \? tryOnDate\(t\.date, today\) : t\.date\)\)/);
         expect(realizationScope(['2026-09-01', '2026-11-15'].map(d => tryOnDate(d, '2026-11-08')))).toBe('DATE:2026-12-01');
     });
 });

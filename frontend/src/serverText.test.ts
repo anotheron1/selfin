@@ -70,27 +70,29 @@ describe('места ANO-245 говорят словами экрана', () => 
         expect(card).toContain('failure: (e: unknown) => string = writeFailure');
     });
 
-    it('НЗ, обновление остатков и пороги «Хотелок» — writeFailure', () => {
+    it('НЗ, обновление остатков и «Капитал не ниже» — writeFailure', () => {
         expect(read('components/pocket/NzSheet.tsx')).toMatch(/setError\(writeFailure\(err\)\)/);
         expect(read('components/money/UpdateBalancesSheet.tsx')).toMatch(/setError\(writeFailure\(err\)\)/);
-        expect(read('components/wishlist/WishlistThresholdsHeader.tsx')).toMatch(/setSaveError\(writeFailure\(e\)\)/);
+        expect(read('pages/Strategy.tsx')).toMatch(/\.catch\(e => setError\(writeFailure\(e\)\)\)/);
     });
 
-    it('новая хотелка: форма с границами сервера — ставка 0,01–99,99, срок 1–360; отказ — writeFailure', () => {
-        // Кнопка вне формы не запускала проверку браузера: ставка 0 и срок 500 уходили на сервер.
-        const src = read('components/wishlist/AddWishlistDialog.tsx');
-        expect(src).toMatch(/<form onSubmit=\{handleSubmit\}/);
-        expect(src).toMatch(/min="0\.01"\s+max="99\.99"/);
-        expect(src).toMatch(/min="1"\s+max="360"/);
+    it('новая хотелка: форма, срок — с завтра; ставка и срок «Частями» — в «Решить» в границах бэка; отказ — writeFailure', () => {
+        // Кнопка вне формы не запускала проверку браузера. С среза 6 ставка и срок кредита — в «Решить» (П25).
+        const src = read('components/tryon/NewWishSheet.tsx');
+        expect(src).toMatch(/<form onSubmit=\{save\}/);
+        expect(src).toMatch(/min=\{tomorrow\}/);
         expect(src).toMatch(/<Button type="submit"/);
-        expect(src).toMatch(/setError\(writeFailure\(e\)\)/);
+        expect(src).toMatch(/setError\(writeFailure\(err\)\)/);
+        const decide = read('components/tryon/DecideSheet.tsx');
+        expect(decide).toMatch(/rate >= 0 && rate <= 99\.99/);
+        expect(decide).toMatch(/max=\{360\}/);
     });
 
     it('«Хотелки»: заметка без текста сервера, отказ записи — словами, загрузка — «Не удалось загрузить»', () => {
         const src = read('pages/Wishlist.tsx');
         expect(src).toMatch(/setNotice\('Примерка сброшена — попробуйте ещё раз'\)/);
-        expect(src).toMatch(/const failed = \(e: unknown\) => setError\(writeFailure\(e\)\);/);
-        expect(src.match(/setError\(LOAD_FAILED\)/g)).toHaveLength(2);
+        expect(src).toMatch(/\.catch\(e => setError\(writeFailure\(e\)\)\)/);
+        expect(src.match(/setError\(LOAD_FAILED\)/g)).toHaveLength(3);
         expect(src).not.toMatch(/Ошибка примерки/);
     });
 
