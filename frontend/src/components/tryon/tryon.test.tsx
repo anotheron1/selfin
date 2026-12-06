@@ -35,6 +35,17 @@ describe('график по дням (пп. 10, 13)', () => {
         expect(html).toContain('stroke-dasharray="4 4"');
         expect(html).not.toMatch(/#ef4444|danger/);
     });
+
+    it('метки одного дня — одной подписью под графиком, не текстом поверх друг друга (стенд, 390)', () => {
+        const html = renderToStaticMarkup(<TryOnChart dates={['2026-11-20', '2026-11-21', '2026-11-22']} base={null}
+            fit={[10, 5, 0]} label="Остаток" marks={[{ date: '2026-11-21', name: 'Рюкзак' }, { date: '2026-11-21', name: 'Велокресло' },
+                { date: '2026-11-22', name: 'Ноутбук' }]} />);
+        expect(html.replace(/ /g, ' ')).toContain('Рюкзак и ещё 1 · 21 нояб.');
+        expect(html.replace(/ /g, ' ')).toContain('Ноутбук · 22 нояб.');
+        expect(html).not.toContain('Велокресло');
+        expect(html).not.toMatch(/<text[^>]*>[^<]*Рюкзак/);
+        expect(html.match(/stroke-dasharray="2 3"/g)).toHaveLength(2);
+    });
 });
 
 describe('скорость «Решить» и примерки (ANO-111, сторож по исходнику)', () => {
@@ -61,5 +72,19 @@ describe('скорость «Решить» и примерки (ANO-111, сто
         expect(decide).toMatch(/const canFix = amount > 0 && \(way === 'SAVE' \? months >= 1 && months <= 60 : !!date\)/);
         expect(decide).toMatch(/disabled=\{!canFix \|\| busy\}/);
         expect(read('../../pages/Wishlist.tsx')).not.toMatch(/convertWishlistItem|setEventWishlistParams/);
+    });
+});
+
+describe('строки «Решить» после даты (стенд: «первый платёж — 10 янв..»)', () => {
+    it('дата с точкой сокращения в конце фразы — без второй точки', () => {
+        const decide = read('./DecideSheet.tsx');
+        expect(decide).not.toMatch(/\$\{fmtDayShort\([^)]*\)\}\./);
+        expect(decide).not.toMatch(/\$\{saveText\([^)]*\)\}\./);
+    });
+});
+
+describe('1440 (Т32): «Примерить покупку» — две колонки на всю ширину', () => {
+    it('узкой колонки max-w-2xl у «Примерить покупку» нет — как у «Целей» и «На годы вперёд»', () => {
+        expect(read('../../App.tsx')).toMatch(/\[[^\]]*'\/wishlist'[^\]]*\]\.includes\(path\) \? undefined : 'max-w-2xl mx-auto'/);
     });
 });

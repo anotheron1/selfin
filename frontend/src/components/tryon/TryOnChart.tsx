@@ -26,6 +26,12 @@ export default function TryOnChart({ dates, base, fit, marks = [], onDay, label 
     const domain = computeDomain([...fit, ...(base ?? [])]);
     const { x, y } = makeScales(n, domain, W, PAD_X, TOP, FLOOR);
     const y0 = y(0);
+    // Метки одного дня — одной подписью: в один день две покупки, подписи в графике налезали друг на друга.
+    const days = [...new Set(marks.map(m => m.date))].filter(d => dates.includes(d)).sort();
+    const tags = days.map(d => {
+        const names = marks.filter(m => m.date === d).map(m => m.name);
+        return { date: d, text: `${names[0]}${names.length > 1 ? ` и ещё ${names.length - 1}` : ''} · ${fmtDayShort(d)}` };
+    });
     const pick = (e: React.MouseEvent<SVGSVGElement>) => {
         if (!onDay) return;
         const r = e.currentTarget.getBoundingClientRect();
@@ -39,21 +45,20 @@ export default function TryOnChart({ dates, base, fit, marks = [], onDay, label 
                 {domain.min < 0 && <rect x={PAD_X} y={y0} width={W - 2 * PAD_X} height={y(domain.min) - y0} fill="var(--sf-kind-ozh-bg)" />}
                 <line x1={PAD_X} x2={W - PAD_X} y1={y0} y2={y0} stroke="var(--sf-kind-ozh)" strokeDasharray="3 4" strokeWidth={1} />
                 {domain.min < 0 && <text x={W - PAD_X} y={y0 - 4} textAnchor="end" fontSize={11} fill="var(--sf-kind-ozh)">0 ₽</text>}
-                {marks.map(m => {
-                    const i = dates.indexOf(m.date);
-                    if (i < 0) return null;
-                    return (
-                        <g key={`${m.name}${m.date}`}>
-                            <line x1={x(i)} x2={x(i)} y1={TOP - 6} y2={FLOOR} stroke="var(--sf-kind-hot)" strokeDasharray="2 3" strokeWidth={1} />
-                            <text x={Math.min(x(i) + 4, W - 120)} y={TOP} fontSize={11} fill="var(--sf-kind-hot)">{m.name} {fmtDayShort(m.date)}</text>
-                        </g>
-                    );
+                {days.map(d => {
+                    const i = dates.indexOf(d);
+                    return <line key={d} x1={x(i)} x2={x(i)} y1={TOP - 6} y2={FLOOR} stroke="var(--sf-kind-hot)" strokeDasharray="2 3" strokeWidth={1} />;
                 })}
                 {base && <polyline points={buildLinePoints(base, W, PAD_X, TOP, FLOOR, domain)} fill="none" stroke="var(--sf-muted)"
                     strokeOpacity={0.6} strokeWidth={1.5} strokeDasharray="4 4" strokeLinejoin="round" />}
                 <polyline points={buildLinePoints(fit, W, PAD_X, TOP, FLOOR, domain)} fill="none" stroke="var(--sf-accent)"
                     strokeWidth={2.5} strokeLinejoin="round" />
             </svg>
+            {tags.length > 0 && (
+                <div className="flex flex-wrap gap-x-3 px-1 text-sf-caption text-sf-kind-hot">
+                    {tags.map(t => <span key={t.date}>{t.text}</span>)}
+                </div>
+            )}
             <div className="flex justify-between px-1 text-sf-caption text-sf-muted">
                 <span>{fmtDayShort(dates[0])}</span><span>{fmtDayShort(dates[n - 1])}</span>
             </div>

@@ -17,7 +17,7 @@ import DecideSheet from '../components/tryon/DecideSheet';
 import NewWishSheet from '../components/tryon/NewWishSheet';
 import DeleteWishlistDialog from '../components/wishlist/DeleteWishlistDialog';
 import DismissWishlistDialog from '../components/wishlist/DismissWishlistDialog';
-import { dismissedNotice, dismissQuestion } from '../components/wishlist/wishlistUtils';
+import { dismissedNotice, dismissQuestion, withoutMade } from '../components/wishlist/wishlistUtils';
 import { fmtDayShort, fmtNum } from '../lib/format';
 import { serverTodayIso } from '../lib/factDate';
 import { closeHint, firstTryOn, hideAllHints, loadHints, saveHints, TRYON_HINT } from '../lib/hints';
@@ -290,9 +290,10 @@ export default function Wishlist() {
 
     const changeHints = (next: HintsSettings) => { setHints(next); saveHints(next); };
 
-    const open = wishes?.filter(w => w.status === 'OPEN') ?? [];
-    const fixed = wishes?.filter(w => w.status === 'FIXED') ?? [];
-    const dismissed = wishes?.filter(w => w.status === 'DISMISSED') ?? [];
+    const rows = withoutMade(wishes ?? []);
+    const open = rows.filter(w => w.status === 'OPEN');
+    const fixed = rows.filter(w => w.status === 'FIXED');
+    const dismissed = rows.filter(w => w.status === 'DISMISSED');
     const triedNames = [
         ...draft.enabled.flatMap(t => { const s = sandboxItems.find(x => sameRef(x.ref, t.ref)); return s ? [s.name] : []; }),
         ...draft.adhoc.map(t => `а если ${fmtNum(t.amount)}`),
@@ -450,7 +451,7 @@ export default function Wishlist() {
             )}
             {adding && <NewWishSheet tomorrow={tomorrow} onCreated={changed} onClose={() => setAdding(false)} />}
             {dismiss && dismissQuestion(dismiss.item) && (
-                <DismissWishlistDialog open item={dismiss.item} question={dismissQuestion(dismiss.item)!} to={dismiss.to}
+                <DismissWishlistDialog open item={dismiss.item} question={dismissQuestion(dismiss.item, fundOf(dismiss.item)?.purchaseType)!} to={dismiss.to}
                     busy={dismissBusy} error={dismissError} onClose={closeDismiss} onConfirm={confirmDismiss} />
             )}
             {remove && (

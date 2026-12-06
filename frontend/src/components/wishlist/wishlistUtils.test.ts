@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { composeTimeline, dismissedNotice, dismissQuestion } from './wishlistUtils';
+import { composeTimeline, dismissedNotice, dismissQuestion, withoutMade } from './wishlistUtils';
 import type { MonthDelta, WishlistItem } from '../../types/api';
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
@@ -82,6 +82,13 @@ describe('«Отложить» у хотелки с созданным спра�
         });
     });
 
+    it('решённая «Частями» — про кредит и платежи, не про копилку (стенд, Т21)', () => {
+        expect(dismissQuestion(item('FIXED', { kind: 'FUND', id: 'f' }), 'CREDIT')).toEqual({
+            stays: 'Созданный кредит и его платежи останутся в расчёте.', also: 'Удалить и созданный кредит',
+        });
+        expect(dismissQuestion(item('FIXED', { kind: 'FUND', id: 'f' }), 'SAVINGS')?.also).toBe('Удалить и созданную копилку');
+    });
+
     it('без созданного вопроса нет — ни у зафиксированной без конверсии, ни у обсуждаемой', () => {
         expect(dismissQuestion(item('FIXED', null))).toBeNull();
         expect(dismissQuestion(item('OPEN', null))).toBeNull();
@@ -105,5 +112,27 @@ describe('«Вернуть в обсуждение» у решённой (ANO-23
 
     it('с созданным — вопрос, без — сразу: обработчик спрашивает и для возврата, и для «Отложить»', () => {
         expect(read(PAGE)).toMatch(/if \(dismissQuestion\(w\)\) \{ setDismissError\(null\); setDismiss\(\{ item: w, to \}\); return; \}/);
+    });
+});
+
+describe('withoutMade — цель или кредит, созданные из хотелки, не второй строкой (стенд: «Решено» с дублями)', () => {
+    const w = (id: string, to: string | null) => ({ id, convertedTo: to ? { kind: 'FUND' as const, id: to } : null });
+
+    it('строку, на которую указывает convertedTo другой, убирает; остальные — как были', () => {
+        const list = [w('wish', 'fund'), w('fund', null), w('other', null), w('event-made', null)];
+        expect(withoutMade(list).map(x => x.id)).toEqual(['wish', 'other', 'event-made']);
+    });
+
+    it('без созданного — список тот же', () => {
+        const list = [w('a', null), w('b', null)];
+        expect(withoutMade(list)).toEqual(list);
+    });
+});
+
+describe('страница строит списки без созданного (сторож по исходнику)', () => {
+    it('«Хотелки», «Решено», «Отложено» — из withoutMade', () => {
+        const page = read(PAGE);
+        expect(page).toMatch(/const rows = withoutMade\(wishes \?\? \[\]\);/);
+        for (const s of ['OPEN', 'FIXED', 'DISMISSED']) expect(page).toContain(`rows.filter(w => w.status === '${s}')`);
     });
 });

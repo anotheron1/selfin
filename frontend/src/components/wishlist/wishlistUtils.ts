@@ -38,6 +38,15 @@ export function dismissedNotice(name: string): string {
     return `Отложено: «${name}». Вернуть можно ниже — в «Отложено».`;
 }
 
+/**
+ * `/wishlist/simulation` отдаёт цель или кредит, созданные из хотелки, ещё и своей строкой. На «Примерить покупку»
+ * решение — одна строка, у хотелки (вид — из созданного, `decidedLine`); созданное живёт на «Целях».
+ */
+export function withoutMade<T extends Pick<WishlistItem, 'id' | 'convertedTo'>>(wishes: T[]): T[] {
+    const made = new Set(wishes.map(w => w.convertedTo?.id));
+    return wishes.filter(w => !made.has(w.id));
+}
+
 /** Вопрос перед «Отложить»: что останется в расчёте и как предложить удалить (ANO-210). */
 export interface DismissQuestion {
     stays: string;
@@ -50,11 +59,13 @@ export interface DismissQuestion {
  * модуля 29.05: «FIXED → DISMISSED — с подтверждением», «артефакт остаётся или удаляется по явному
  * выбору». Условие — есть созданное: вернувшаяся в обсуждение после конверсии хранит его так же.
  *
+ * @param purchaseType вид созданной цели: «Частями» создаёт кредит — вопрос про него, не про копилку
  * @returns строки диалога или `null` — созданного нет, «Отложить» пишет статус сразу
  */
-export function dismissQuestion(item: Pick<WishlistItem, 'convertedTo'>): DismissQuestion | null {
+export function dismissQuestion(item: Pick<WishlistItem, 'convertedTo'>, purchaseType?: string | null): DismissQuestion | null {
     if (!item.convertedTo) return null;
-    return item.convertedTo.kind === 'EVENT'
-        ? { stays: 'Созданный план останется в расчёте.', also: 'Удалить и созданный план' }
+    if (item.convertedTo.kind === 'EVENT') return { stays: 'Созданный план останется в расчёте.', also: 'Удалить и созданный план' };
+    return purchaseType === 'CREDIT'
+        ? { stays: 'Созданный кредит и его платежи останутся в расчёте.', also: 'Удалить и созданный кредит' }
         : { stays: 'Созданная копилка останется в расчёте.', also: 'Удалить и созданную копилку' };
 }

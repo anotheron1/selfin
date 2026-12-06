@@ -116,7 +116,8 @@ export function amountLimit(itemAmount: number | null, free: number): { limit: n
 
 const day = fmtDayShort;
 /** Точка в конце одна: «26 дек.» уже с точкой. */
-const stop = (s: string): string => s.replace(/\.?$/, '.');
+/** Точка в конце фразы — одна, даже если фраза кончается датой «10 янв.». */
+export const stop = (s: string): string => s.replace(/\.?$/, '.');
 
 /** Строка под «Сколько» — про место ползунка (п. 13). */
 export function amountText(v: DecideView, amount: number, end: string, lim: { limit: number; why: string }): string {

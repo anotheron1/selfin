@@ -10,7 +10,7 @@ import { fmtDayShort, fmtNum } from '../../lib/format';
 import { ruPlural } from '../../lib/plural';
 import { sameRef } from '../../lib/sandboxMath';
 import {
-    addDays, amountLimit, amountText, annuity, cumOn, decide, defaultWay, nextMonthDay, onceCum, saveDate, saveText, totalText,
+    addDays, amountLimit, amountText, annuity, cumOn, decide, defaultWay, nextMonthDay, onceCum, saveDate, saveText, stop, totalText,
     whenText, without, type Way,
 } from '../../lib/tryOn';
 import { writeFailure } from '../../lib/writeFailure';
@@ -229,7 +229,7 @@ export default function DecideSheet({ item, tried, params, page, request, today,
                     <p className="text-sf-label leading-[1.4] text-sf-muted">
                         {!date ? 'Выбери, когда — без даты в план не записать.'
                             : way === 'ONCE' ? whenText(v, date, amount, end, tomorrow, last)
-                                : `Первый платёж — ${fmtDayShort(firstPay!)}.`}
+                                : stop(`Первый платёж — ${fmtDayShort(firstPay!)}`)}
                     </p>
                 </div>
             )}
@@ -244,7 +244,7 @@ export default function DecideSheet({ item, tried, params, page, request, today,
                     <span className="text-sf-control">Срок</span>
                     <TermChips name="decide-months" label="Копить, месяцев" value={months} max={60} onChange={setMonths} />
                     <p className="text-sf-label leading-[1.4] text-sf-muted">
-                        {amount > 0 ? `Копить ${saveText(amount, months, today)}. В плане — цель на «Целях» с взносами.` : ''}
+                        {amount > 0 ? `${stop(`Копить ${saveText(amount, months, today)}`)} В плане — цель на «Целях» с взносами.` : ''}
                     </p>
                 </div>
             )}
@@ -283,7 +283,7 @@ export default function DecideSheet({ item, tried, params, page, request, today,
 
             <p className="text-sf-note font-medium leading-[1.4]">
                 {way === 'PARTS' && firstPay && firstPay > end && v.fits
-                    ? `«Свободно» до ${fmtDayShort(end)} не изменится: первый платёж — ${fmtDayShort(firstPay)}. Дальше каждый месяц — на ${fmtNum(pay.monthly)} меньше.`
+                    ? `«Свободно» до ${fmtDayShort(end)} не изменится: ${stop(`первый платёж — ${fmtDayShort(firstPay)}`)} Дальше каждый месяц — на ${fmtNum(pay.monthly)} меньше.`
                     : totalText(was, v, end)}
             </p>
             {way === 'PARTS' && <p className="text-sf-label text-sf-muted">В плане — {term} {ruPlural(term, ['платёж', 'платежа', 'платежей'])} бронью, как у кредита сейчас.</p>}
