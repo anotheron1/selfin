@@ -5,13 +5,13 @@ import FormSheet from '../FormSheet';
 import { AmountInput, amountValue } from '../ui/amount-input';
 import TryOnChart from './TryOnChart';
 import ZoneSlider from './ZoneSlider';
-import { fixSandboxItem, postPocketSandbox } from '../../api';
+import { fetchPocket, fixSandboxItem, postPocketSandbox } from '../../api';
 import { fmtDayShort, fmtNum } from '../../lib/format';
 import { ruPlural } from '../../lib/plural';
 import { sameRef } from '../../lib/sandboxMath';
 import {
-    addDays, amountLimit, amountText, annuity, cumOn, decide, defaultWay, nextMonthDay, onceCum, saveDate, saveText, stop, totalText,
-    whenText, without, type Way,
+    addDays, amountLimit, amountText, annuity, cumOn, decide, defaultWay, nextMonthDay, onceCum, paydayOf, saveDate, saveText, stop, totalText,
+    whenChip, whenOptions, whenText, without, type Way,
 } from '../../lib/tryOn';
 import { writeFailure } from '../../lib/writeFailure';
 import type { SandboxItem, SandboxRequest, SandboxResponse, SandboxTryOn } from '../../types/api';
@@ -96,6 +96,10 @@ export default function DecideSheet({ item, tried, params, page, request, today,
         const s = params?.stretchMonths ?? item.stretchMonthsDefault ?? 0;
         return Math.min(60, s >= 1 ? s : item.date && item.date > today ? Math.max(1, monthsTo(today, item.date)) : 3);
     });
+    // «после зарплаты» — день ближайшего дохода, как срок «До дохода» на «Сегодня» (S6-PD); не пришёл — чипа нет.
+    const [payday, setPayday] = useState<string | null>(null);
+    useEffect(() => { fetchPocket().then(p => setPayday(paydayOf(p, tomorrow))).catch(() => setPayday(null)); }, [tomorrow]);
+    const [exact, setExact] = useState(false);
     const [term, setTerm] = useState(() => params?.creditTermMonths ?? item.creditTermMonths ?? 12);
     const [rateRaw, setRateRaw] = useState(() => String(params?.creditRate ?? item.creditRate ?? 0).replace('.', ','));
     const rate = Number(rateRaw.replace(',', '.').replace(/\s|%/g, ''));
@@ -234,6 +238,16 @@ export default function DecideSheet({ item, tried, params, page, request, today,
                     <div className="flex items-baseline justify-between gap-3">
                         <span className="text-sf-control">Когда</span>
                         <span className="text-sf-body font-semibold">{date ? fmtDayShort(date) : '—'}</span>
+                    </div>
+                    {/* Запасной ввод даты рядом с ползунком (S6-PD): чипы ставят ту же дату — ручка, зоны и строка от неё. */}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                        <Choices name="decide-when" label="Когда" look="chip" value={whenChip(date, tomorrow, payday, exact)} options={whenOptions(payday)}
+                            onChange={c => { setExact(c === 'DATE'); if (c === 'NOW') setDate(tomorrow); else if (c === 'PAYDAY' && payday) setDate(payday); }} />
+                        {exact && (
+                            <input type="date" aria-label="Когда, дата" min={tomorrow} max={last} value={date}
+                                onChange={e => { const d = e.target.value; if (d >= tomorrow && d <= last) setDate(d); }}
+                                className="h-sf-chip rounded-sf-pill bg-sf-plate px-3 text-sf-note outline-none" />
+                        )}
                     </div>
                     <ZoneSlider label="Когда" min={0} max={WHEN_DAYS} value={date ? dayIndex(date) : -1} empty={!date}
                         fit={way === 'ONCE' && date && v.firstDay ? [Math.max(0, dayIndex(v.firstDay)), WHEN_DAYS] : null}

@@ -108,3 +108,24 @@ describe('«Решить» после ревью (сторож по исходн
         expect(decide).toMatch(/else \{ setRaw\(''\); onChange\(Number\(v\)\); \}/);
     });
 });
+
+describe('«Когда» чипами (S6-PD; П1 спринта 9, сторож по исходнику)', () => {
+    const decide = read('./DecideSheet.tsx');
+    it('день зарплаты — из того же ответа, что срок «До дохода» на «Сегодня»: `/pocket` без срока; сбой — чипа нет', () => {
+        expect(decide).toMatch(/fetchPocket\(\)\.then\(p => setPayday\(paydayOf\(p, tomorrow\)\)\)\.catch\(\(\) => setPayday\(null\)\)/);
+    });
+    it('чипы ставят ту же дату, что ползунок: ручка, зоны и строка под ним — от неё', () => {
+        expect(decide).toMatch(/if \(c === 'NOW'\) setDate\(tomorrow\);/);
+        expect(decide).toMatch(/else if \(c === 'PAYDAY' && payday\) setDate\(payday\);/);
+        expect(decide).toMatch(/value=\{date \? dayIndex\(date\) : -1\}/);
+        expect(decide).toMatch(/whenText\(v, date, amount, end, tomorrow, last\)/);
+    });
+    it('«дата» — ввод даты в пределах ползунка: с завтра до полугода', () => {
+        expect(decide).toMatch(/<input type="date"[^>]*min=\{tomorrow\} max=\{last\}/);
+        expect(decide).toMatch(/if \(d >= tomorrow && d <= last\) setDate\(d\);/);
+    });
+    it('«Когда» — у «Разом» и «Частями», у «Копить» нет; зоны — только у «Разом»', () => {
+        expect(decide).toMatch(/\{way !== 'SAVE' && \(/);
+        expect(decide).toMatch(/fit=\{way === 'ONCE' && date && v\.firstDay \?/);
+    });
+});

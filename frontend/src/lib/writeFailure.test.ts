@@ -142,9 +142,20 @@ describe('фраза отказа «Отложить» с удалением с�
             + 'удалить на «Целях»: там спросят, что с ними.');
     });
 
+    it('«Частями», 409 — слова про покупку частями, не про копилку (П1 спринта 9; правила 12, 13)', () => {
+        // Копилка-кредит деньги принимает: «Отложить» на её карточке «Целей» и перевод из «+» вид цели не проверяют.
+        expect(dismissFailure(refused(409), 'FUND', 'DISMISSED', 'CREDIT')).toBe(
+            'Не отложилось: у созданной покупки частями лежат деньги. Без галочки — отложится, а покупку можно '
+            + 'удалить на «Целях»: там спросят, что с ними.');
+        expect(dismissFailure(refused(409), 'FUND', 'DISMISSED', 'CREDIT')).not.toMatch(/копилк/);
+        // Копить — прежние слова
+        expect(dismissFailure(refused(409), 'FUND', 'DISMISSED', 'SAVINGS')).toMatch(/в созданной копилке лежат деньги/);
+    });
+
     it('обрыв связи — «Не записалось — попробуйте ещё раз»', () => {
         expect(dismissFailure(lost(), 'EVENT')).toBe(WRITE_FAILED);
         expect(dismissFailure(lost(), 'FUND')).toBe(WRITE_FAILED);
+        expect(dismissFailure(lost(), 'FUND', 'DISMISSED', 'CREDIT')).toBe(WRITE_FAILED);
     });
 
     it('текст сервера на экран не идёт', () => {
@@ -164,6 +175,12 @@ describe('фраза отказа «Вернуть в обсуждение» с 
     it('копилка, 409 — в ней лежат деньги; удалить её можно на «Целях»', () => {
         expect(dismissFailure(refused(409), 'FUND', 'OPEN')).toBe(
             'Не вернулось: в созданной копилке лежат деньги. Без галочки — вернётся, а копилку можно '
+            + 'удалить на «Целях»: там спросят, что с ними.');
+    });
+
+    it('«Частями», 409 — про покупку частями', () => {
+        expect(dismissFailure(refused(409), 'FUND', 'OPEN', 'CREDIT')).toBe(
+            'Не вернулось: у созданной покупки частями лежат деньги. Без галочки — вернётся, а покупку можно '
             + 'удалить на «Целях»: там спросят, что с ними.');
     });
 
@@ -224,7 +241,7 @@ describe('«Примерить покупку» не глотает отказ (
         expect(ask, 'вопрос раньше записи статуса').toBeLessThan(body.search(/attempt\(/));
         const confirm = handlerBody(PAGE, 'confirmDismiss');
         expect(confirm).toMatch(/changeStatus\(item, to, alsoArtifact\)/);
-        expect(confirm).toMatch(/dismissFailure\(err, item\.convertedTo!\.kind, to\)/);
+        expect(confirm).toMatch(/dismissFailure\(err, item\.convertedTo!\.kind, to, fundOf\(item\)\?\.purchaseType\)/);
         expect(read(PAGE)).toMatch(/to=\{dismiss\.to\}/);
     });
 

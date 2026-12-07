@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-    addDays, amountLimit, annuity, cumOn, decide, decidedLine, defaultWay, nextMonthDay, requestTry, wishLine, onceCum, plus, saveDate, saveText, without,
-    amountText as amountRaw, totalText as totalRaw, whenText as whenRaw,
+    addDays, amountLimit, annuity, cumOn, decide, decidedLine, defaultWay, nextMonthDay, paydayOf, requestTry, whenChip, whenOptions, wishLine, onceCum,
+    plus, saveDate, saveText, without, amountText as amountRaw, totalText as totalRaw, whenText as whenRaw,
 } from './tryOn';
 
 /** fmtNum держит число неразрывными пробелами — в ожиданиях они обычные. */
@@ -199,5 +199,41 @@ describe('строки списка (S6-PA)', () => {
             .toBe('копить · цель на «Целях», к 28 февр.');
         expect(sp(decidedLine({ ...w, kind: 'CREDIT', rate: 18, termMonths: 12, monthlyPMT: 2750.4 }, null))).toBe('частями, 12 × 2 750');
         expect(decidedLine({ ...w, kind: 'SAVINGS', targetDate: null }, null)).toBe('копить · без срока');
+    });
+});
+
+describe('«Когда» чипами «сейчас · после зарплаты · дата» (срез 6, S6-PD; П1 спринта 9)', () => {
+    const TOMORROW = '2026-12-08';
+    const horizon = (h: Partial<{ type: 'NEXT_INCOME' | 'SECOND_INCOME' | 'MONTHS' | 'DATE'; endDate: string; fallback: boolean }>) =>
+        ({ horizon: { type: 'NEXT_INCOME' as const, endDate: '2026-12-25', label: '', fallback: false, ...h } });
+
+    it('«после зарплаты» — день ближайшего дохода: срок «До дохода» ответа `/pocket` без срока', () => {
+        expect(paydayOf(horizon({}), TOMORROW)).toBe('2026-12-25');
+        expect(paydayOf(horizon({ endDate: TOMORROW }), TOMORROW)).toBe(TOMORROW);   // доход завтра — завтра
+    });
+    it('дохода впереди нет — срок условный (fallback): дня зарплаты нет, а не «заведи доход» (правило 5)', () => {
+        expect(paydayOf(horizon({ fallback: true, endDate: '2027-01-06' }), TOMORROW)).toBeNull();
+        expect(paydayOf(horizon({ type: 'MONTHS', endDate: '2027-03-07' }), TOMORROW)).toBeNull();
+        // Сервер ищет доход строго после своего «сегодня»; разошёлся день с браузером — в прошлое «Когда» не ставит.
+        expect(paydayOf(horizon({ endDate: '2026-12-07' }), TOMORROW)).toBeNull();
+    });
+    it('чипы: с днём зарплаты — три, «после зарплаты» с датой; без него — «сейчас · дата», без упрёка (правило 12)', () => {
+        expect(whenOptions('2026-12-25').map(o => o.value)).toEqual(['NOW', 'PAYDAY', 'DATE']);
+        expect(sp(String(whenOptions('2026-12-25')[1].label))).toBe('после зарплаты, 25 дек.');
+        expect(whenOptions('2026-12-25').map(o => o.label)).toEqual(['сейчас', expect.any(String), 'дата']);
+        expect(whenOptions(null).map(o => o.value)).toEqual(['NOW', 'DATE']);
+    });
+    it('выбранный чип — по дате листа: ползунок и чип говорят об одном дне', () => {
+        expect(whenChip('2026-12-25', TOMORROW, '2026-12-25', false)).toBe('PAYDAY');
+        expect(whenChip(TOMORROW, TOMORROW, '2026-12-25', false)).toBe('NOW');
+        // дата с ползунка, не совпавшая ни с одним быстрым ответом, — ни один чип не выбран
+        expect(whenChip('2026-12-30', TOMORROW, '2026-12-25', false)).toBe('');
+        // «Когда» пусто, пока не тронули: хотелка без срока — ни чипа, ни ручки
+        expect(whenChip('', TOMORROW, '2026-12-25', false)).toBe('');
+        expect(whenChip('', TOMORROW, null, false)).toBe('');
+        // открыт ввод даты — выбран «дата», какой бы день ни стоял
+        expect(whenChip('2026-12-25', TOMORROW, '2026-12-25', true)).toBe('DATE');
+        // доход завтра: «сейчас» и «после зарплаты» — один день, выбран «после зарплаты»
+        expect(whenChip(TOMORROW, TOMORROW, TOMORROW, false)).toBe('PAYDAY');
     });
 });
