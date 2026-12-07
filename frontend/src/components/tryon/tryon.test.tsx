@@ -115,6 +115,9 @@ describe('«Когда» чипами (S6-PD; П1 спринта 9, сторож
         expect(decide).toMatch(/fetchPocket\(\)\.then\(p => setPayday\(paydayOf\(p, tomorrow\)\)\)\.catch\(\(\) => setPayday\(null\)\)/);
     });
     it('чипы ставят ту же дату, что ползунок: ручка, зоны и строка под ним — от неё', () => {
+        expect(decide).toMatch(/value=\{whenChip\(date, tomorrow, payday, exact\)\} options=\{whenOptions\(payday\)\}/);
+        expect(decide).toMatch(/onChange=\{c => \{ setExact\(c === 'DATE'\);/);
+        expect(decide).toMatch(/\{exact && \(\s*<input type="date"/);
         expect(decide).toMatch(/if \(c === 'NOW'\) setDate\(tomorrow\);/);
         expect(decide).toMatch(/else if \(c === 'PAYDAY' && payday\) setDate\(payday\);/);
         expect(decide).toMatch(/value=\{date \? dayIndex\(date\) : -1\}/);
@@ -122,7 +125,11 @@ describe('«Когда» чипами (S6-PD; П1 спринта 9, сторож
     });
     it('«дата» — ввод даты в пределах ползунка: с завтра до полугода', () => {
         expect(decide).toMatch(/<input type="date"[^>]*min=\{tomorrow\} max=\{last\}/);
-        expect(decide).toMatch(/if \(d >= tomorrow && d <= last\) setDate\(d\);/);
+        expect(decide).toMatch(/const ok = d >= tomorrow && d <= last; setTypedDate\(ok \? null : d\); if \(ok\) setDate\(d\);/);
+    });
+    it('год с клавиатуры набирается: недодатая дата держится в поле, а не стирается датой листа (ревью)', () => {
+        expect(decide).toMatch(/value=\{typedDate \?\? date\}/);
+        expect(decide).toMatch(/onBlur=\{\(\) => setTypedDate\(null\)\}/);
     });
     it('«Когда» — у «Разом» и «Частями», у «Копить» нет; зоны — только у «Разом»', () => {
         expect(decide).toMatch(/\{way !== 'SAVE' && \(/);

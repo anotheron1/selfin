@@ -100,6 +100,8 @@ export default function DecideSheet({ item, tried, params, page, request, today,
     const [payday, setPayday] = useState<string | null>(null);
     useEffect(() => { fetchPocket().then(p => setPayday(paydayOf(p, tomorrow))).catch(() => setPayday(null)); }, [tomorrow]);
     const [exact, setExact] = useState(false);
+    // Набранное в поле даты, пока это ещё не дата листа: Chrome на компьютере шлёт год по цифре — «0002-01-15» (ревью).
+    const [typedDate, setTypedDate] = useState<string | null>(null);
     const [term, setTerm] = useState(() => params?.creditTermMonths ?? item.creditTermMonths ?? 12);
     const [rateRaw, setRateRaw] = useState(() => String(params?.creditRate ?? item.creditRate ?? 0).replace('.', ','));
     const rate = Number(rateRaw.replace(',', '.').replace(/\s|%/g, ''));
@@ -244,8 +246,9 @@ export default function DecideSheet({ item, tried, params, page, request, today,
                         <Choices name="decide-when" label="Когда" look="chip" value={whenChip(date, tomorrow, payday, exact)} options={whenOptions(payday)}
                             onChange={c => { setExact(c === 'DATE'); if (c === 'NOW') setDate(tomorrow); else if (c === 'PAYDAY' && payday) setDate(payday); }} />
                         {exact && (
-                            <input type="date" aria-label="Когда, дата" min={tomorrow} max={last} value={date}
-                                onChange={e => { const d = e.target.value; if (d >= tomorrow && d <= last) setDate(d); }}
+                            <input type="date" aria-label="Когда, дата" min={tomorrow} max={last} value={typedDate ?? date}
+                                onChange={e => { const d = e.target.value; const ok = d >= tomorrow && d <= last; setTypedDate(ok ? null : d); if (ok) setDate(d); }}
+                                onBlur={() => setTypedDate(null)}
                                 className="h-sf-chip rounded-sf-pill bg-sf-plate px-3 text-sf-note outline-none" />
                         )}
                     </div>
