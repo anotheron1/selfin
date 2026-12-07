@@ -23,7 +23,7 @@
 
 ```bash
 cd backend
-JAVA_HOME="/c/Users/Kirill/.jdks/jbr-21.0.8" ./mvnw verify   # Windows: юниты + 14 IT на Testcontainers
+JAVA_HOME="/c/Users/Kirill/.jdks/jbr-21.0.8" ./mvnw verify   # Windows: юниты и интеграционные на Testcontainers
 ./mvnw verify                                                # Linux и облачная сессия: JDK 21 уже стоит
 ```
 
