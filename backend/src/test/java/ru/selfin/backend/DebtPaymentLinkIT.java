@@ -184,6 +184,23 @@ class DebtPaymentLinkIT {
     }
 
     @Test
+    @DisplayName("П2: прошлая точка графика — по обновлению на ту дату: сегодняшнее прошлое не переписывает")
+    void pastPoint_byUpdateOfThatDate() throws Exception {
+        LocalDate end = current.minusMonths(1).atEndOfMonth();
+        checkpoint(end.minusDays(20), 500_000);
+        JsonNode plan = mortgageSeries(29_978);
+        jdbc.update("UPDATE financial_events SET date = ? WHERE id = ?", end.minusDays(5), UUID.fromString(plan.get("id").asText()));
+        setPayment(debt(5_000_000, end.minusDays(10)), plan.get("recurringRuleId").asText(), "6");
+
+        checkpoint(today, 400_000);
+        assertThat(liabilitiesAt(end)).as("к концу того месяца бронь ещё держалась").isEqualByComparingTo("5000000");
+        assertThat(liabilitiesAt(today)).isEqualByComparingTo("4995022");
+
+        checkpoint(end.minusDays(2), 450_000);
+        assertThat(liabilitiesAt(end)).as("обновили в том же месяце").isEqualByComparingTo("4995022");
+    }
+
+    @Test
     @DisplayName("П2: бронь сегодня, остаток обновлён сегодня — сегодня долг стоит, вперёд её тело уходит один раз")
     void bookingToday_updatedToday_noSeam() throws Exception {
         checkpoint(today.minusDays(40), 500_000);
@@ -278,6 +295,14 @@ class DebtPaymentLinkIT {
     /** Единственный долг на «Капитале» — сколько сейчас. */
     private BigDecimal debtNow() throws Exception {
         return dec(getJson("/api/v1/capital/items?kind=LIABILITY").get(0), "currentValue");
+    }
+
+    /** «Должен» на точке графика капитала. */
+    private BigDecimal liabilitiesAt(LocalDate date) throws Exception {
+        for (JsonNode p : getJson("/api/v1/capital/trajectory?from=" + date + "&to=" + date).get("points")) {
+            if (date.toString().equals(p.get("date").asText())) return dec(p, "liabilities");
+        }
+        throw new AssertionError("нет точки " + date);
     }
 
     /** Строки, которые держит «Свободно». */
