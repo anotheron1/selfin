@@ -69,7 +69,7 @@ describe('скорость «Решить» и примерки (ANO-111, сто
     it('«В план» — одна запись `fix` со способом (ANO-109, ANO-38); без даты «Разом» и «Частями» не нажимается (ANO-110)', () => {
         const decide = read('./DecideSheet.tsx');
         expect(decide).toMatch(/await fixSandboxItem\(item\.ref\.id, \{[\s\S]*?method: way,/);
-        expect(decide).toMatch(/const canFix = amount > 0 && \(way === 'SAVE' \? months >= 1 && months <= 60 : !!date\)/);
+        expect(decide).toMatch(/const canFix = amount > 0 && \(way === 'SAVE' \? months >= 1 && months <= 60 : !!date && typedDate == null\)/);
         expect(decide).toMatch(/disabled=\{!canFix \|\| busy\}/);
         expect(read('../../pages/Wishlist.tsx')).not.toMatch(/convertWishlistItem|setEventWishlistParams/);
     });
@@ -116,7 +116,7 @@ describe('«Когда» чипами (S6-PD; П1 спринта 9, сторож
     });
     it('чипы ставят ту же дату, что ползунок: ручка, зоны и строка под ним — от неё', () => {
         expect(decide).toMatch(/value=\{whenChip\(date, tomorrow, payday, exact\)\} options=\{whenOptions\(payday\)\}/);
-        expect(decide).toMatch(/onChange=\{c => \{ setExact\(c === 'DATE'\);/);
+        expect(decide).toMatch(/setExact\(c === 'DATE'\);/);
         expect(decide).toMatch(/\{exact && \(\s*<input type="date"/);
         expect(decide).toMatch(/if \(c === 'NOW'\) setDate\(tomorrow\);/);
         expect(decide).toMatch(/else if \(c === 'PAYDAY' && payday\) setDate\(payday\);/);
@@ -125,11 +125,25 @@ describe('«Когда» чипами (S6-PD; П1 спринта 9, сторож
     });
     it('«дата» — ввод даты в пределах ползунка: с завтра до полугода', () => {
         expect(decide).toMatch(/<input type="date"[^>]*min=\{tomorrow\} max=\{last\}/);
-        expect(decide).toMatch(/const ok = d >= tomorrow && d <= last; setTypedDate\(ok \? null : d\); if \(ok\) setDate\(d\);/);
+        expect(decide).toMatch(/const ok = dateFits\(d, date, tomorrow, last\); setLeftDate\(false\); setTypedDate\(ok \? null : d\); if \(ok\) setDate\(d\);/);
     });
     it('год с клавиатуры набирается: недодатая дата держится в поле, а не стирается датой листа (ревью)', () => {
         expect(decide).toMatch(/value=\{typedDate \?\? date\}/);
-        expect(decide).toMatch(/onBlur=\{\(\) => setTypedDate\(null\)\}/);
+        expect(decide).toMatch(/onBlur=\{\(\) => \{ if \(typedDate && dateFull\(typedDate\)\) setLeftDate\(true\); else setTypedDate\(null\); \}\}/);
+    });
+    it('полная дата вне срока остаётся в поле с пределами рядом, а не уступает молча прежней (ревью Gemini)', () => {
+        expect(decide).toMatch(/const badDate = typedDate != null && leftDate;/);   // до потери фокуса не мигает
+        expect(decide).toMatch(/aria-invalid=\{badDate \|\| undefined\}/);
+        expect(decide).toMatch(/badDate && 'shadow-\[inset_0_0_0_2px_var\(--sf-error\)\]'/);
+        expect(decide).toMatch(/\{badDate && <span[^>]*>\{whenLimits\(today, tomorrow, last\)\}<\/span>\}/);
+    });
+    it('с ней «Выбери, когда» не показывается — ни под ползунком, ни под «В план»', () => {
+        expect(decide).toMatch(/\{!date \? \(badDate \? '' : 'Выбери, когда — без даты в план не записать\.'\)/);
+        expect(decide).toMatch(/\{!canFix && way !== 'SAVE' && !date && !badDate &&/);
+    });
+    it('чип и ползунок сбрасывают набранное', () => {
+        expect(decide).toMatch(/onChange=\{c => \{ setTypedDate\(null\); setExact\(c === 'DATE'\);/);
+        expect(decide).toMatch(/onChange=\{n => \{ setTypedDate\(null\); setDate\(addDays\(tomorrow, n\)\); \}\}/);
     });
     it('«Когда» — у «Разом» и «Частями», у «Копить» нет; зоны — только у «Разом»', () => {
         expect(decide).toMatch(/\{way !== 'SAVE' && \(/);

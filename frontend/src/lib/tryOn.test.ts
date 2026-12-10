@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-    addDays, amountLimit, annuity, cumOn, decide, decidedLine, defaultWay, nextMonthDay, paydayOf, requestTry, whenChip, whenOptions, wishLine, onceCum,
+    addDays, amountLimit, annuity, cumOn, dateFits, dateFull, decide, decidedLine, defaultWay, nextMonthDay, paydayOf, requestTry, whenChip, whenLimits, whenOptions, wishLine, onceCum,
     plus, saveDate, saveText, without, amountText as amountRaw, totalText as totalRaw, whenText as whenRaw,
 } from './tryOn';
 
@@ -235,5 +235,25 @@ describe('«Когда» чипами «сейчас · после зарпла�
         expect(whenChip('2026-12-25', TOMORROW, '2026-12-25', true)).toBe('DATE');
         // доход завтра: «сейчас» и «после зарплаты» — один день, выбран «после зарплаты»
         expect(whenChip(TOMORROW, TOMORROW, TOMORROW, false)).toBe('PAYDAY');
+    });
+});
+
+describe('дата, набранная в поле «Когда» (ревью Gemini на #284)', () => {
+    const [TOMORROW, LAST] = ['2026-12-11', '2027-06-11'];
+    it('день листа — в сроке ползунка, с обеих границ; вне срока — нет', () => {
+        const fits = (d: string, date = '2026-12-15') => dateFits(d, date, TOMORROW, LAST);
+        expect([TOMORROW, '2027-01-15', LAST].map(d => fits(d))).toEqual([true, true, true]);
+        expect(['2026-12-10', '2027-06-12', '0002-01-15', ''].map(d => fits(d))).toEqual([false, false, false, false]);
+    });
+    it('день, что уже стоит на листе, годится и дальше полугода: хотелка с далёким сроком не запирается', () => {
+        expect(dateFits('2027-09-06', '2027-09-06', TOMORROW, LAST)).toBe(true);
+        expect(dateFits('', '', TOMORROW, LAST)).toBe(true);   // пусто и было пусто — не ошибка
+    });
+    it('набрана целиком — год из четырёх цифр; Chrome шлёт его по цифре, «0202-01-15» — ещё не дата', () => {
+        expect(['2028-03-15', '20277-03-15'].map(dateFull)).toEqual([true, true]);   // лишняя цифра — тоже набрано
+        expect(['', '0002-01-15', '0020-01-15', '0202-01-15'].map(dateFull)).toEqual([false, false, false, false]);
+    });
+    it('пределы — с какого дня по какой, другой год назван; о сроке, не о человеке (правило 12)', () => {
+        expect(sp(whenLimits('2026-12-10', TOMORROW, LAST))).toBe('с 11 дек. по 11 июн. 2027');
     });
 });

@@ -1,5 +1,5 @@
 import type { PocketResponse, SandboxDayDelta, SandboxTryOn, TargetFund, WishlistItem } from '../types/api';
-import { fmtDayShort, fmtNum } from './format';
+import { fmtDayShort, fmtDayYear, fmtNum } from './format';
 import { ruPlural } from './plural';
 import { tryOnDate } from './sandboxMath';
 
@@ -158,6 +158,20 @@ export function whenChip(date: string, tomorrow: string, payday: string | null, 
     if (date === payday) return 'PAYDAY';
     return date === tomorrow ? 'NOW' : '';
 }
+
+/**
+ * Набранное в поле «Когда» — день листа: в сроке ползунка или тот, что на листе уже стоит (хотелка с далёким сроком его
+ * приносит сама).
+ */
+export const dateFits = (d: string, date: string, tomorrow: string, last: string): boolean =>
+    d === date || (d >= tomorrow && d <= last);
+
+/** Дата набрана целиком. Chrome на компьютере шлёт год по цифре: «0202-01-15» — ещё не дата. */
+export const dateFull = (d: string): boolean => /^[1-9]\d{3,}-/.test(d);
+
+/** Пределы «Когда» рядом с полем — о сроке, не о человеке (правило 12): «с 11 дек. по 11 июн. 2027». */
+export const whenLimits = (today: string, tomorrow: string, last: string): string =>
+    `с ${fmtDayYear(tomorrow, today)} по ${fmtDayYear(last, today)}`;
 
 /** Строка под «Когда» (п. 13): только у «Разом». */
 export function whenText(v: DecideView, date: string, amount: number, end: string, tomorrow: string, last: string): string {
