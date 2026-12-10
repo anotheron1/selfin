@@ -59,13 +59,14 @@ export interface DismissQuestion {
  * модуля 29.05: «FIXED → DISMISSED — с подтверждением», «артефакт остаётся или удаляется по явному
  * выбору». Условие — есть созданное: вернувшаяся в обсуждение после конверсии хранит его так же.
  *
- * @param purchaseType вид созданной цели: «Частями» создаёт кредит — вопрос про него, не про копилку
+ * @param purchaseType вид созданной цели: «Частями» — вопрос про покупку частями (решение 72), не про копилку; то же
+ *   имя, что у отказа под вопросом (`dismissFailure`)
  * @returns строки диалога или `null` — созданного нет, «Отложить» пишет статус сразу
  */
 export function dismissQuestion(item: Pick<WishlistItem, 'convertedTo'>, purchaseType?: string | null): DismissQuestion | null {
     if (!item.convertedTo) return null;
     if (item.convertedTo.kind === 'EVENT') return { stays: 'Созданный план останется в расчёте.', also: 'Удалить и созданный план' };
     return purchaseType === 'CREDIT'
-        ? { stays: 'Созданный кредит и его платежи останутся в расчёте.', also: 'Удалить и созданный кредит' }
+        ? { stays: 'Созданная покупка частями и её платежи останутся в расчёте.', also: 'Удалить и созданную покупку частями' }
         : { stays: 'Созданная копилка останется в расчёте.', also: 'Удалить и созданную копилку' };
 }

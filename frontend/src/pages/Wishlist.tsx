@@ -248,7 +248,7 @@ export default function Wishlist() {
         const { item, to } = dismiss;
         setDismissBusy(true);
         setDismissError(null);
-        const failure = await attempt(() => changeStatus(item, to, alsoArtifact), err => dismissFailure(err, item.convertedTo!.kind, to));
+        const failure = await attempt(() => changeStatus(item, to, alsoArtifact), err => dismissFailure(err, item.convertedTo!.kind, to, fundOf(item)?.purchaseType));
         setDismissBusy(false);
         if (failure) { setDismissError(failure); return; }
         setDismiss(null);

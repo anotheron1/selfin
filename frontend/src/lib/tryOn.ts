@@ -1,5 +1,5 @@
-import type { SandboxDayDelta, SandboxTryOn, TargetFund, WishlistItem } from '../types/api';
-import { fmtDayShort, fmtNum } from './format';
+import type { PocketResponse, SandboxDayDelta, SandboxTryOn, TargetFund, WishlistItem } from '../types/api';
+import { fmtDayShort, fmtDayYear, fmtNum } from './format';
 import { ruPlural } from './plural';
 import { tryOnDate } from './sandboxMath';
 
@@ -129,6 +129,49 @@ export function amountText(v: DecideView, amount: number, end: string, lim: { li
     const later = v.firstDay ? ` — или позже, с ${day(v.firstDay)}` : '';
     return stop(`${fmtNum(amount)} не влезает: ${day(v.minDate)} не хватит ${fmtNum(-v.free)}. ${upTo}${later}`);
 }
+
+/**
+ * «после зарплаты» (S6-PD): день ближайшего дохода — тот же, что срок «До дохода» на «Сегодня» (`GET /pocket` без срока,
+ * `PocketInputAssembler`). Дохода в плане впереди нет — срок условный (`fallback`): дня нет, чипа нет, ответ без
+ * требований (правило 5).
+ */
+export function paydayOf(p: Pick<PocketResponse, 'horizon'>, tomorrow: string): string | null {
+    const h = p.horizon;
+    return h.type === 'NEXT_INCOME' && !h.fallback && h.endDate >= tomorrow ? h.endDate : null;
+}
+
+export type WhenChip = 'NOW' | 'PAYDAY' | 'DATE' | '';
+
+/** Чипы «Когда» — запасной ввод даты рядом с ползунком (S6-PD): «сейчас» — завтра, «после зарплаты», «дата» — ввод даты. */
+export const whenOptions = (payday: string | null) => [
+    { value: 'NOW', label: 'сейчас' },
+    ...(payday ? [{ value: 'PAYDAY', label: `после зарплаты, ${day(payday)}` }] : []),
+    { value: 'DATE', label: 'дата' },
+];
+
+/**
+ * Выбранный чип — по дате листа, той же, что у ползунка. «дата» — пока открыт ввод даты; иначе — какой из быстрых
+ * ответов совпал с датой. День с ползунка мимо них — ни один чип не выбран; пустая дата — тоже.
+ */
+export function whenChip(date: string, tomorrow: string, payday: string | null, exact: boolean): WhenChip {
+    if (exact) return 'DATE';
+    if (date === payday) return 'PAYDAY';
+    return date === tomorrow ? 'NOW' : '';
+}
+
+/**
+ * Набранное в поле «Когда» — день листа: в сроке ползунка или тот, что на листе уже стоит (хотелка с далёким сроком его
+ * приносит сама).
+ */
+export const dateFits = (d: string, date: string, tomorrow: string, last: string): boolean =>
+    d === date || (d >= tomorrow && d <= last);
+
+/** Дата набрана целиком. Chrome на компьютере шлёт год по цифре: «0202-01-15» — ещё не дата. */
+export const dateFull = (d: string): boolean => /^[1-9]\d{3,}-/.test(d);
+
+/** Пределы «Когда» рядом с полем — о сроке, не о человеке (правило 12): «с 11 дек. по 11 июн. 2027». */
+export const whenLimits = (today: string, tomorrow: string, last: string): string =>
+    `с ${fmtDayYear(tomorrow, today)} по ${fmtDayYear(last, today)}`;
 
 /** Строка под «Когда» (п. 13): только у «Разом». */
 export function whenText(v: DecideView, date: string, amount: number, end: string, tomorrow: string, last: string): string {

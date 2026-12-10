@@ -5,13 +5,13 @@ import FormSheet from '../FormSheet';
 import { AmountInput, amountValue } from '../ui/amount-input';
 import TryOnChart from './TryOnChart';
 import ZoneSlider from './ZoneSlider';
-import { fixSandboxItem, postPocketSandbox } from '../../api';
+import { fetchPocket, fixSandboxItem, postPocketSandbox } from '../../api';
 import { fmtDayShort, fmtNum } from '../../lib/format';
 import { ruPlural } from '../../lib/plural';
 import { sameRef } from '../../lib/sandboxMath';
 import {
-    addDays, amountLimit, amountText, annuity, cumOn, decide, defaultWay, nextMonthDay, onceCum, saveDate, saveText, stop, totalText,
-    whenText, without, type Way,
+    addDays, amountLimit, amountText, annuity, cumOn, dateFits, dateFull, decide, defaultWay, nextMonthDay, onceCum, paydayOf, saveDate, saveText,
+    stop, totalText, whenChip, whenLimits, whenOptions, whenText, without, type Way,
 } from '../../lib/tryOn';
 import { writeFailure } from '../../lib/writeFailure';
 import type { SandboxItem, SandboxRequest, SandboxResponse, SandboxTryOn } from '../../types/api';
@@ -96,6 +96,16 @@ export default function DecideSheet({ item, tried, params, page, request, today,
         const s = params?.stretchMonths ?? item.stretchMonthsDefault ?? 0;
         return Math.min(60, s >= 1 ? s : item.date && item.date > today ? Math.max(1, monthsTo(today, item.date)) : 3);
     });
+    // «после зарплаты» — день ближайшего дохода, как срок «До дохода» на «Сегодня» (S6-PD); не пришёл — чипа нет.
+    const [payday, setPayday] = useState<string | null>(null);
+    useEffect(() => { fetchPocket().then(p => setPayday(paydayOf(p, tomorrow))).catch(() => setPayday(null)); }, [tomorrow]);
+    const [exact, setExact] = useState(false);
+    // Набранное в поле даты, пока это ещё не дата листа: Chrome на компьютере шлёт год по цифре — «0002-01-15» (ревью).
+    const [typedDate, setTypedDate] = useState<string | null>(null);
+    // Полная дата вне срока так и стоит в поле, с пределами рядом, и «В план» ждёт: прежняя дата молча не уходит (ревью
+    // Gemini на #284). Помечена, только когда поле оставили: «2» на пути к «25» не мигает.
+    const [leftDate, setLeftDate] = useState(false);
+    const badDate = typedDate != null && leftDate;
     const [term, setTerm] = useState(() => params?.creditTermMonths ?? item.creditTermMonths ?? 12);
     const [rateRaw, setRateRaw] = useState(() => String(params?.creditRate ?? item.creditRate ?? 0).replace('.', ','));
     const rate = Number(rateRaw.replace(',', '.').replace(/\s|%/g, ''));
@@ -161,7 +171,7 @@ export default function DecideSheet({ item, tried, params, page, request, today,
 
     const pay = annuity(amount, rateOk ? rate : 0, term);
     const firstPay = date ? nextMonthDay(date) : null;
-    const canFix = amount > 0 && (way === 'SAVE' ? months >= 1 && months <= 60 : !!date) && (way !== 'PARTS' || rateOk);
+    const canFix = amount > 0 && (way === 'SAVE' ? months >= 1 && months <= 60 : !!date && typedDate == null) && (way !== 'PARTS' || rateOk);
 
     const commitRaw = () => {
         const n = amountValue(raw);
@@ -235,11 +245,24 @@ export default function DecideSheet({ item, tried, params, page, request, today,
                         <span className="text-sf-control">Когда</span>
                         <span className="text-sf-body font-semibold">{date ? fmtDayShort(date) : '—'}</span>
                     </div>
+                    {/* Запасной ввод даты рядом с ползунком (S6-PD): чипы ставят ту же дату — ручка, зоны и строка от неё. */}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                        <Choices name="decide-when" label="Когда" look="chip" value={whenChip(date, tomorrow, payday, exact)} options={whenOptions(payday)}
+                            onChange={c => { setTypedDate(null); setExact(c === 'DATE'); if (c === 'NOW') setDate(tomorrow); else if (c === 'PAYDAY' && payday) setDate(payday); }} />
+                        {exact && (
+                            <input type="date" aria-label="Когда, дата" min={tomorrow} max={last} value={typedDate ?? date}
+                                aria-invalid={badDate || undefined}
+                                onChange={e => { const d = e.target.value; const ok = dateFits(d, date, tomorrow, last); setLeftDate(false); setTypedDate(ok ? null : d); if (ok) setDate(d); }}
+                                onBlur={() => { if (typedDate && dateFull(typedDate)) setLeftDate(true); else setTypedDate(null); }}
+                                className={cn('h-sf-chip rounded-sf-pill bg-sf-plate px-3 text-sf-note outline-none', badDate && 'shadow-[inset_0_0_0_2px_var(--sf-error)]')} />
+                        )}
+                        {badDate && <span className="text-sf-label text-sf-error">{whenLimits(today, tomorrow, last)}</span>}
+                    </div>
                     <ZoneSlider label="Когда" min={0} max={WHEN_DAYS} value={date ? dayIndex(date) : -1} empty={!date}
                         fit={way === 'ONCE' && date && v.firstDay ? [Math.max(0, dayIndex(v.firstDay)), WHEN_DAYS] : null}
-                        valueText={date ? fmtDayShort(date) : 'не выбрано'} onChange={n => setDate(addDays(tomorrow, n))} />
+                        valueText={date ? fmtDayShort(date) : 'не выбрано'} onChange={n => { setTypedDate(null); setDate(addDays(tomorrow, n)); }} />
                     <p className="text-sf-label leading-[1.4] text-sf-muted">
-                        {!date ? 'Выбери, когда — без даты в план не записать.'
+                        {!date ? (badDate ? '' : 'Выбери, когда — без даты в план не записать.')
                             : way === 'ONCE' ? whenText(v, date, amount, end, tomorrow, last)
                                 : stop(`Первый платёж — ${fmtDayShort(firstPay!)}`)}
                     </p>
@@ -302,7 +325,7 @@ export default function DecideSheet({ item, tried, params, page, request, today,
 
             {error && <p className="text-sf-label text-sf-error">{error}</p>}
             <Button disabled={!canFix || busy} onClick={fix}>В план</Button>
-            {!canFix && way !== 'SAVE' && !date && <p className="-mt-1 text-center text-sf-label text-sf-muted">Выбери, когда</p>}
+            {!canFix && way !== 'SAVE' && !date && !badDate && <p className="-mt-1 text-center text-sf-label text-sf-muted">Выбери, когда</p>}
             <div className="flex justify-between">
                 <Button variant="text" size="s" className="text-sf-ink" disabled={busy} onClick={onDismiss}>Отложить</Button>
                 <Button variant="text" size="s" className="text-sf-ink" disabled={busy} onClick={onDelete}>Удалить</Button>
