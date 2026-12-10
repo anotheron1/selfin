@@ -11,6 +11,7 @@ import ru.selfin.backend.exception.ResourceNotFoundException;
 import ru.selfin.backend.model.BalanceCheckpoint;
 import ru.selfin.backend.model.CapitalItem;
 import ru.selfin.backend.model.CapitalRevaluation;
+import ru.selfin.backend.model.FinancialEvent;
 import ru.selfin.backend.model.RecurringRule;
 import ru.selfin.backend.model.enums.EventType;
 import ru.selfin.backend.model.enums.Priority;
@@ -294,7 +295,8 @@ public class CapitalService {
 
     /**
      * Долг с привязанной бронью и ставкой на дату (V45; разбор s6-mortgage-capital, вариант В): последняя оценка не
-     * позже даты и внесённые после неё платежи брони — суммой по месяцам.
+     * позже даты и внесённые после неё платежи брони — записью или обновлением остатка основной (решение 82) — суммой
+     * по месяцам.
      *
      * <p>Одно правило «долг на дату» для «Капитала» ({@link #sumByKindAt}, строка долга) и для капитала вперёд
      * ({@code BaselineTimelineBuilder}) — разъехавшись, они дали бы шов в точке «сегодня» (ответ владельца 05.12:
@@ -338,6 +340,7 @@ public class CapitalService {
         }
         List<FinancialEventRepository.RulePayment> payments = new ArrayList<>(eventRepo.findRuleFactPayments(ruleIds, from, t));
         payments.addAll(eventRepo.findRulePlanPayments(ruleIds, from, t));
+        payments.addAll(releasedPayments(ruleIds, from, t));
 
         List<LinkedDebt> out = new ArrayList<>(debts.size());
         for (CapitalItem d : debts) {
@@ -352,6 +355,34 @@ public class CapitalService {
             out.add(new LinkedDebt(d.getId(), d.getPaymentRuleId(), d.getRate(), v.getValue(), paid));
         }
         return out;
+    }
+
+    private record ReleasedPayment(UUID getRuleId, LocalDate getDate, BigDecimal getAmount)
+            implements FinancialEventRepository.RulePayment {}
+
+    /**
+     * Платежи без записи (решение 82): брони серий, которые сняло обновление остатка основной, — остатком, не покрытым
+     * записями. Отбор — тот же, что у «Свободно» ({@code PocketInputAssembler}, шаг 3): тело долга уходит ровно с той
+     * брони, которую ядро больше не держит, — платёж не пропадает и не считается дважды. Обновление — последнее на дату
+     * {@code t}; записи — все, и поздние: записанное стоит своей датой.
+     */
+    private List<FinancialEventRepository.RulePayment> releasedPayments(Set<UUID> ruleIds, LocalDate after, LocalDate t) {
+        LocalDate anchor = accountBalanceService.defaultAccount()
+                .flatMap(a -> accountBalanceService.anchorAt(a, t))
+                .map(BalanceCheckpoint::getDate).orElse(null);
+        if (anchor == null) return List.of();
+        List<FinancialEvent> plans = eventRepo.findOverdueMandatoryExpenses(
+                        after, PocketInputAssembler.releasedBefore(anchor, LocalDate.now(clock))).stream()
+                .filter(e -> e.getRecurringRule() != null && ruleIds.contains(e.getRecurringRule().getId()))
+                .filter(e -> e.getFactAmount() == null)   // факт на самой строке — уже в findRulePlanPayments
+                .toList();
+        if (plans.isEmpty()) return List.of();
+        Map<UUID, BigDecimal> settled = PlanRemainder.settledByAggregates(
+                eventRepo.findFactAggregatesByPlanIds(plans.stream().map(FinancialEvent::getId).toList()));
+        return plans.stream()
+                .<FinancialEventRepository.RulePayment>map(e -> new ReleasedPayment(e.getRecurringRule().getId(), e.getDate(),
+                        PlanRemainder.of(e.getPlannedAmount(), settled.get(e.getId()))))
+                .toList();
     }
 
     /** Остаток каждого долга с привязанной бронью на сегодня — строке долга на «Капитале». */
