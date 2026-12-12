@@ -302,7 +302,7 @@ public class CapitalService {
      * ({@code BaselineTimelineBuilder}) — разъехавшись, они дали бы шов в точке «сегодня» (ответ владельца 05.12:
      * «двигай долг и до сегодня»).
      */
-    public record LinkedDebt(UUID itemId, UUID ruleId, BigDecimal rate, BigDecimal valued,
+    public record LinkedDebt(UUID itemId, UUID ruleId, BigDecimal rate, BigDecimal valued, LocalDate valuedAt,
                              SortedMap<YearMonth, BigDecimal> paid) {
 
         /** Остаток: оценка минус тело внесённых платежей. */
@@ -352,7 +352,7 @@ public class CapitalService {
                     paid.merge(YearMonth.from(p.getDate()), p.getAmount(), BigDecimal::add);
                 }
             }
-            out.add(new LinkedDebt(d.getId(), d.getPaymentRuleId(), d.getRate(), v.getValue(), paid));
+            out.add(new LinkedDebt(d.getId(), d.getPaymentRuleId(), d.getRate(), v.getValue(), v.getValuedAt(), paid));
         }
         return out;
     }

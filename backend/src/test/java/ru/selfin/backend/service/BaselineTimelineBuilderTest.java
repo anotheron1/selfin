@@ -37,6 +37,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.TreeMap;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -383,6 +384,80 @@ class BaselineTimelineBuilderTest {
         assertThat(snap.heldByRef()).containsKey(emptyRef);
         assertThat(snap.heldByRef().get(emptyRef)).isEmpty();
         assertThat(snap.heldByRef().get(SandboxRef.fund(savedFund))).as("ревью Codex на #129").isEmpty();
+    }
+
+    // ── долг с привязанной бронью вперёд (V45, П2) ──────────────────────────
+
+    private final UUID debtRule = UUID.randomUUID();
+
+    /**
+     * Долг 1 000 000 под 12 % — проценты 1 % в месяц. Бронь прошлого месяца, которую ещё держит «Свободно», — своим
+     * месяцем: февраль 30 000 (проценты 10 000, тело 20 000), март 30 000 (проценты 9 800, тело 20 200). Слитые в
+     * март, они дали бы проценты один раз и тело 50 000.
+     */
+    @Test
+    @DisplayName("Долг вперёд: просроченная бронь прошлого месяца гасит тело своим месяцем, а не вместе с платежом этого")
+    void debtPaydown_overdueBooking_inItsOwnMonth() {
+        TimelineSnapshot snap = debtCase(LocalDate.of(2026, 1, 10),
+                List.of(booking(LocalDate.of(2026, 2, 20), Priority.HIGH)),
+                booking(LocalDate.of(2026, 3, 20), Priority.HIGH));
+
+        assertThat(snap.debtPaydown().get(MARCH)).isEqualByComparingTo("40200");
+    }
+
+    /** Оценка 5 марта — бронь 5 марта уже в ней, хотя «Свободно» её ещё держит; 20 марта — тело 20 000. */
+    @Test
+    @DisplayName("Долг вперёд: бронь не новее оценки уже в ней — второй раз тело не гасит")
+    void debtPaydown_bookingUpToValuation_notAgain() {
+        TimelineSnapshot snap = debtCase(LocalDate.of(2026, 3, 5),
+                List.of(booking(LocalDate.of(2026, 3, 5), Priority.HIGH)),
+                booking(LocalDate.of(2026, 3, 20), Priority.HIGH));
+
+        assertThat(snap.debtPaydown().get(MARCH)).isEqualByComparingTo("20000");
+    }
+
+    /** Серию перевели в «Ожидание»: прошедшая строка долг не гасит (П2), будущая — тоже. Апрельская бронь — гасит. */
+    @Test
+    @DisplayName("Долг вперёд: ожидание серии долг не гасит, бронь — гасит")
+    void debtPaydown_expectation_paysNothing() {
+        TimelineSnapshot snap = debtCase(LocalDate.of(2026, 1, 10), List.of(),
+                booking(LocalDate.of(2026, 3, 20), Priority.MEDIUM), booking(LocalDate.of(2026, 4, 20), Priority.HIGH));
+
+        assertThat(snap.debtPaydown().get(MARCH)).isEqualByComparingTo("0");
+        assertThat(snap.debtPaydown().get(APRIL)).isEqualByComparingTo("20000");
+    }
+
+    /** Ядро держит {@code overdue} и {@code ahead}; все — строки серии долга. Своих записей у долга нет. */
+    private TimelineSnapshot debtCase(LocalDate valuedAt, List<EventSnapshot> overdue, EventSnapshot... ahead) {
+        PocketScope scope = new PocketScope(PocketScope.Type.DATE, null, LocalDate.of(2026, 6, 30));
+        PocketInput input = new PocketInput(TODAY, BigDecimal.valueOf(100_000), LocalDate.of(2026, 3, 1), null,
+                List.of(ahead), List.of(), overdue, List.of(),
+                scope, LocalDate.of(2026, 6, 30), FallbackKind.NONE, BigDecimal.ZERO,
+                BigDecimal.ZERO, List.of(), Map.of(), null, null, null, null);
+        when(assembler.build(eq(scope), eq(TODAY)))
+                .thenReturn(new PocketInputAssembler.Assembled(input, Map.of(), List.of(), Map.of()));
+        when(capitalService.linkedDebtsAt(TODAY)).thenReturn(List.of(new CapitalService.LinkedDebt(UUID.randomUUID(),
+                debtRule, BigDecimal.valueOf(12), BigDecimal.valueOf(1_000_000), valuedAt, new TreeMap<>())));
+        List<FinancialEventRepository.EventRule> rows = new ArrayList<>();
+        for (EventSnapshot e : overdue) rows.add(new Row(e.id(), debtRule));
+        for (EventSnapshot e : ahead) rows.add(new Row(e.id(), debtRule));
+        when(eventRepo.findPlanRules(any())).thenReturn(rows);
+        when(eventRepo.findAllById(any())).thenReturn(List.of());
+        when(eventRepo.findFactsByDateRange(any(), any())).thenReturn(List.of());
+        when(eventRepo.findEarliestFactDate()).thenReturn(Optional.empty());
+        when(checkpointRepo.findEarliestCheckpointDate()).thenReturn(Optional.of(LocalDate.of(2026, 3, 1)));
+        when(capitalService.findEarliestRevaluationDate()).thenReturn(Optional.empty());
+        when(categoryRepo.findAllByForecastEnabledTrueAndDeletedFalse()).thenReturn(List.of());
+        when(capitalService.trajectory(any(), any())).thenReturn(new CapitalTrajectoryDto(List.of()));
+        return builder.build(3, false);
+    }
+
+    private record Row(UUID getEventId, UUID getRuleId) implements FinancialEventRepository.EventRule {}
+
+    /** Платёж серии долга 30 000. */
+    private static EventSnapshot booking(LocalDate date, Priority priority) {
+        return new EventSnapshot(UUID.randomUUID(), date, EventType.EXPENSE, EventKind.PLAN, EventStatus.PLANNED,
+                priority, BigDecimal.valueOf(30_000), null, null, false, "Ипотека");
     }
 
     // ── хелперы ─────────────────────────────────────────────────────────────

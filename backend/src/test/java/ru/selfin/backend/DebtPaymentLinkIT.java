@@ -228,6 +228,31 @@ class DebtPaymentLinkIT {
         assertThat(dec(point(strategy, current.plusMonths(1)), "liabilities")).isEqualByComparingTo("4990019.11");
     }
 
+    /**
+     * Платёж прошлого месяца не записан, остаток с тех пор не обновлялся — бронь держит «Свободно». Вперёд она гасит
+     * тело своим месяцем (4 978), сегодняшний платёж — своим (5 002,89); обновили остаток — линия та же.
+     */
+    @Test
+    @DisplayName("Долг вперёд: бронь прошлого месяца — своим месяцем; обновление остатка линию не двигает")
+    void overdueBookingOfLastMonth_forwardLineStable() throws Exception {
+        checkpoint(today.minusDays(70), 500_000);
+        JsonNode plan = mortgageSeries(29_978);
+        LocalDate lastMonthEnd = current.minusMonths(1).atEndOfMonth();
+        jdbc.update("UPDATE financial_events SET date = ? WHERE id = (SELECT id FROM financial_events "
+                + "WHERE recurring_rule_id = ? AND date > ? ORDER BY date LIMIT 1)",
+                lastMonthEnd, UUID.fromString(plan.get("recurringRuleId").asText()), today);
+        setPayment(debt(5_000_000, lastMonthEnd.minusDays(10)), plan.get("recurringRuleId").asText(), "6");
+
+        assertThat(dec(point(getJson("/api/v1/strategy/timeline?horizonMonths=12"), current.plusMonths(1)), "liabilities"))
+                .isEqualByComparingTo("4990019.11");
+
+        checkpoint(today, 400_000);
+
+        assertThat(debtNow()).isEqualByComparingTo("4995022");
+        assertThat(dec(point(getJson("/api/v1/strategy/timeline?horizonMonths=12"), current.plusMonths(1)), "liabilities"))
+                .isEqualByComparingTo("4990019.11");
+    }
+
     @Test
     @DisplayName("V45: привязать можно только к долгу и только бронь расхода; брони — в списке с именем и суммой")
     void payment_validationAndOptions() throws Exception {
