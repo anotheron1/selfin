@@ -277,9 +277,8 @@ public class PocketInputAssembler {
             LocalDate previousAnchor = accountBalanceService
                     .anchorAt(cp.getAccount(), cp.getDate().minusDays(1))
                     .map(BalanceCheckpoint::getDate).orElse(EPOCH);
-            LocalDate through = cp.getDate().plusDays(1);
-            if (through.isAfter(asOfDate)) through = asOfDate;
-            return unsettled(eventRepository.findOverdueMandatoryExpenses(previousAnchor, through));
+            return unsettled(eventRepository.findOverdueMandatoryExpenses(previousAnchor,
+                    releasedBefore(cp.getDate(), asOfDate)));
         }).orElse(List.of());
         List<EventSnapshot> wishlist = eventRepository
                 .findByWishlistStatusInAndDeletedFalse(EnumSet.of(WishlistStatus.OPEN, WishlistStatus.FIXED))
@@ -342,6 +341,15 @@ public class PocketInputAssembler {
                 planSettled(events));
         return new Assembled(input, baselineRefs, allIncomes, forecastByCategory,
                 reservable.stream().map(TargetFund::getId).collect(java.util.stream.Collectors.toSet()));
+    }
+
+    /**
+     * Брони с датой раньше этой обновление остатка сняло с резерва: день обновления включительно, но не сегодня —
+     * сегодняшнюю бронь держит ядро. Этим же признаком бронь гасит привязанный долг (решение 82, {@link CapitalService}).
+     */
+    static LocalDate releasedBefore(LocalDate anchorDate, LocalDate today) {
+        LocalDate dayAfter = anchorDate.plusDays(1);
+        return dayAfter.isAfter(today) ? today : dayAfter;
     }
 
     /** Просроченные брони суммой непогашенного остатка; погашенные целиком выпадают. */

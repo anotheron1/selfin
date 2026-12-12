@@ -20,10 +20,12 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -110,6 +112,122 @@ class DebtPaymentLinkIT {
                 .isEqualByComparingTo(dec(m2, "balance").subtract(dec(m1, "balance")).add(new BigDecimal("5027.90")));
     }
 
+    // ── П2 (решение 82): платёж закрыт обновлением остатка основной, без «Оплачено» ─────────────────────────
+
+    @Test
+    @DisplayName("П2: прошедшую бронь сняло обновление остатка — «Свободно» её больше не держит, и долг тает на её тело")
+    void bookingClosedByBalanceUpdate_paysPrincipal() throws Exception {
+        UUID plan = mortgageDueYesterday();
+
+        assertThat(heldByPocket()).contains(plan.toString());
+        assertThat(debtNow()).as("бронь в резерве — долг стоит").isEqualByComparingTo("5000000");
+
+        checkpoint(today, 400_000);
+
+        assertThat(heldByPocket()).doesNotContain(plan.toString());
+        assertThat(debtNow()).isEqualByComparingTo("4995022");
+        assertThat(dec(getJson("/api/v1/capital/summary"), "liabilitiesTotal")).isEqualByComparingTo("4995022");
+    }
+
+    @Test
+    @DisplayName("П2: записана часть, остальное закрыло обновление — платёж один; дозаписали остаток — он же")
+    void recordedAndUpdated_paidOnce() throws Exception {
+        UUID plan = mortgageDueYesterday();
+
+        fact(plan, 10_000, today.minusDays(1));
+        checkpoint(today, 400_000);
+        assertThat(debtNow()).as("10 000 записью и 19 978 обновлением").isEqualByComparingTo("4995022");
+
+        fact(plan, 19_978, today.minusDays(1));
+        assertThat(debtNow()).as("записано всё").isEqualByComparingTo("4995022");
+    }
+
+    @Test
+    @DisplayName("П2: отменённая, удалённая бронь и ожидание долг не гасят")
+    void notABooking_paysNothing() throws Exception {
+        UUID plan = mortgageDueYesterday();
+        checkpoint(today, 400_000);
+
+        jdbc.update("UPDATE financial_events SET status = 'CANCELLED' WHERE id = ?", plan);
+        assertThat(debtNow()).as("отменена").isEqualByComparingTo("5000000");
+
+        jdbc.update("UPDATE financial_events SET status = 'PLANNED', priority = 'MEDIUM' WHERE id = ?", plan);
+        assertThat(debtNow()).as("ожидание").isEqualByComparingTo("5000000");
+
+        jdbc.update("UPDATE financial_events SET priority = 'HIGH' WHERE id = ?", plan);
+        assertThat(debtNow()).as("снова бронь").isEqualByComparingTo("4995022");
+
+        mockMvc.perform(delete("/api/v1/events/{id}", plan)).andExpect(status().isNoContent());
+        assertThat(debtNow()).as("удалена").isEqualByComparingTo("5000000");
+    }
+
+    @Test
+    @DisplayName("П2: обновление другого счёта бронь не снимает — ни в «Свободно», ни с долга")
+    void otherCardUpdated_paysNothing() throws Exception {
+        UUID plan = mortgageDueYesterday();
+        String json = mockMvc.perform(post("/api/v1/accounts").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"Накопительный IT\",\"purpose\":\"SAVINGS\"}"))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        UUID card = UUID.fromString(objectMapper.readTree(json).get("id").asText());
+        try {
+            mockMvc.perform(post("/api/v1/balance-checkpoints").contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(Map.of("date", today.toString(), "amount", 400_000,
+                                    "accountId", card.toString()))))
+                    .andExpect(status().isCreated());
+
+            assertThat(heldByPocket()).contains(plan.toString());
+            assertThat(debtNow()).isEqualByComparingTo("5000000");
+        } finally {
+            jdbc.update("DELETE FROM balance_checkpoints WHERE account_id = ?", card);
+            jdbc.update("DELETE FROM accounts WHERE id = ?", card);
+        }
+    }
+
+    @Test
+    @DisplayName("П2: прошлая точка графика — по обновлению на ту дату: сегодняшнее прошлое не переписывает")
+    void pastPoint_byUpdateOfThatDate() throws Exception {
+        LocalDate end = current.minusMonths(1).atEndOfMonth();
+        checkpoint(end.minusDays(20), 500_000);
+        JsonNode plan = mortgageSeries(29_978);
+        jdbc.update("UPDATE financial_events SET date = ? WHERE id = ?", end.minusDays(5), UUID.fromString(plan.get("id").asText()));
+        setPayment(debt(5_000_000, end.minusDays(10)), plan.get("recurringRuleId").asText(), "6");
+
+        checkpoint(today, 400_000);
+        assertThat(liabilitiesAt(end)).as("к концу того месяца бронь ещё держалась").isEqualByComparingTo("5000000");
+        assertThat(liabilitiesAt(today)).isEqualByComparingTo("4995022");
+
+        checkpoint(end.minusDays(2), 450_000);
+        assertThat(liabilitiesAt(end)).as("обновили в том же месяце").isEqualByComparingTo("4995022");
+    }
+
+    @Test
+    @DisplayName("П2: бронь сегодня, остаток обновлён сегодня — сегодня долг стоит, вперёд её тело уходит один раз")
+    void bookingToday_updatedToday_noSeam() throws Exception {
+        checkpoint(today.minusDays(40), 500_000);
+        JsonNode plan = mortgageSeries(29_978);
+        setPayment(debt(5_000_000, today.minusDays(10)), plan.get("recurringRuleId").asText(), "6");
+        checkpoint(today, 400_000);
+
+        JsonNode strategy = getJson("/api/v1/strategy/timeline?horizonMonths=12");
+
+        assertThat(debtNow()).isEqualByComparingTo("5000000");
+        assertThat(dec(point(strategy, current), "liabilities")).isEqualByComparingTo("5000000");
+        assertThat(dec(point(strategy, current.plusMonths(1)), "liabilities"))
+                .as("сегодняшний платёж и следующий — по разу").isEqualByComparingTo("4990019.11");
+    }
+
+    @Test
+    @DisplayName("П2: платёж закрыт обновлением — вперёд долг тает от уже уменьшенного")
+    void closedByUpdate_thenForward() throws Exception {
+        mortgageDueYesterday();
+        checkpoint(today, 400_000);
+
+        JsonNode strategy = getJson("/api/v1/strategy/timeline?horizonMonths=12");
+
+        assertThat(dec(point(strategy, current), "liabilities")).isEqualByComparingTo("4995022");
+        assertThat(dec(point(strategy, current.plusMonths(1)), "liabilities")).isEqualByComparingTo("4990019.11");
+    }
+
     @Test
     @DisplayName("V45: привязать можно только к долгу и только бронь расхода; брони — в списке с именем и суммой")
     void payment_validationAndOptions() throws Exception {
@@ -161,6 +279,37 @@ class DebtPaymentLinkIT {
         return objectMapper.readTree(json);
     }
 
+    /**
+     * Долг 5 000 000 под 6 %, оценён 10 дней назад, и его бронь 29 978 вчерашним числом, не оплаченная; остаток основной
+     * обновлён 40 дней назад. Серию задним числом завести нельзя — строку сдвигает база.
+     */
+    private UUID mortgageDueYesterday() throws Exception {
+        checkpoint(today.minusDays(40), 500_000);
+        JsonNode plan = mortgageSeries(29_978);
+        UUID id = UUID.fromString(plan.get("id").asText());
+        jdbc.update("UPDATE financial_events SET date = ? WHERE id = ?", today.minusDays(1), id);
+        setPayment(debt(5_000_000, today.minusDays(10)), plan.get("recurringRuleId").asText(), "6");
+        return id;
+    }
+
+    /** Единственный долг на «Капитале» — сколько сейчас. */
+    private BigDecimal debtNow() throws Exception {
+        return dec(getJson("/api/v1/capital/items?kind=LIABILITY").get(0), "currentValue");
+    }
+
+    /** «Должен» на точке графика капитала. */
+    private BigDecimal liabilitiesAt(LocalDate date) throws Exception {
+        for (JsonNode p : getJson("/api/v1/capital/trajectory?from=" + date + "&to=" + date).get("points")) {
+            if (date.toString().equals(p.get("date").asText())) return dec(p, "liabilities");
+        }
+        throw new AssertionError("нет точки " + date);
+    }
+
+    /** Строки, которые держит «Свободно». */
+    private List<String> heldByPocket() throws Exception {
+        return getJson("/api/v1/pocket").get("upcoming").findValuesAsText("id");
+    }
+
     private UUID debt(long value, LocalDate valuedAt) throws Exception {
         return item("LIABILITY", "Ипотека", value, valuedAt);
     }
@@ -192,10 +341,14 @@ class DebtPaymentLinkIT {
     }
 
     private void fact(UUID planId, long amount) throws Exception {
+        fact(planId, amount, today);
+    }
+
+    private void fact(UUID planId, long amount, LocalDate date) throws Exception {
         mockMvc.perform(post("/api/v1/events/{id}/facts", planId)
                         .header("Idempotency-Key", UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(Map.of("date", today.toString(), "factAmount", amount))))
+                        .content(objectMapper.writeValueAsString(Map.of("date", date.toString(), "factAmount", amount))))
                 .andExpect(status().isOk());
     }
 
