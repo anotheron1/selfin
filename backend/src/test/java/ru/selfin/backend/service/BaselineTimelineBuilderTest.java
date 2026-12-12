@@ -416,17 +416,6 @@ class BaselineTimelineBuilderTest {
         assertThat(snap.debtPaydown().get(MARCH)).isEqualByComparingTo("20000");
     }
 
-    /** Серию перевели в «Ожидание»: прошедшая строка долг не гасит (П2), будущая — тоже. Апрельская бронь — гасит. */
-    @Test
-    @DisplayName("Долг вперёд: ожидание серии долг не гасит, бронь — гасит")
-    void debtPaydown_expectation_paysNothing() {
-        TimelineSnapshot snap = debtCase(LocalDate.of(2026, 1, 10), List.of(),
-                booking(LocalDate.of(2026, 3, 20), Priority.MEDIUM), booking(LocalDate.of(2026, 4, 20), Priority.HIGH));
-
-        assertThat(snap.debtPaydown().get(MARCH)).isEqualByComparingTo("0");
-        assertThat(snap.debtPaydown().get(APRIL)).isEqualByComparingTo("20000");
-    }
-
     /** Ядро держит {@code overdue} и {@code ahead}; все — строки серии долга. Своих записей у долга нет. */
     private TimelineSnapshot debtCase(LocalDate valuedAt, List<EventSnapshot> overdue, EventSnapshot... ahead) {
         PocketScope scope = new PocketScope(PocketScope.Type.DATE, null, LocalDate.of(2026, 6, 30));

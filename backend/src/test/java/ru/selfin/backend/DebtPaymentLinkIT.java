@@ -253,6 +253,61 @@ class DebtPaymentLinkIT {
                 .isEqualByComparingTo("4990019.11");
     }
 
+    /** То же, но платёж прошлого месяца записали сегодня: он гасит своим месяцем — линия та же. */
+    @Test
+    @DisplayName("Долг вперёд: бронь прошлого месяца, записанная сегодня, — своим месяцем; линия не двигается")
+    void overdueBookingOfLastMonth_recordedToday_forwardLineStable() throws Exception {
+        checkpoint(today.minusDays(70), 500_000);
+        JsonNode plan = mortgageSeries(29_978);
+        LocalDate lastMonthEnd = current.minusMonths(1).atEndOfMonth();
+        UUID overdue = UUID.fromString(jdbc.queryForObject("UPDATE financial_events SET date = ? WHERE id = (SELECT id "
+                + "FROM financial_events WHERE recurring_rule_id = ? AND date > ? ORDER BY date LIMIT 1) RETURNING id",
+                String.class, lastMonthEnd, UUID.fromString(plan.get("recurringRuleId").asText()), today));
+        setPayment(debt(5_000_000, lastMonthEnd.minusDays(10)), plan.get("recurringRuleId").asText(), "6");
+
+        fact(overdue, 29_978);
+
+        assertThat(debtNow()).isEqualByComparingTo("4995022");
+        assertThat(dec(point(getJson("/api/v1/strategy/timeline?horizonMonths=12"), current.plusMonths(1)), "liabilities"))
+                .isEqualByComparingTo("4990019.11");
+    }
+
+    /** Платёж в день оценки уже в ней — и записанный позже, той же бронью. */
+    @Test
+    @DisplayName("V45: бронь в день оценки, записанная позже, долг второй раз не гасит")
+    void bookingOnValuationDay_recordedLater_alreadyInIt() throws Exception {
+        UUID plan = mortgageDueYesterday();
+        jdbc.update("UPDATE financial_events SET date = ? WHERE id = ?", today.minusDays(10), plan);
+
+        fact(plan, 29_978);
+
+        assertThat(debtNow()).isEqualByComparingTo("5000000");
+    }
+
+    /**
+     * Досрочка (решение 82): записал платёж раньше даты брони — гасит сразу, записью; ввёл число банка — платёж уже
+     * в оценке.
+     */
+    @Test
+    @DisplayName("V45: платёж записан раньше брони — гасит сразу; потом «Переоценить» — долг по оценке")
+    void earlyRecorded_thenRevalued_alreadyInIt() throws Exception {
+        checkpoint(today.minusDays(40), 500_000);
+        JsonNode plan = mortgageSeries(29_978);
+        UUID debt = debt(5_000_000, today.minusDays(10));
+        setPayment(debt, plan.get("recurringRuleId").asText(), "6");
+        UUID ahead = UUID.fromString(plan.get("id").asText());
+        jdbc.update("UPDATE financial_events SET date = ? WHERE id = ?", today.plusDays(10), ahead);
+        fact(ahead, 29_978);
+        assertThat(debtNow()).isEqualByComparingTo("4995022");
+
+        mockMvc.perform(post("/api/v1/capital/items/{id}/revaluations", debt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("value", 4_990_000, "valuedAt", today.toString()))))
+                .andExpect(status().is2xxSuccessful());
+
+        assertThat(debtNow()).isEqualByComparingTo("4990000");
+    }
+
     @Test
     @DisplayName("V45: привязать можно только к долгу и только бронь расхода; брони — в списке с именем и суммой")
     void payment_validationAndOptions() throws Exception {

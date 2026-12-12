@@ -476,8 +476,11 @@ public interface FinancialEventRepository extends JpaRepository<FinancialEvent, 
     /**
      * Внесённые платежи правил за ({@code from}, {@code to}] — записи-факты к строкам серии (V45, долг с привязанным
      * платежом). Факт правила не наследует — оно у родителя (см. {@code FinancialEventService}).
+     *
+     * <p>Окно — по дате записи: записанное позже прошлой точки в ней не оплачено. Дата платежа — дата брони: так её
+     * вперёд считает ядро, и линия долга от записи не прыгает; бронь не новее оценки уже в ней.
      */
-    @Query("SELECT p.recurringRule.id AS ruleId, f.date AS date, f.factAmount AS amount " +
+    @Query("SELECT p.recurringRule.id AS ruleId, p.date AS date, f.factAmount AS amount " +
            "FROM FinancialEvent f, FinancialEvent p " +
            "WHERE f.parentEventId = p.id AND p.recurringRule.id IN :ruleIds " +
            "  AND f.deleted = false AND f.eventKind = ru.selfin.backend.model.EventKind.FACT " +
