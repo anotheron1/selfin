@@ -1403,6 +1403,145 @@ class RecurringEventControllerIT {
                 .content(body));
     }
 
+    // ─────────────────────────────────────────────────────────────────────────
+    // П4 (решение 84, ANO-266): серия помнит пропуск, сдвиг и оплаченный месяц
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /** Правка серии формой карточки с другой датой: число — из даты, как шлёт фронт ({@code planEditDto}). */
+    private void putSeries(String eventId, String scope, LocalDate date, String categoryId, long amount,
+                           LocalDate endDate) throws Exception {
+        putSeries(eventId, scope, date, date.getDayOfMonth(), categoryId, amount, endDate);
+    }
+
+    /** Дату не трогали — фронт шлёт прежнее число серии, а дата — та, на которой стоит строка. */
+    private void putSeries(String eventId, String scope, LocalDate date, int dayOfMonth, String categoryId, long amount,
+                           LocalDate endDate) throws Exception {
+        mockMvc.perform(put("/api/v1/events/" + eventId).param("scope", scope)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                            {"date": "%s", "categoryId": "%s", "type": "EXPENSE", "plannedAmount": %d,
+                             "priority": "HIGH", "description": "Аренда",
+                             "recurring": {"frequency": "MONTHLY", "dayOfMonth": %d, "endDate": "%s"}}
+                            """.formatted(date, categoryId, amount, dayOfMonth, endDate)))
+                .andExpect(status().isOk());
+    }
+
+    /** «Изменить этот»: только эта строка, на другую дату. */
+    private void shift(String eventId, LocalDate to, String categoryId) throws Exception {
+        mockMvc.perform(put("/api/v1/events/" + eventId).param("scope", "THIS")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                            {"date": "%s", "categoryId": "%s", "type": "EXPENSE", "plannedAmount": 2300,
+                             "priority": "HIGH", "description": "Аренда"}
+                            """.formatted(to, categoryId)))
+                .andExpect(status().isOk());
+    }
+
+    /** «Свободно» на полгода вперёд: все строки серии внутри срока. */
+    private java.math.BigDecimal free() throws Exception {
+        String body = mockMvc.perform(get("/api/v1/pocket").param("scope", "MONTHS:6"))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        return new java.math.BigDecimal(objectMapper.readTree(body).get("pocket").asText());
+    }
+
+    private List<String> datesOfRule(UUID ruleId, LocalDate from, LocalDate to) throws Exception {
+        return eventsOfRule(ruleId, from, to).stream().map(e -> (String) e.get("date")).toList();
+    }
+
+    @Test
+    void editSeries_remembersSkipShiftAndPaidMonth_freeMoneyUnchanged() throws Exception {
+        String cat = createCategory("Аренда-П4", "EXPENSE");
+        LocalDate m1 = LocalDate.now().plusMonths(1).withDayOfMonth(10);
+        LocalDate m2 = m1.plusMonths(1), m3 = m1.plusMonths(2), m4 = m1.plusMonths(3);
+        LocalDate from = m1.withDayOfMonth(1), to = m4.plusMonths(1);
+        UUID ruleId = UUID.fromString(createSchedule(cat, m1, m4, "MONTHLY", "Аренда").get("recurringRuleId").asText());
+        List<Map<String, Object>> rows = eventsOfRule(ruleId, from, to);
+        String id1 = (String) rows.get(0).get("id"), id2 = (String) rows.get(1).get("id"), id3 = (String) rows.get(2).get("id");
+
+        // Пропуск m1, сдвиг m2 на 13-е, 800 из 2 300 по m3.
+        mockMvc.perform(delete("/api/v1/events/" + id1).param("scope", "THIS")).andExpect(status().isNoContent());
+        shift(id2, m2.plusDays(3), cat);
+        mockMvc.perform(post("/api/v1/events/" + id3 + "/facts").header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"date\": \"" + LocalDate.now() + "\", \"factAmount\": 800}"))
+                .andExpect(status().isOk());
+        java.math.BigDecimal before = free();
+
+        // 1. «Изменить серию» — те же число и сумма: строки, которые человек трогал, остаются, как он их оставил.
+        putSeries((String) eventsOfRule(ruleId, from, to).get(2).get("id"), "ALL", m4, cat, 2300, m4);
+        assertThat(datesOfRule(ruleId, from, to)).as("пропуск не вернулся, сдвинутая — на своей дате")
+                .containsExactly(m2.plusDays(3).toString(), m3.toString(), m4.toString());
+        assertThat(eventsOfRule(ruleId, from, to).get(1)).containsEntry("id", id3).containsEntry("linkedFactsCount", 1);
+        assertThat(free()).isEqualByComparingTo(before);
+
+        // 2. «Этот и дальше» с частично оплаченной строки, число 10 → 20: в её месяце второй строки нет.
+        putSeries(id3, "FOLLOWING", m3.withDayOfMonth(20), cat, 2300, m4.withDayOfMonth(20));
+        assertThat(datesOfRule(ruleId, from, to))
+                .containsExactly(m2.plusDays(3).toString(), m3.toString(), m4.withDayOfMonth(20).toString());
+        assertThat(free()).isEqualByComparingTo(before);
+
+        // 3. «Изменить серию» суммой 2 500 и числом 25: сдвинутая остаётся на своей дате с новой суммой,
+        //    оплаченная частью — как была; «Свободно» меньше на 200 у двух открытых строк.
+        String id4 = (String) eventsOfRule(ruleId, from, to).get(2).get("id");
+        putSeries(id4, "ALL", m4.withDayOfMonth(25), cat, 2500, m4.withDayOfMonth(25));
+        List<Map<String, Object>> after = eventsOfRule(ruleId, from, to);
+        assertThat(after).extracting(e -> (String) e.get("date"))
+                .containsExactly(m2.plusDays(3).toString(), m3.toString(), m4.withDayOfMonth(25).toString());
+        assertThat(after).extracting(e -> ((Number) e.get("plannedAmount")).intValue()).containsExactly(2500, 2300, 2500);
+        assertThat(free()).isEqualByComparingTo(before.subtract(new java.math.BigDecimal("400")));
+    }
+
+    @Test
+    void rowsShiftedIntoNextMonth_stayPaymentsOfTheirOwnMonth() throws Exception {
+        String cat = createCategory("Кружок-П4", "EXPENSE");
+        LocalDate m1 = LocalDate.now().plusMonths(1).withDayOfMonth(10);
+        LocalDate m2 = m1.plusMonths(1), m3 = m1.plusMonths(2), m4 = m1.plusMonths(3);
+        LocalDate from = m1.withDayOfMonth(1), to = m4.plusMonths(1);
+        UUID ruleId = UUID.fromString(createSchedule(cat, m1, m4, "MONTHLY", "Кружок").get("recurringRuleId").asText());
+        List<Map<String, Object>> rows = eventsOfRule(ruleId, from, to);
+        String id3 = (String) rows.get(2).get("id");
+        // Платёж m2 перенесён на 2-е число m3, платёж m3 — на 2-е число m4 и оплачен частью.
+        shift((String) rows.get(1).get("id"), m3.withDayOfMonth(2), cat);
+        shift(id3, m4.withDayOfMonth(2), cat);
+        mockMvc.perform(post("/api/v1/events/" + id3 + "/facts").header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"date\": \"" + LocalDate.now() + "\", \"factAmount\": 800}"))
+                .andExpect(status().isOk());
+
+        // «Этот и дальше» с оплаченной частью строки m3 (стоит уже в m4): перестройка — с m3, по дате правила.
+        putSeries(id3, "FOLLOWING", m4.withDayOfMonth(2), 10, cat, 2400, m4);
+        List<Map<String, Object>> after = eventsOfRule(ruleId, from, to);
+        assertThat(after).extracting(e -> (String) e.get("date")).as("m2 — в m3 на своей дате; в m3 своей строки нет: "
+                        + "его платёж оплачен частью в m4; у m4 — своя строка")
+                .containsExactly(m1.toString(), m3.withDayOfMonth(2).toString(), m4.withDayOfMonth(2).toString(), m4.toString());
+        assertThat(after.get(2)).containsEntry("id", id3).containsEntry("linkedFactsCount", 1);
+    }
+
+    @Test
+    void endedSeries_extendedAgain_returnsEndedRowsOnRuleDay() throws Exception {
+        String cat = createCategory("Связь-П4", "EXPENSE");
+        LocalDate m1 = LocalDate.now().plusMonths(1).withDayOfMonth(10);
+        LocalDate m2 = m1.plusMonths(1), m3 = m1.plusMonths(2), m4 = m1.plusMonths(3);
+        LocalDate from = m1.withDayOfMonth(1), to = m4.plusMonths(1);
+        UUID ruleId = UUID.fromString(createSchedule(cat, m1, m4, "MONTHLY", "Связь").get("recurringRuleId").asText());
+        List<Map<String, Object>> rows = eventsOfRule(ruleId, from, to);
+        shift((String) rows.get(2).get("id"), m3.plusDays(2), cat);
+        shift((String) rows.get(3).get("id"), m4.plusDays(2), cat);
+
+        // «Закончить серию» со сдвинутой m3 (конец — её дата, как шлёт endSeriesDto): m4 снята перестройкой.
+        putSeries((String) rows.get(2).get("id"), "FOLLOWING", m3.plusDays(2), 10, cat, 2300, m3.plusDays(2));
+        assertThat(datesOfRule(ruleId, from, to)).containsExactly(m1.toString(), m2.toString(), m3.plusDays(2).toString());
+        // «Удалить этот и дальше» с неё же: снята удалением серии.
+        String id3 = (String) eventsOfRule(ruleId, from, to).get(2).get("id");
+        mockMvc.perform(delete("/api/v1/events/" + id3).param("scope", "FOLLOWING")).andExpect(status().isNoContent());
+        assertThat(datesOfRule(ruleId, from, to)).containsExactly(m1.toString(), m2.toString());
+
+        // Серию продлили снова — снятые с концом серии месяцы не пропуски: строки встают на число правила.
+        putSeries((String) eventsOfRule(ruleId, from, to).get(0).get("id"), "ALL", m1, cat, 2300, m4);
+        assertThat(datesOfRule(ruleId, from, to))
+                .containsExactly(m1.toString(), m2.toString(), m3.toString(), m4.toString());
+    }
+
     @SuppressWarnings("unchecked")
     private List<Map<String, Object>> eventsOfRule(UUID ruleId, LocalDate from, LocalDate to) throws Exception {
         String listJson = mockMvc.perform(get("/api/v1/events")

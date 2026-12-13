@@ -457,6 +457,62 @@ class FinancialEventServiceTest {
 
         verifyNoInteractions(ruleService);
         assertThat(event.getPlannedAmount()).isEqualByComparingTo("6000");
+        assertThat(event.getRuleDate()).as("дата та же — это не сдвиг, серия правит строку дальше").isNull();
+    }
+
+    @Test
+    @DisplayName("П4: сдвиг строки серии «Изменить этот» — строка помнит дату правила, с которой её сдвинули, и только первую")
+    void update_THIS_shiftOfSeriesRow_remembersRuleDate() {
+        UUID id = UUID.randomUUID();
+        Category cat = category();
+        LocalDate ruleDate = LocalDate.now().plusMonths(1).withDayOfMonth(10);
+        FinancialEvent event = FinancialEvent.builder()
+                .id(id).eventKind(EventKind.PLAN).category(cat)
+                .type(EventType.EXPENSE).plannedAmount(new BigDecimal("5000"))
+                .date(ruleDate).status(EventStatus.PLANNED).priority(Priority.HIGH)
+                .recurringRule(RecurringRule.builder().id(UUID.randomUUID()).build()).deleted(false).build();
+        when(eventRepository.findById(id)).thenReturn(Optional.of(event));
+        when(categoryRepository.findById(cat.getId())).thenReturn(Optional.of(cat));
+        when(eventRepository.save(any(FinancialEvent.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        service.update(id, ScopeEnum.THIS, new FinancialEventCreateDto(ruleDate.plusDays(3), cat.getId(),
+                EventType.EXPENSE, new BigDecimal("5000"), Priority.HIGH, null, null, null, null));
+        service.update(id, ScopeEnum.THIS, new FinancialEventCreateDto(ruleDate.plusDays(5), cat.getId(),
+                EventType.EXPENSE, new BigDecimal("5000"), Priority.HIGH, null, null, null, null));
+
+        assertThat(event.getDate()).isEqualTo(ruleDate.plusDays(5));
+        assertThat(event.getRuleDate()).isEqualTo(ruleDate);
+
+        // Разовая строка — не серия: перенос даты правила у неё не оставляет.
+        event.setRecurringRule(null);
+        event.setRuleDate(null);
+        service.update(id, ScopeEnum.THIS, new FinancialEventCreateDto(ruleDate.plusDays(7), cat.getId(),
+                EventType.EXPENSE, new BigDecimal("5000"), Priority.HIGH, null, null, null, null));
+        assertThat(event.getRuleDate()).isNull();
+    }
+
+    @Test
+    @DisplayName("П4: «Этот и дальше» со сдвинутой строки — перестройка с периода её даты правила, а не новой даты")
+    void update_FOLLOWING_fromShiftedRow_regeneratesFromRuleDatePeriod() {
+        UUID id = UUID.randomUUID();
+        Category cat = category();
+        RecurringRule rule = RecurringRule.builder().id(UUID.randomUUID()).category(cat).eventType(EventType.EXPENSE)
+                .frequency(RecurringFrequency.MONTHLY).startDate(LocalDate.now().minusMonths(2)).build();
+        LocalDate ruleDate = LocalDate.now().plusMonths(1).withDayOfMonth(28);
+        FinancialEvent event = FinancialEvent.builder()
+                .id(id).eventKind(EventKind.PLAN).category(cat)
+                .type(EventType.EXPENSE).plannedAmount(new BigDecimal("5000"))
+                .date(ruleDate.plusMonths(1).withDayOfMonth(2)).ruleDate(ruleDate)
+                .status(EventStatus.PLANNED).priority(Priority.HIGH).recurringRule(rule).deleted(false).build();
+        when(eventRepository.findById(id)).thenReturn(Optional.of(event));
+        when(categoryRepository.findById(cat.getId())).thenReturn(Optional.of(cat));
+        when(eventRepository.findFirstByRecurringRuleIdAndDeletedFalseAndDateGreaterThanEqualOrderByDateAsc(
+                rule.getId(), ruleDate.withDayOfMonth(1))).thenReturn(Optional.of(event));
+
+        service.update(id, ScopeEnum.FOLLOWING, new FinancialEventCreateDto(event.getDate(), cat.getId(),
+                EventType.EXPENSE, new BigDecimal("7000"), null, null, null, null, null));
+
+        verify(ruleService).regenerate(rule, ruleDate.withDayOfMonth(1));
     }
 
     @Test
@@ -728,8 +784,32 @@ class FinancialEventServiceTest {
         service.delete(id, ScopeEnum.THIS);
 
         assertThat(event.isDeleted()).isTrue();
+        assertThat(event.getRuleDate()).as("не серия — пропуска нет").isNull();
         verify(eventRepository).save(event);
         verifyNoInteractions(ruleService);
+    }
+
+    @Test
+    @DisplayName("П4: «Пропустить» строку серии — снятая строка помнит дату правила; сдвинутую раньше — первую")
+    void delete_THIS_seriesRow_remembersRuleDate() {
+        RecurringRule rule = RecurringRule.builder().id(UUID.randomUUID()).build();
+        LocalDate date = LocalDate.now().plusMonths(1);
+        FinancialEvent skipped = FinancialEvent.builder().id(UUID.randomUUID()).eventKind(EventKind.PLAN)
+                .category(category()).type(EventType.EXPENSE).date(date).status(EventStatus.PLANNED)
+                .priority(Priority.HIGH).recurringRule(rule).deleted(false).build();
+        FinancialEvent shifted = FinancialEvent.builder().id(UUID.randomUUID()).eventKind(EventKind.PLAN)
+                .category(category()).type(EventType.EXPENSE).date(date.plusMonths(1).plusDays(2))
+                .ruleDate(date.plusMonths(1)).status(EventStatus.PLANNED)
+                .priority(Priority.HIGH).recurringRule(rule).deleted(false).build();
+        when(eventRepository.findById(skipped.getId())).thenReturn(Optional.of(skipped));
+        when(eventRepository.findById(shifted.getId())).thenReturn(Optional.of(shifted));
+
+        service.delete(skipped.getId(), ScopeEnum.THIS);
+        service.delete(shifted.getId(), ScopeEnum.THIS);
+
+        assertThat(skipped.isDeleted()).isTrue();
+        assertThat(skipped.getRuleDate()).isEqualTo(date);
+        assertThat(shifted.getRuleDate()).isEqualTo(date.plusMonths(1));
     }
 
     @Test

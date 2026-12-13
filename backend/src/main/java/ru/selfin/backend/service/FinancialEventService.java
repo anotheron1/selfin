@@ -17,7 +17,6 @@ import ru.selfin.backend.repository.*;
 
 import java.math.BigDecimal;
 import java.time.Clock;
-import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.util.*;
 import java.util.stream.Collectors;
@@ -434,6 +433,10 @@ public class FinancialEventService {
 
         if (scope == ScopeEnum.THIS) {
             Category category = resolveCategoryForUpdate(event.getCategory(), dto.type(), dto.categoryId());
+            // П4 (решение 84): сдвиг строки серии — серия помнит, с какой даты правила её сдвинули (первой).
+            if (rule != null && event.getRuleDate() == null && !Objects.equals(dto.date(), event.getDate())) {
+                event.setRuleDate(event.getDate());
+            }
             applyDto(event, dto, category);
             FinancialEvent saved = eventRepository.save(event);
             // Ревью #45: плановую сумму только что могли поднять поверх уже уплаченного —
@@ -454,12 +457,10 @@ public class FinancialEventService {
         // Срез 3 п. 5: число/день недели серии могло смениться — правленая строка встаёт на новое
         // место своего периода (недели/месяца/года). Поэтому «этот и дальше» перестраивается с начала
         // периода, а не с даты строки: иначе сдвиг раньше прежнего снимал строку периода и не ставил новую.
+        // Период сдвинутой строки — по её дате правила (П4): перенесённая в чужой месяц — платёж своего.
         RecurringFrequency freq = rule.getFrequency() != null ? rule.getFrequency() : RecurringFrequency.MONTHLY;
-        LocalDate period = switch (freq) {
-            case WEEKLY -> event.getDate().with(DayOfWeek.MONDAY);
-            case YEARLY -> event.getDate().withDayOfYear(1);
-            case MONTHLY -> event.getDate().withDayOfMonth(1);
-        };
+        LocalDate period = RecurringRuleService.periodStart(freq,
+                event.getRuleDate() != null ? event.getRuleDate() : event.getDate());
         LocalDate regenerateFrom = (scope == ScopeEnum.FOLLOWING) ? period : rule.getStartDate();
         ruleService.regenerate(rule, regenerateFrom);
 
@@ -1018,6 +1019,10 @@ public class FinancialEventService {
                 }
             }
 
+            // П4 (решение 84): пропуск строки серии — перестройка серии её не вернёт. Сдвинутая помнит первую дату.
+            if (event.getRecurringRule() != null && event.getRuleDate() == null) {
+                event.setRuleDate(event.getDate());
+            }
             event.setDeleted(true);
             eventRepository.save(event);
             eventRepository.flush();
