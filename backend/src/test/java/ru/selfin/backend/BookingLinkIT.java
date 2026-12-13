@@ -127,6 +127,7 @@ class BookingLinkIT {
         JsonNode linked = json(link(fact.get("id").asText(), rent).andExpect(status().isOk()));
 
         assertThat(linked.get("categoryId").asText()).isEqualTo(housing);
+        assertThat(linked.get("priority").asText()).as("вид — от брони (решение 51)").isEqualTo("HIGH");
         assertThat(new BigDecimal(json(preview(products, today).andExpect(status().isOk())).get("recorded").asText()))
                 .as("у ожидания записей больше нет").isEqualByComparingTo("0");
     }

@@ -345,23 +345,21 @@ public class FinancialEventService {
      * человек: правило сходства спрашивает подсказка, а не ручка. Одна транзакция, без «удалить и записать заново».
      *
      * <p>Встав к брони, запись берёт у неё категорию и вид (решение 51) и гасит её, как «Оплачено»; прежняя строка — бронь
-     * или ожидание — пересчитывается. Отвязанная запись — как новая без брони: к ожиданию встаёт по правилу п. 1.
+     * или ожидание — пересчитывается. Отвязанная запись остаётся без плана: вид у неё — брони, к ожиданию она не встаёт.
      *
      * @param planId бронь; {@code null} — без брони
      * @throws ResourceNotFoundException запись или бронь не найдены
-     * @throws ResponseStatusException   400 — перевод, запись «частями», строка — не бронь или другого типа
+     * @throws ResponseStatusException   400 — запись «частями», строка — не бронь или другого типа (перевод в копилку —
+     *                                   тоже: брони перевода не бывает)
      */
     @Transactional
     public FinancialEventDto setBooking(UUID factId, UUID planId) {
         FinancialEvent fact = eventRepository.findById(factId)
                 .filter(e -> !e.isDeleted() && e.getEventKind() == EventKind.FACT)
                 .orElseThrow(() -> new ResourceNotFoundException("FinancialEvent (FACT)", factId));
-        if (fact.getType() == EventType.FUND_TRANSFER) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A transfer into a fund has no booking");
-        }
         FinancialEvent oldParent = fact.getParentEventId() == null ? null
                 : eventRepository.findById(fact.getParentEventId()).filter(p -> !p.isDeleted()).orElse(null);
-        FinancialEvent plan;
+        FinancialEvent plan = null;
         if (planId != null) {
             plan = eventRepository.findById(planId)
                     .filter(e -> !e.isDeleted() && e.getEventKind() == EventKind.PLAN)
@@ -376,10 +374,8 @@ public class FinancialEventService {
             }
             fact.setCategory(plan.getCategory());
             fact.setPriority(plan.getPriority());
-        } else {
-            if (oldParent == null || oldParent.getPriority() != Priority.HIGH) return toDto(fact, null, oldParent);
-            plan = expectationFor(fact.getDate(), fact.getCategory(), fact.getType(), fact.getPriority(), fact.isOnCredit())
-                    .orElse(null);
+        } else if (oldParent == null || oldParent.getPriority() != Priority.HIGH) {
+            return toDto(fact, null, oldParent);   // брони и так нет
         }
         fact.setParentEventId(plan != null ? plan.getId() : null);
         FinancialEvent saved = eventRepository.save(fact);

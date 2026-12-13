@@ -707,6 +707,17 @@ describe('интерактивные потоки: запись и бронь (�
         expect(hintIn(m.container)).toBeUndefined();
         await m.unmount();
     });
+    it('правка записи — подсказки нет: привязка у записанной — из карточки', async () => {
+        const fact = mkEvent({ id: 'f1', eventKind: 'FACT', factAmount: 40000, plannedAmount: null, categoryId: 'rent', priority: 'HIGH' });
+        const m = mount(<QuickAddModal edit={{ event: fact, scope: 'THIS' }} onClose={() => {}} onSuccess={() => {}} />);
+        await m.render();
+        await act(async () => { vi.advanceTimersByTime(300); });
+        await flush();
+        expect(apiMocks.fetchBookingMatches).not.toHaveBeenCalled();
+        expect(hintIn(m.container)).toBeUndefined();
+        await m.unmount();
+    });
+
     it('похожей брони нет — строки нет', async () => {
         apiMocks.fetchBookingMatches.mockResolvedValue([]);
         const m = await fillForm();
