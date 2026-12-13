@@ -72,12 +72,13 @@ class KeycloakAccessTest {
         RSAKey key = new RSAKeyGenerator(2048).keyID("test-key").generate();
         Instant future = Instant.now().plusSeconds(120);
         var tokenResponse = new AtomicReference<String>();
-        try (var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0)) {
-            server.createContext("/protocol/openid-connect/certs", exchange ->
-                    respond(exchange, new JWKSet(key.toPublicJWK()).toString()));
-            server.createContext("/protocol/openid-connect/token", exchange ->
-                    respond(exchange, "{\"access_token\":\"" + tokenResponse.get() + "\"}"));
-            server.start();
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/protocol/openid-connect/certs", exchange ->
+                respond(exchange, new JWKSet(key.toPublicJWK()).toString()));
+        server.createContext("/protocol/openid-connect/token", exchange ->
+                respond(exchange, "{\"access_token\":\"" + tokenResponse.get() + "\"}"));
+        server.start();
+        try {
             var access = new KeycloakAccess(ISSUER, URI.create("http://127.0.0.1:" + server.getAddress().getPort()),
                     RESOURCE, "test-only");
             String inbound = token(key, ISSUER, List.of(RESOURCE, "selfin-mcp"), future, "login");
@@ -91,6 +92,8 @@ class KeycloakAccessTest {
                 if (sid.equals("login")) assertEquals(tokenResponse.get(), delegated.get());
                 else assertThrows(IOException.class, delegated::get);
             }
+        } finally {
+            server.stop(0);
         }
     }
 
