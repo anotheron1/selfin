@@ -13,6 +13,7 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -20,6 +21,7 @@ import ru.selfin.backend.service.Consent;
 import ru.selfin.backend.service.OwnerService;
 
 import javax.sql.DataSource;
+import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.util.List;
@@ -60,6 +62,7 @@ class EntryDraftIT {
     void seed() {
         today = LocalDate.now(clock);
         owner = OwnerService.SYNTHETIC_OWNER;
+        jdbc.update("DELETE FROM mcp_write_usage");
         jdbc.update("DELETE FROM entry_drafts");
         jdbc.update("DELETE FROM fund_transactions");
         jdbc.update("DELETE FROM financial_events");
@@ -399,6 +402,103 @@ class EntryDraftIT {
     }
 
     @Test
+    void remoteQuotaCountsCommittedRowsOnceAndUndoDoesNotRefund() throws Exception {
+        usedAt(owner, 300, today.minusDays(1).atStartOfDay(clock.getZone()).toInstant());
+        String id = prepare(expenseRequest("17.01", ""), UUID.randomUUID(), 200)
+                .path("draftId").asText();
+        JsonNode receipt = read(mvc.perform(post(API + "/" + id + "/commit").with(remoteMcp())), 201);
+        assertThat(usage(owner)).isEqualTo(1);
+
+        assertThat(read(mvc.perform(post(API + "/" + id + "/commit").with(remoteMcp())), 200))
+                .isEqualTo(receipt);
+        assertThat(usage(owner)).isEqualTo(1);
+
+        JsonNode preview = previewUndo(id, null);
+        var body = json.createObjectNode().putNull("ref")
+                .put("previewToken", preview.path("previewToken").asText());
+        read(mvc.perform(post(API + "/" + id + "/undo").with(remoteMcp())
+                .contentType(MediaType.APPLICATION_JSON).content(body.toString())), 201);
+        assertThat(usage(owner)).isEqualTo(1);
+
+        String declined = prepare(expenseRequest("19.01", ""), UUID.randomUUID(), 200)
+                .path("draftId").asText();
+        read(mvc.perform(post(API + "/" + declined + "/decline").with(remoteMcp())), 200);
+        assertThat(usage(owner)).isEqualTo(1);
+    }
+
+    @Test
+    void remoteDraftOverRemainingQuotaRollsBackAsOneBatch() throws Exception {
+        used(owner, 299);
+        String id = prepare("""
+                {"source":"text","rows":[
+                    {"kind":"expense","amount":"20","name":"one","categoryId":"%1$s"},
+                    {"kind":"expense","amount":"21","name":"two","categoryId":"%1$s"}]}
+                """.formatted(expense), UUID.randomUUID(), 200).path("draftId").asText();
+
+        JsonNode rejected = read(mvc.perform(post(API + "/" + id + "/commit").with(remoteMcp())), 429);
+        assertThat(rejected.path("status").asText()).isEqualTo("rejected");
+        assertThat(rejected.path("reason").asText()).isEqualTo("daily_write_quota");
+        assertThat(usage(owner)).isEqualTo(299);
+        assertThat(financeCounts()).containsExactly(0L, 0L, 0L);
+        assertThat(read(mvc.perform(get(API + "/" + id)), 200).path("status").asText())
+                .isEqualTo("prepared");
+    }
+
+    @Test
+    void siteAndNonMcpBearerWritesDoNotUseRemoteQuota() throws Exception {
+        used(owner, 300);
+        String site = prepare(expenseRequest("20", ""), UUID.randomUUID(), 200).path("draftId").asText();
+        read(mvc.perform(post(API + "/" + site + "/commit")), 201);
+
+        String stdio = prepare(expenseRequest("21", ",\"decision\":\"separate\""), UUID.randomUUID(), 200)
+                .path("draftId").asText();
+        read(mvc.perform(post(API + "/" + stdio + "/commit")
+                .with(jwt().jwt(j -> j.subject("user").claim("azp", "selfin-scripts")))), 201);
+
+        String remote = prepare(expenseRequest("22", ",\"decision\":\"separate\""), UUID.randomUUID(), 200)
+                .path("draftId").asText();
+        read(mvc.perform(post(API + "/" + remote + "/commit").with(remoteMcp())), 429);
+        assertThat(usage(owner)).isEqualTo(300);
+        assertThat(financeCounts()).containsExactly(2L, 0L, 0L);
+    }
+
+    @Test
+    void legacyPlanCountsGeneratedRowsAndReplayDoesNotChargeAgain() throws Exception {
+        UUID other = owners.resolve("quota-other-" + UUID.randomUUID(), Consent.current(clock));
+        used(other, 300);
+        UUID key = UUID.randomUUID();
+        LocalDate start = today.plusMonths(1).withDayOfMonth(1);
+        LocalDate end = start.plusMonths(2);
+        String request = """
+                {"date":"%1$s","type":"EXPENSE","categoryId":"%2$s","plannedAmount":100,
+                 "recurring":{"frequency":"MONTHLY","dayOfMonth":1,"startDate":"%1$s","endDate":"%3$s"}}
+                """.formatted(start, expense, end);
+
+        JsonNode created = read(mvc.perform(post("/api/v1/events").with(remoteMcp())
+                .header("Idempotency-Key", key).contentType(MediaType.APPLICATION_JSON).content(request)), 200);
+        String rule = created.path("recurringRuleId").asText();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM financial_events WHERE recurring_rule_id = ?::uuid",
+                Long.class, rule)).isEqualTo(3);
+        assertThat(usage(owner)).isEqualTo(3);
+
+        read(mvc.perform(post("/api/v1/events").with(remoteMcp())
+                .header("Idempotency-Key", key).contentType(MediaType.APPLICATION_JSON).content(request)), 200);
+        assertThat(usage(owner)).isEqualTo(3);
+        assertThat(usage(other)).isEqualTo(300);
+
+        jdbc.update("DELETE FROM mcp_write_usage WHERE user_id = ?", owner);
+        used(owner, 299);
+        long events = jdbc.queryForObject("SELECT count(*) FROM financial_events", Long.class);
+        long rules = jdbc.queryForObject("SELECT count(*) FROM recurring_rule", Long.class);
+        read(mvc.perform(post("/api/v1/events").with(remoteMcp())
+                .header("Idempotency-Key", UUID.randomUUID()).contentType(MediaType.APPLICATION_JSON)
+                .content(request)), 429);
+        assertThat(usage(owner)).isEqualTo(299);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM financial_events", Long.class)).isEqualTo(events);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM recurring_rule", Long.class)).isEqualTo(rules);
+    }
+
+    @Test
     void ambiguousAmountsAndDatesCannotBeSavedAndPagingIncludesEveryRow() throws Exception {
         for (String invalid : List.of("0", "100.001", "100000000000000000", "-1", "1 000", "1e2")) {
             assertThat(prepare(expenseRequest(invalid, ""), UUID.randomUUID(), 200).path("status").asText())
@@ -481,5 +581,27 @@ class EntryDraftIT {
     private boolean wrote() {
         return Boolean.TRUE.equals(jdbc.queryForObject("SELECT bool_or(wrote) FROM visit_days WHERE user_id = ?",
                 Boolean.class, owner));
+    }
+
+    private RequestPostProcessor remoteMcp() {
+        return jwt().jwt(j -> j.subject("user").claim("azp", "selfin-mcp"));
+    }
+
+    private void used(UUID user, int rows) {
+        usedAt(user, rows, clock.instant());
+    }
+
+    private void usedAt(UUID user, int rows, java.time.Instant at) {
+        jdbc.update("""
+                INSERT INTO mcp_write_usage (user_id, usage_day, row_count, updated_at)
+                VALUES (?, ?, ?, ?)
+                """, user, at.atZone(clock.getZone()).toLocalDate(), rows, Timestamp.from(at));
+    }
+
+    private long usage(UUID user) {
+        return jdbc.queryForObject("""
+                SELECT COALESCE(sum(row_count), 0) FROM mcp_write_usage
+                WHERE user_id = ? AND usage_day = ?
+                """, Long.class, user, today);
     }
 }

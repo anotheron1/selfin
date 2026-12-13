@@ -2,6 +2,7 @@ package ru.selfin.mcp;
 
 import io.modelcontextprotocol.json.McpJsonDefaults;
 import io.modelcontextprotocol.server.McpServer;
+import io.modelcontextprotocol.server.McpServerFeatures.SyncToolSpecification;
 import io.modelcontextprotocol.server.McpSyncServer;
 import io.modelcontextprotocol.server.McpSyncServerExchange;
 import io.modelcontextprotocol.server.transport.StdioServerTransportProvider;
@@ -13,6 +14,8 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.function.UnaryOperator;
 
 import static ru.selfin.mcp.McpText.*;
 
@@ -63,7 +66,15 @@ public final class SelfinMcp {
             }}
             """;
 
-    public static void main(String[] args) {
+    public static void main(String[] args) throws Exception {
+        if (args.length == 1 && "http".equals(args[0])) {
+            RemoteMcp.run();
+            return;
+        }
+        if (args.length == 1 && "provision-keycloak".equals(args[0])) {
+            ProvisionKeycloak.run();
+            return;
+        }
         String baseUrl = System.getenv("SELFIN_MCP_BASE_URL");
         String token = System.getenv("SELFIN_MCP_ACCESS_TOKEN");
         if (baseUrl == null || token == null) {
@@ -87,23 +98,22 @@ public final class SelfinMcp {
     }
 
     static McpSyncServer configure(McpServer.SyncSpecification<?> specification, SelfinClient selfin) {
+        var tools = new Tools(selfin, new PlanTools.State(), new EntryTools.State());
+        return configure(specification, exchange -> tools, UnaryOperator.identity());
+    }
+
+    static McpSyncServer configure(McpServer.SyncSpecification<?> specification,
+                                   Function<McpSyncServerExchange, Tools> tools,
+                                   UnaryOperator<SyncToolSpecification> decorate) {
         var tool = McpSchema.Tool.builder("get_available_money",
                         Map.of("type", "object", "properties", Map.of(), "additionalProperties", false))
                 .description(GET_AVAILABLE_MONEY)
                 .annotations(McpSchema.ToolAnnotations.builder().readOnlyHint(true).build())
                 .build();
-        var plans = new PlanTools(selfin);
-        var entries = new EntryTools(selfin);
-        var facts = new FactTools(selfin, entries);
-        var expensePreview = new ExpensePreview(selfin);
-        var analytics = new ExpenseAnalytics(selfin);
-        return specification
-                .requestTimeout(Duration.ofMinutes(2))
-                .serverInfo("selfin", "0.1.0")
-                .instructions(INSTRUCTIONS)
-                .capabilities(McpSchema.ServerCapabilities.builder().tools(false).build())
-                .toolCall(tool, (exchange, request) -> getAvailableMoney(selfin, request.arguments()))
-                .toolCall(planTool("search_expenses", true, SEARCH_EXPENSES, """
+        var registeredTools = List.of(
+                new SyncToolSpecification(tool, (exchange, request) ->
+                        getAvailableMoney(tools.apply(exchange).selfin, request.arguments())),
+                new SyncToolSpecification(planTool("search_expenses", true, SEARCH_EXPENSES, """
                         {"type":"object","additionalProperties":false,"properties":{
                             "from":{"type":"string","format":"date"},
                             "to":{"type":"string","format":"date"},
@@ -112,15 +122,15 @@ public final class SelfinMcp {
                             "includeEntries":{"type":"boolean","default":false}
                         }}
                         """), (exchange, request) -> planCall(() ->
-                        analytics.search(arguments(request, ExpenseAnalytics.Query.class))))
-                .toolCall(planTool("get_plan_fact", true, GET_PLAN_FACT, """
+                        tools.apply(exchange).analytics.search(arguments(request, ExpenseAnalytics.Query.class)))),
+                new SyncToolSpecification(planTool("get_plan_fact", true, GET_PLAN_FACT, """
                         {"type":"object","required":["month"],"additionalProperties":false,"properties":{
                             "month":{"type":"string","pattern":"^[0-9]{4}-[0-9]{2}$"},
                             "type":{"type":"string","enum":["EXPENSE","INCOME"]}
                         }}
                         """), (exchange, request) -> planCall(() ->
-                        analytics.planFact(arguments(request, ExpenseAnalytics.PlanFactQuery.class))))
-                .toolCall(planTool("preview_expense", true, PREVIEW_EXPENSE, """
+                        tools.apply(exchange).analytics.planFact(arguments(request, ExpenseAnalytics.PlanFactQuery.class)))),
+                new SyncToolSpecification(planTool("preview_expense", true, PREVIEW_EXPENSE, """
                         {"type":"object","required":["amount","date"],"additionalProperties":false,"properties":{
                             "amount":{"type":"string","pattern":"^[0-9]+([.][0-9]{1,2})?$"},
                             "date":{"type":"string","pattern":"^(tomorrow|today|[0-9]{4}-[0-9]{2}-[0-9]{2})$"},
@@ -128,8 +138,8 @@ public final class SelfinMcp {
                             "keepHorizon":{"type":"boolean","default":false}
                         }}
                         """), (exchange, request) -> planCall(() ->
-                        expensePreview.preview(arguments(request, ExpensePreview.Request.class))))
-                .toolCall(planTool("get_plan_context", true, GET_PLAN_CONTEXT, """
+                        tools.apply(exchange).expensePreview.preview(arguments(request, ExpensePreview.Request.class)))),
+                new SyncToolSpecification(planTool("get_plan_context", true, GET_PLAN_CONTEXT, """
                         {"type":"object","required":["name","month"],"additionalProperties":false,"properties":{
                             "name":{"type":"string","minLength":1,"maxLength":255},
                             "month":{"type":"string","pattern":"^[0-9]{4}-[0-9]{2}$"},
@@ -137,8 +147,8 @@ public final class SelfinMcp {
                             "includeHistory":{"type":"boolean","default":false}
                         }}
                         """), (exchange, request) -> planCall(() ->
-                        plans.context(arguments(request, PlanTools.ContextQuery.class))))
-                .toolCall(planTool("get_month_plan_context", true, GET_MONTH_PLAN_CONTEXT, """
+                        tools.apply(exchange).plans.context(arguments(request, PlanTools.ContextQuery.class)))),
+                new SyncToolSpecification(planTool("get_month_plan_context", true, GET_MONTH_PLAN_CONTEXT, """
                         {"type":"object","required":["month"],"additionalProperties":false,"properties":{
                             "month":{"type":"string","pattern":"^[0-9]{4}-[0-9]{2}$"},
                             "view":{"type":"string","enum":["both","plan","history"],"default":"both"},
@@ -147,17 +157,17 @@ public final class SelfinMcp {
                             "categoryId":{"type":"string","format":"uuid"}
                         }}
                         """), (exchange, request) -> planCall(() ->
-                        plans.monthContext(arguments(request, MonthPlanContext.Query.class))))
-                .toolCall(planTool("prepare_plan", true, PREPARE_PLAN, PREPARE_PLAN_SCHEMA), (exchange, request) -> planCall(() ->
-                        plans.prepare(arguments(request, PrepareRequest.class).rows())))
-                .toolCall(planTool("save_plan", false, SAVE_PLAN, """
+                        tools.apply(exchange).plans.monthContext(arguments(request, MonthPlanContext.Query.class)))),
+                new SyncToolSpecification(planTool("prepare_plan", true, PREPARE_PLAN, PREPARE_PLAN_SCHEMA), (exchange, request) -> planCall(() ->
+                        tools.apply(exchange).plans.prepare(arguments(request, PrepareRequest.class).rows()))),
+                new SyncToolSpecification(planTool("save_plan", false, SAVE_PLAN, """
                         {"type":"object","required":["draftId"],"additionalProperties":false,"properties":{
                             "draftId":{"type":"string","format":"uuid"}
                         }}
                         """), (exchange, request) -> planCall(() ->
-                        plans.save(arguments(request, SaveRequest.class).draftId(),
-                                lines -> confirm(exchange, CONFIRM_PLAN, lines))))
-                .toolCall(planTool("prepare_fact", true, PREPARE_FACT, """
+                        tools.apply(exchange).plans.save(arguments(request, SaveRequest.class).draftId(),
+                                lines -> confirm(exchange, CONFIRM_PLAN, lines)))),
+                new SyncToolSpecification(planTool("prepare_fact", true, PREPARE_FACT, """
                         {"type":"object","required":["amount"],"additionalProperties":false,"properties":{
                             "name":{"type":"string","minLength":1,"maxLength":255},
                             "amount":{"type":"string","pattern":"^[0-9]+([.][0-9]{1,2})?$"},
@@ -169,36 +179,36 @@ public final class SelfinMcp {
                             "separatePurchase":{"type":"boolean","default":false}
                         }}
                         """), (exchange, request) -> planCall(() ->
-                        facts.prepare(arguments(request, FactTools.Request.class))))
-                .toolCall(planTool("save_fact", false, SAVE_FACT, DRAFT_ID_SCHEMA), (exchange, request) -> planCall(() ->
-                        entries.save(draftId(request), true, lines -> confirm(exchange, CONFIRM_FACT, lines))))
-                .toolCall(planTool("get_entry_context", true, GET_ENTRY_CONTEXT, """
+                        tools.apply(exchange).facts.prepare(arguments(request, FactTools.Request.class)))),
+                new SyncToolSpecification(planTool("save_fact", false, SAVE_FACT, DRAFT_ID_SCHEMA), (exchange, request) -> planCall(() ->
+                        tools.apply(exchange).entries.save(draftId(request), true, lines -> confirm(exchange, CONFIRM_FACT, lines)))),
+                new SyncToolSpecification(planTool("get_entry_context", true, GET_ENTRY_CONTEXT, """
                         {"type":"object","additionalProperties":false,"properties":{
                             "section":{"type":"string","enum":["categories","funds","cards"]},%s}}
                         """.formatted(PAGE_FIELDS)), (exchange, request) -> planCall(() -> {
                     onlyKeys(request, "section", "offset", "limit");
-                    return entries.context(arguments(request, EntryQuery.class).section(), page(request));
-                }))
-                .toolCall(entryTool("prepare_entries", false, false, PREPARE_ENTRIES, PREPARE_ENTRIES_SCHEMA),
+                    return tools.apply(exchange).entries.context(arguments(request, EntryQuery.class).section(), page(request));
+                })),
+                new SyncToolSpecification(entryTool("prepare_entries", false, false, PREPARE_ENTRIES, PREPARE_ENTRIES_SCHEMA),
                         (exchange, request) -> planCall(() -> {
                             onlyKeys(request, "source", "sourceItemCount", "rows", "balances", "replacesDraftId");
                             if (request.arguments() != null && request.arguments().containsKey("sourceItemCount")
                                     && !(request.arguments().get("sourceItemCount") instanceof Integer)) {
                                 throw new IllegalArgumentException(INVALID_ARGUMENTS);
                             }
-                            return entries.prepare(arguments(request, EntryTools.Preparation.class));
-                        }))
-                .toolCall(planTool("get_entry_draft", true, GET_ENTRY_DRAFT, """
+                            return tools.apply(exchange).entries.prepare(arguments(request, EntryTools.Preparation.class));
+                        })),
+                new SyncToolSpecification(planTool("get_entry_draft", true, GET_ENTRY_DRAFT, """
                         {"type":"object","required":["draftId"],"additionalProperties":false,"properties":{
                             "draftId":{"type":"string","format":"uuid"},%s}}
                         """.formatted(PAGE_FIELDS)), (exchange, request) -> planCall(() -> {
                     onlyKeys(request, "draftId", "offset", "limit");
-                    return entries.get(arguments(request, SaveRequest.class).draftId(), page(request));
-                }))
-                .toolCall(entryTool("commit_entries", false, true, COMMIT_ENTRIES, DRAFT_ID_SCHEMA),
+                    return tools.apply(exchange).entries.get(arguments(request, SaveRequest.class).draftId(), page(request));
+                })),
+                new SyncToolSpecification(entryTool("commit_entries", false, true, COMMIT_ENTRIES, DRAFT_ID_SCHEMA),
                         (exchange, request) -> planCall(() ->
-                                entries.save(draftId(request), false, lines -> confirm(exchange, CONFIRM_ENTRIES, lines))))
-                .toolCall(entryTool("undo_entry", true, true, UNDO_ENTRY, """
+                                tools.apply(exchange).entries.save(draftId(request), false, lines -> confirm(exchange, CONFIRM_ENTRIES, lines)))),
+                new SyncToolSpecification(entryTool("undo_entry", true, true, UNDO_ENTRY, """
                         {"type":"object","additionalProperties":false,"properties":{
                             "draftId":{"type":"string","format":"uuid"},
                             "ref":{"type":"string","format":"uuid"}
@@ -206,9 +216,33 @@ public final class SelfinMcp {
                         """), (exchange, request) -> planCall(() -> {
                     onlyKeys(request, "draftId", "ref");
                     var choice = arguments(request, UndoRequest.class);
-                    return entries.undo(choice.draftId(), choice.ref(), lines -> confirm(exchange, CONFIRM_ENTRY_UNDO, lines));
-                }))
+                    return tools.apply(exchange).entries.undo(choice.draftId(), choice.ref(), lines -> confirm(exchange, CONFIRM_ENTRY_UNDO, lines));
+                })));
+        return specification
+                .requestTimeout(Duration.ofMinutes(2))
+                .serverInfo("selfin", "0.1.0")
+                .instructions(INSTRUCTIONS)
+                .capabilities(McpSchema.ServerCapabilities.builder().tools(false).build())
+                .tools(registeredTools.stream().map(decorate).toList())
                 .build();
+    }
+
+    static final class Tools {
+        private final SelfinClient selfin;
+        private final PlanTools plans;
+        private final EntryTools entries;
+        private final FactTools facts;
+        private final ExpensePreview expensePreview;
+        private final ExpenseAnalytics analytics;
+
+        Tools(SelfinClient selfin, PlanTools.State planState, EntryTools.State entryState) {
+            this.selfin = selfin;
+            plans = new PlanTools(selfin, planState);
+            entries = new EntryTools(selfin, entryState);
+            facts = new FactTools(selfin, entries);
+            expensePreview = new ExpensePreview(selfin);
+            analytics = new ExpenseAnalytics(selfin);
+        }
     }
 
     static McpSchema.CallToolResult getAvailableMoney(SelfinClient selfin, Map<String, Object> arguments) {
@@ -226,6 +260,7 @@ public final class SelfinMcp {
         } catch (SelfinClient.LoginException exception) {
             return error(LOGIN_REQUIRED);
         } catch (SelfinClient.ApiException exception) {
+            if (exception.consentRequired()) return error(CONSENT_REQUIRED);
             if (exception.accessDenied()) {
                 return error(ACCESS_DENIED);
             }
@@ -333,9 +368,10 @@ public final class SelfinMcp {
         } catch (SelfinClient.LoginException exception) {
             return error(LOGIN_REQUIRED);
         } catch (SelfinClient.ApiException exception) {
+            if (exception.consentRequired()) return error(CONSENT_REQUIRED);
             return error(exception.accessDenied()
                     ? ACCESS_DENIED
-                    : API_REJECTED);
+                    : exception.quotaExceeded() ? HTTP_WRITE_QUOTA : API_REJECTED);
         } catch (IOException exception) {
             return error(API_FAILED);
         } catch (InterruptedException exception) {
@@ -344,7 +380,7 @@ public final class SelfinMcp {
         }
     }
 
-    private static McpSchema.CallToolResult error(String message) {
+    static McpSchema.CallToolResult error(String message) {
         return McpSchema.CallToolResult.builder().addTextContent(message).isError(true).build();
     }
 

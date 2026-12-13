@@ -29,6 +29,7 @@ import java.util.stream.Collectors;
 public class FinancialEventService {
 
     private final FinancialEventRepository eventRepository;
+    private final McpWriteQuota mcpQuota;
     private final CategoryRepository categoryRepository;
     private final TargetFundRepository targetFundRepository;
     private final CategoryService categoryService;
@@ -164,6 +165,15 @@ public class FinancialEventService {
      */
     @Transactional
     public FinancialEventDto createIdempotent(UUID idempotencyKey, FinancialEventCreateDto dto) {
+        return createIdempotent(idempotencyKey, dto, true);
+    }
+
+    FinancialEventDto createDraftPlan(UUID idempotencyKey, FinancialEventCreateDto dto) {
+        return createIdempotent(idempotencyKey, dto, false);
+    }
+
+    private FinancialEventDto createIdempotent(UUID idempotencyKey, FinancialEventCreateDto dto,
+                                                boolean accountMcp) {
         requireFundOnlyForTransfer(dto);
         String normalizedDescription = descriptionFor(dto.type(), dto.description());
         return eventRepository.findByIdempotencyKey(idempotencyKey)
@@ -192,6 +202,9 @@ public class FinancialEventService {
                         head.setIdempotencyKey(idempotencyKey);
                         eventRepository.save(head);
                         // Tail events have null idempotency_key per spec §3.
+                        if (accountMcp) {
+                            mcpQuota.record(result.events().size());
+                        }
                         return toDto(head, null, null);
                     }
 
@@ -207,7 +220,9 @@ public class FinancialEventService {
                             .rawInput(dto.rawInput())
                             .targetFundId(dto.targetFundId())
                             .build();
-                    return toDto(eventRepository.save(event), null, null);
+                    var saved = toDto(eventRepository.save(event), null, null);
+                    if (accountMcp) mcpQuota.record(1);
+                    return saved;
                 });
     }
 
@@ -247,6 +262,15 @@ public class FinancialEventService {
      */
     @Transactional
     public FinancialEventDto createStandaloneFact(UUID idempotencyKey, StandaloneFactCreateDto dto) {
+        return createStandaloneFact(idempotencyKey, dto, true);
+    }
+
+    FinancialEventDto createDraftStandaloneFact(UUID idempotencyKey, StandaloneFactCreateDto dto) {
+        return createStandaloneFact(idempotencyKey, dto, false);
+    }
+
+    private FinancialEventDto createStandaloneFact(UUID idempotencyKey, StandaloneFactCreateDto dto,
+                                                    boolean accountMcp) {
         // ANO-192: повтор с тем же ключом — потерянный ответ, а не вторая трата.
         var recorded = eventRepository.findByIdempotencyKey(idempotencyKey);
         if (recorded.isPresent()) return toDto(recorded.get(), null, null);
@@ -286,6 +310,7 @@ public class FinancialEventService {
 
         FinancialEvent saved = eventRepository.save(fact);
         if (expectation != null) resettlePlan(expectation);
+        if (accountMcp) mcpQuota.record(1);
         return toDto(saved, null, expectation);
     }
 
@@ -623,6 +648,15 @@ public class FinancialEventService {
      */
     @Transactional
     public FinancialEventDto createLinkedFact(UUID planId, UUID idempotencyKey, FactCreateDto dto) {
+        return createLinkedFact(planId, idempotencyKey, dto, true);
+    }
+
+    FinancialEventDto createDraftLinkedFact(UUID planId, UUID idempotencyKey, FactCreateDto dto) {
+        return createLinkedFact(planId, idempotencyKey, dto, false);
+    }
+
+    private FinancialEventDto createLinkedFact(UUID planId, UUID idempotencyKey, FactCreateDto dto,
+                                                boolean accountMcp) {
         FinancialEvent plan = eventRepository.findById(planId)
                 .filter(e -> !e.isDeleted() && e.getEventKind() == EventKind.PLAN)
                 .orElseThrow(() -> new ResourceNotFoundException("FinancialEvent (PLAN)", planId));
@@ -701,6 +735,7 @@ public class FinancialEventService {
         }
         resettlePlan(plan);
 
+        if (accountMcp) mcpQuota.record(1);
         return toDto(savedFact, null, plan);
     }
 

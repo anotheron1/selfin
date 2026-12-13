@@ -23,10 +23,19 @@ final class EntryTools {
     private static final Set<String> OUTCOMES = Set.of("stale", "expired", "not_found", "conflict", "rejected", "unknown");
     private final SelfinClient selfin;
     // Approval is only a convenience for an interrupted request. The draft and receipts live in Selfin.
-    private final Map<UUID, Approval> approvals = new ConcurrentHashMap<>();
+    private final Map<UUID, Approval> approvals;
 
     EntryTools(SelfinClient selfin) {
+        this(selfin, new State());
+    }
+
+    EntryTools(SelfinClient selfin, State state) {
         this.selfin = selfin;
+        this.approvals = state.approvals;
+    }
+
+    static final class State {
+        private final Map<UUID, Approval> approvals = new ConcurrentHashMap<>();
     }
 
     Map<String, Object> context(String section, Page page) throws IOException, InterruptedException {
@@ -138,7 +147,8 @@ final class EntryTools {
         } catch (IOException | RuntimeException error) {
             if (!retry && error instanceof SelfinClient.ApiException api && api.rejectedWrite()) {
                 approvals.remove(id);
-                return outcome(id, "rejected", api.accessDenied() ? ACCESS_DENIED : WRITE_REJECTED);
+                return outcome(id, "rejected", api.accessDenied() ? ACCESS_DENIED
+                        : api.quotaExceeded() ? HTTP_WRITE_QUOTA : WRITE_REJECTED);
             }
             markUncertain(id);
             return outcome(id, "unknown", WRITE_UNKNOWN);

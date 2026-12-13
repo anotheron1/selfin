@@ -25,7 +25,7 @@ final class SelfinClient {
     private static final Set<String> LOOPBACK = Set.of("localhost", "127.0.0.1", "[::1]");
     private static final McpJsonMapper JSON = McpJsonDefaults.getMapper();
 
-    private final HttpClient http;
+    private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
     private final URI baseUrl;
     private final AccessToken accessToken;
 
@@ -34,17 +34,21 @@ final class SelfinClient {
     }
 
     SelfinClient(URI baseUrl, AccessToken accessToken) {
+        this(baseUrl, accessToken, false);
+    }
+
+    SelfinClient(URI baseUrl, AccessToken accessToken, boolean compose) {
         String host = baseUrl.getHost();
         String scheme = baseUrl.getScheme();
         String path = baseUrl.getPath();
         if (host == null || baseUrl.getUserInfo() != null || baseUrl.getQuery() != null
                 || baseUrl.getFragment() != null || !(path.isEmpty() || path.equals("/"))
-                || !("https".equals(scheme) || ("http".equals(scheme) && LOOPBACK.contains(host)))) {
+                || !("https".equals(scheme) || ("http".equals(scheme)
+                && (LOOPBACK.contains(host) || (compose && "backend".equals(host)))))) {
             throw new IllegalArgumentException("Invalid Selfin API origin");
         }
         this.baseUrl = baseUrl;
         this.accessToken = accessToken;
-        http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
     }
 
     private static AccessToken fixedToken(String token) {
@@ -125,7 +129,7 @@ final class SelfinClient {
                     : HttpRequest.BodyPublishers.ofByteArray(JSON.writeValueAsBytes(input)));
             if (input != null) builder.header("Content-Type", "application/json");
         }
-        var response = exchange(builder.build(), 200, 201, 400, 404, 409, 410, 422);
+        var response = exchange(builder.build(), 200, 201, 400, 404, 409, 410, 422, 429);
         Map<String, Object> result;
         try {
             result = JSON.readValue(response.body(), new TypeRef<Map<String, Object>>() {});
@@ -183,7 +187,7 @@ final class SelfinClient {
     }
 
     private HttpResponse<String> exchange(HttpRequest request, int... statuses) throws IOException, InterruptedException {
-        var response = http.send(request, HttpResponse.BodyHandlers.ofString());
+        var response = HTTP.send(request, HttpResponse.BodyHandlers.ofString());
         for (int status : statuses) {
             if (response.statusCode() == status) {
                 return response;
@@ -192,7 +196,8 @@ final class SelfinClient {
         if (response.statusCode() == 401) {
             throw new LoginException(null);
         }
-        throw new ApiException(response.statusCode());
+        throw new ApiException(response.statusCode(), response.statusCode() == 403
+                && response.body().contains("\"CONSENT_REQUIRED\""));
     }
 
     record Category(UUID id, String name, String type, String priority, String systemKind) {}
@@ -302,19 +307,33 @@ final class SelfinClient {
 
     static final class ApiException extends IOException {
         private final int status;
+        private final boolean consentRequired;
 
         ApiException(int status) {
+            this(status, false);
+        }
+
+        private ApiException(int status, boolean consentRequired) {
             super("Selfin API returned HTTP " + status);
             this.status = status;
+            this.consentRequired = consentRequired;
+        }
+
+        boolean consentRequired() {
+            return consentRequired;
         }
 
         boolean accessDenied() {
             return status == 403;
         }
 
+        boolean quotaExceeded() {
+            return status == 429;
+        }
+
         boolean rejectedWrite() {
             return switch (status) {
-                case 400, 403, 404, 422 -> true;
+                case 400, 403, 404, 422, 429 -> true;
                 default -> false;
             };
         }

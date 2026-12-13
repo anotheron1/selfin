@@ -37,12 +37,25 @@ final class PlanTools {
     private static final LocalDate LAST_JOURNAL_DATE = LocalDate.of(9999, 12, 31);
 
     private final SelfinClient selfin;
-    private final Map<UUID, PlanSource> sources = new ConcurrentHashMap<>();
-    private final Map<UUID, Draft> drafts = new ConcurrentHashMap<>();
-    private final Object writes = new Object();
+    private final Map<UUID, PlanSource> sources;
+    private final Map<UUID, Draft> drafts;
+    private final Object writes;
 
     PlanTools(SelfinClient selfin) {
+        this(selfin, new State());
+    }
+
+    PlanTools(SelfinClient selfin, State state) {
         this.selfin = selfin;
+        sources = state.sources;
+        drafts = state.drafts;
+        writes = state.writes;
+    }
+
+    static final class State {
+        private final Map<UUID, PlanSource> sources = new ConcurrentHashMap<>();
+        private final Map<UUID, Draft> drafts = new ConcurrentHashMap<>();
+        private final Object writes = new Object();
     }
 
     Map<String, Object> context(ContextQuery query) throws IOException, InterruptedException {
@@ -335,7 +348,8 @@ final class PlanTools {
             // A rejection on replay does not resolve a previously lost response.
             if (error.rejectedWrite() && !row.outcome.equals("unknown")) {
                 row.outcome = "rejected";
-                row.message = error.accessDenied() ? ACCESS_DENIED : WRITE_REJECTED;
+                row.message = error.accessDenied() ? ACCESS_DENIED
+                        : error.quotaExceeded() ? HTTP_WRITE_QUOTA : WRITE_REJECTED;
             } else {
                 row.outcome = "unknown";
                 row.message = WRITE_UNKNOWN;

@@ -45,12 +45,13 @@ public class EntryDraftService {
     private final JdbcTemplate jdbc;
     private final Clock clock;
     private final EntryDraftSavepoint savepoint;
+    private final McpWriteQuota quota;
     private final ObjectMapper json;
     private final TransactionTemplate tx;
 
     public EntryDraftService(EntryDraftStore store, EntryDraftRows rows, EntryDraftPocket pocket, EntryDraftUndo undo,
                              EntityManager em, Clock clock, ObjectMapper json, EntryDraftSavepoint savepoint,
-                             PlatformTransactionManager manager) {
+                             McpWriteQuota quota, PlatformTransactionManager manager) {
         this.store = store;
         this.rows = rows;
         this.pocket = pocket;
@@ -59,6 +60,7 @@ public class EntryDraftService {
         this.jdbc = store.jdbc();
         this.clock = clock;
         this.savepoint = savepoint;
+        this.quota = quota;
         this.json = json.copy().disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
         this.tx = new TransactionTemplate(manager);
         tx.setIsolationLevel(TransactionDefinition.ISOLATION_SERIALIZABLE);
@@ -172,6 +174,11 @@ public class EntryDraftService {
             }
             if (!today.equals(LocalDate.now(clock))) throw outcome(409, "stale", "day_changed");
             active(draft);
+            try {
+                quota.record(applied.written().size());
+            } catch (McpWriteQuota.Exceeded exceeded) {
+                throw outcome(429, "rejected", "daily_write_quota");
+            }
             store.save(id, clock.instant().plus(LIFETIME), saved, refs);
             return new Result(view(store.byId(id), 0, 20), true);
         });

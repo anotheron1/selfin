@@ -35,7 +35,7 @@ final class EntryApiFixture {
     Map<String, Object> input;
     List<Map<String, Object>> items;
     String status = "prepared";
-    volatile boolean loseCommit, losePrepare, loseUndo, stale, unauthorized, commitUnauthorized;
+    volatile boolean loseCommit, losePrepare, loseUndo, stale, unauthorized, commitUnauthorized, quotaExceeded;
     String undoRef;
     Map<String, Object> undoReceipt;
     Map<String, Object> link;
@@ -107,6 +107,8 @@ final class EntryApiFixture {
             commits.incrementAndGet();
             if (commitUnauthorized) {
                 json(exchange, 401, Map.of());
+            } else if (quotaExceeded) {
+                json(exchange, 429, Map.of("status", "rejected", "reason", "daily_write_quota"));
             } else if (stale) {
                 json(exchange, 409, Map.of("status", "stale", "reason", "preview_changed"));
             } else {

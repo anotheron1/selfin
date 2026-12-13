@@ -239,6 +239,20 @@ class PlanToolsTest {
     }
 
     @Test
+    void explainsQuotaRejectionAndDoesNotRetryTheRow() throws Exception {
+        UUID draft = draftId(tools.prepare(List.of(income())));
+        incomeRejection = 429;
+        var rejected = tools.save(draft, lines -> ACCEPT);
+        assertEquals(List.of("rejected"), statuses(rejected));
+        assertTrue(rejected.toString().contains(McpText.HTTP_WRITE_QUOTA));
+
+        incomeRejection = 0;
+        assertEquals(rejected, tools.save(draft, lines -> fail("Approval was already given")));
+        assertEquals(1, posted.size());
+        assertTrue(saved.isEmpty());
+    }
+
+    @Test
     void highlightsExistingRecurringPlanAndAddsOnlyExplicitlySeparatePayment() throws Exception {
         var current = new SelfinClient.PlanEvent(UUID.randomUUID(), DECEMBER_12, EXPENSE, "Связь",
                 "EXPENSE", new BigDecimal("1500"), null, "PLANNED", "HIGH", "Домашний интернет",
