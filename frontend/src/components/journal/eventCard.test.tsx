@@ -332,3 +332,22 @@ describe('«По брони «…»» открывает карточку бро
         expect(t).not.toMatch(/недоплат|переплат|осталось|разниц/i);
     });
 });
+
+describe('бронь в карточке записи (П3, решение 83)', () => {
+    const BOOKED = { ...FACT, priority: 'HIGH' as const, parentPlanPriority: 'HIGH' as const, parentPlanDescription: 'Аренда' };
+    it('запись по брони — «отвязать» рядом с «По брони «…»»; у ожидания и без плана — нет', () => {
+        expect(card(BOOKED)).toContain('По брони «Аренда».');
+        expect(card(BOOKED)).toContain('отвязать');
+        expect(card(FACT)).not.toContain('отвязать');
+        expect(card({ ...FACT, parentEventId: null, parentPlanPriority: null })).not.toContain('отвязать');
+        // Доход по брони «Получено»: отвязанный обратно подсказкой не привязать — считался бы дважды (ревью П3).
+        expect(card({ ...BOOKED, type: 'INCOME' as const })).toContain('По брони «Аренда».');
+        expect(card({ ...BOOKED, type: 'INCOME' as const })).not.toContain('отвязать');
+    });
+    it('привязка и отвязка — одной ручкой, без «удалить и записать заново» — сторож по исходнику', () => {
+        const src = readFileSync(new URL('./EventCard.tsx', import.meta.url), 'utf8');
+        expect(src).toContain('setFactBooking(e.id, null)');
+        expect(src).toContain('setFactBooking(e.id, b.id)');
+        expect(src).toContain('fetchBookingMatches(');
+    });
+});

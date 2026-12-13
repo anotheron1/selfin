@@ -6,7 +6,7 @@ import {
     CREDIT_ASK, CREDIT_EFFECT, CREDIT_OVER_NOTE, CREDIT_RETURNS_EFFECT, CREDIT_RETURNS_INCOMPLETE, CREDIT_RETURNS_PAST, returnsState,
     accountFundLine, addMonths, creditAsks, creditForm,
     creditOffered, creditWritten, firstReturn, formLine, returnsFailed, returnsLine, returnsOf, returnsRecurring, type Term,
-    type FreeEffect,
+    type FreeEffect, bookingAsk, bookingQuery, bookingYes,
 } from './quickAdd';
 import { fmtRub } from './format';
 import type { Account, Category, FinancialEvent, TargetFund } from '../types/api';
@@ -326,7 +326,7 @@ describe('форма «+» (срез 3 п. 12)', () => {
 
     it('строка после записи — по нажатой кнопке, а не по главной (ревью Codex #235)', () => {
         expect(src).toContain('afterLine(effectOf(action))');
-        expect(src).toContain("line: action === 'record' ? lineNow : null");
+        expect(src).toContain("line: action === 'record' ? linked ?? lineNow : null");
     });
 
     it('«Отменить» у перевода снимает точный факт из идемпотентного ответа, без поиска похожей записи', () => {
@@ -558,5 +558,61 @@ describe('formLine', () => {
         expect(formLine({ ...base, transfer: true, fund: savings, isNew: false })).toBe(effectLine(effect));
         expect(formLine({ ...base, transfer: true, fund: savings, amount: null })).toBe(effectLine(effect));
         expect(formLine({ ...base, transfer: true, fund: savings, amount: 0 })).toBe(effectLine(effect));
+    });
+});
+
+/** П3 спринта 9, решение 83: запись из «+» и бронь — тихая подсказка, решает человек. Правило сходства — у сервера. */
+describe('бронь в форме «+»', () => {
+    const q = {
+        isNew: true, record: true, transfer: false, type: 'EXPENSE' as const, categoryId: 'c', amount: 40_000, description: '',
+        date: TODAY, credit: false,
+    };
+    it('спрашивает сервер у новой записи расхода с категорией и суммой; название — если есть', () => {
+        expect(bookingQuery(q)).toEqual({ categoryId: 'c', date: TODAY, type: 'EXPENSE', amount: 40_000 });
+        expect(bookingQuery({ ...q, description: 'аренда' })).toEqual({
+            categoryId: 'c', date: TODAY, type: 'EXPENSE', amount: 40_000, description: 'аренда',
+        });
+    });
+    it('у правки, плана, перевода, дохода, «Частями», без категории и без суммы — не спрашивает', () => {
+        for (const over of [{ isNew: false }, { record: false }, { transfer: true }, { type: 'INCOME' as const }, { credit: true },
+            { categoryId: undefined }, { amount: null }, { amount: 0 }]) {
+            expect(bookingQuery({ ...q, ...over })).toBeNull();
+        }
+    });
+    const rent = { id: 'b', name: 'Аренда', date: '2026-11-25', plannedAmount: 40_000, recorded: 0 };
+    it('строка-вопрос и строка-согласие — без падежей: «на бронь «…»»', () => {
+        expect(bookingAsk(rent)).toBe('Похоже на бронь «Аренда», 25 нояб. — это оплата?');
+        expect(bookingYes(rent)).toBe('Оплата брони «Аренда», 25 нояб.');
+    });
+
+    const base = {
+        action: 'record' as const, type: 'EXPENSE' as const, kind: 'HIGH' as const, amount: 40_000, date: TODAY, today: TODAY,
+        checkpointDate: '2026-11-10', horizon: { endDate: '2026-11-25', label: 'до зарплаты 25 нояб.' }, booking: true,
+    };
+    it('бронь впереди до конца расчёта — «Свободно» не изменится', () => {
+        expect(effectLine(freeEffect({ ...base, line: rent })))
+            .toBe('Трата встанет к брони «Аренда» — «Свободно» не изменится.');
+    });
+    it('бронь впереди после конца расчёта — меньше на трату', () => {
+        expect(freeEffect({ ...base, line: { ...rent, date: '2026-11-28' } })!.delta).toBe(-40_000);
+    });
+    it('просроченная бронь после сверки держится — не изменится; до сверки или в день сверки — меньше на трату', () => {
+        expect(freeEffect({ ...base, line: { ...rent, date: '2026-11-15' } })!.delta).toBe(0);
+        expect(freeEffect({ ...base, line: { ...rent, date: '2026-11-10' } })!.delta).toBe(-40_000);
+        expect(freeEffect({ ...base, checkpointDate: null, line: { ...rent, date: '2026-11-15' } })!.delta).toBe(0);
+        // Удержание просрочки движок снимает сегодняшним днём, а не датой брони: точки раньше сегодня не сдвигаются.
+        const past = [{ date: '2026-11-16', balance: 100 }, { date: TODAY, balance: 50_000 }];
+        expect(freeEffect({ ...base, line: { ...rent, date: '2026-11-15' }, trajectory: past })!.delta).toBe(0);
+    });
+    it('оплачена частью — лишнее сверх остатка уменьшает «Свободно»', () => {
+        expect(freeEffect({ ...base, line: { ...rent, recorded: 30_000 } })!.delta).toBe(-30_000);
+    });
+    it('у ожидания прошедшая строка по-прежнему не держится', () => {
+        expect(freeEffect({ ...base, booking: false, line: { ...rent, date: '2026-11-15' } })!.delta).toBe(-40_000);
+    });
+    it('форма пишет запись к брони тем же путём, что «Оплачено», — сторож по исходнику', () => {
+        const fab = readFileSync(new URL('../components/Fab.tsx', import.meta.url), 'utf8');
+        expect(fab).toContain('createLinkedFact(attempts, linked.id');
+        expect(fab).toContain('fetchBookingMatches(');
     });
 });

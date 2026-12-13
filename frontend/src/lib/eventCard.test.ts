@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { FinancialEvent } from '../types/api';
 import {
     categoryLocked, dayLabel, deleteRecurringCopy, duplicateOf, editChips, eventName, endSeriesDto, factEditPatch, factNote, nextDates,
-    opensPlan, paidNote, planDeleteConflict, planEditDto, planWindow, seriesOf, transferComment, withCurrent,
+    bookingCardAsk, cardBookingQuery, opensPlan, paidNote, planDeleteConflict, planEditDto, planWindow, seriesOf, transferComment, withCurrent,
 } from './eventCard';
 
 const ev = (over: Partial<FinancialEvent>): FinancialEvent => ({
@@ -358,5 +358,27 @@ describe('planDeleteConflict', () => {
         expect(planDeleteConflict({ status: 409 }, ev({}))).toContain('уже есть записанная оплата');
         expect(planDeleteConflict({ status: 409 }, fact({}))).toBeNull();
         expect(planDeleteConflict({ status: 500 }, ev({}))).toBeNull();
+    });
+});
+
+/** П3 спринта 9, решение 83: привязка записи к брони из карточки потом — тем же правилом сходства, у сервера. */
+describe('бронь в карточке записи', () => {
+    const fact = ev({
+        eventKind: 'FACT', factAmount: 40_000, plannedAmount: null, priority: 'HIGH', description: 'аренда', date: '2026-11-20',
+    });
+    it('запись расхода без брони — спрашивает сервер её полями; у ожидания — тоже', () => {
+        expect(cardBookingQuery(fact)).toEqual({ categoryId: 'c', date: '2026-11-20', type: 'EXPENSE', amount: 40_000, description: 'аренда' });
+        expect(cardBookingQuery({ ...fact, description: null })).toEqual({ categoryId: 'c', date: '2026-11-20', type: 'EXPENSE', amount: 40_000 });
+        expect(cardBookingQuery({ ...fact, parentEventId: 'p', parentPlanPriority: 'MEDIUM' })).not.toBeNull();
+    });
+    it('у брони, хотелки, плана, дохода, перевода и «частями» — не спрашивает', () => {
+        for (const over of [{ parentEventId: 'p', parentPlanPriority: 'HIGH' as const }, { parentEventId: 'p', parentPlanPriority: 'LOW' as const },
+            { eventKind: 'PLAN' as const }, { type: 'INCOME' as const }, { type: 'FUND_TRANSFER' as const }, { onCredit: true }]) {
+            expect(cardBookingQuery({ ...fact, ...over })).toBeNull();
+        }
+    });
+    it('строка — вопрос с датой брони', () => {
+        expect(bookingCardAsk({ id: 'b', name: 'Аренда', date: '2026-11-25', plannedAmount: 40_000, recorded: 0 }))
+            .toBe('Это оплата брони «Аренда», 25 нояб.?');
     });
 });

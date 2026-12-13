@@ -1,8 +1,8 @@
 import type {
-    EventType, FinancialEvent, FinancialEventCreateDto, Priority, RecurringConfig, ScopeEnum, StandaloneFactCreateDto,
+    EventType, FactPreview, FinancialEvent, FinancialEventCreateDto, Priority, RecurringConfig, ScopeEnum, StandaloneFactCreateDto,
 } from '../types/api';
 import { fmtDayShort } from './format';
-import { isoDayOfWeek, repeatLabel, type CategoryChip } from './quickAdd';
+import { bookingOf, isoDayOfWeek, repeatLabel, type BookingQuery, type CategoryChip } from './quickAdd';
 
 /**
  * Карточка записи и плана и правка той же формой (срез 3 пп. 2, 16–18; доски S3-E2a, S3-E2b, S3-E1a, S3-E1b, S3-W2):
@@ -342,3 +342,18 @@ export function planDeleteConflict(err: unknown, e: FinancialEvent): string | nu
     }
     return null;
 }
+
+/**
+ * Привязка из карточки потом (П3 спринта 9, решение 83): у записи расхода без брони — к ожиданию или без плана — карточка
+ * спрашивает сервер о похожих бронях её полями. У траты по брони — «отвязать», у хотелки, дохода, перевода и «частями»
+ * подсказки нет.
+ */
+export function cardBookingQuery(e: FinancialEvent): BookingQuery | null {
+    if (e.eventKind !== 'FACT' || e.type !== 'EXPENSE' || e.onCredit || e.date == null || e.factAmount == null) return null;
+    if (e.parentEventId != null && e.parentPlanPriority !== 'MEDIUM') return null;
+    const description = e.description?.trim();
+    return { categoryId: e.categoryId, date: e.date, type: 'EXPENSE', amount: e.factAmount, ...(description ? { description } : {}) };
+}
+
+/** Строка карточки: «Это оплата брони «Аренда», 25 дек.?» — касание относит запись к ней. */
+export const bookingCardAsk = (b: FactPreview) => `Это оплата ${bookingOf(b)}?`;

@@ -308,7 +308,9 @@ class TwoPeopleIsolationIT {
                 "/api/v1/balance-checkpoints/sheet", "/api/v1/entry-drafts/context",
                 // Строка листа новой цели (срез 6, п. 1): по своим доходам.
                 "/api/v1/funds/contributions/preview?amount=64000&targetDate=" + TODAY.plusMonths(6),
-                "/api/v1/events/fact-preview?categoryId=" + p.id("category") + "&date=" + TODAY + "&type=EXPENSE&priority=MEDIUM")) {
+                "/api/v1/events/fact-preview?categoryId=" + p.id("category") + "&date=" + TODAY + "&type=EXPENSE&priority=MEDIUM",
+                // Похожие брони (П3, решение 83): только свои.
+                "/api/v1/events/booking-match?categoryId=" + p.id("category") + "&date=" + TODAY + "&type=EXPENSE&amount=4000")) {
             answers.put("GET " + uri, readOk(p, GET, uri, null));
         }
         // Расчёты «что если» — POST, но ничего не пишут: те же чтения.
@@ -424,6 +426,11 @@ class TwoPeopleIsolationIT {
                 new Hit(PATCH, "/api/v1/events/%s/fact", "standaloneFact", """
                         {"factAmount":1}"""),
                 new Hit(PATCH, "/api/v1/events/%s/priority", "plan", null),
+                // П3: чужую запись к брони не отнести и не отвязать; свою — к чужой брони тоже.
+                new Hit(PUT, "/api/v1/events/%s/booking", "standaloneFact", """
+                        {"planId":null}"""),
+                new Hit(PUT, "/api/v1/events/" + who.id("standaloneFact") + "/booking", "plan", """
+                        {"planId":"%s"}"""),
                 new Hit(POST, "/api/v1/events/%s/facts", "plan", """
                         {"date":"%s","factAmount":1}""".formatted(TODAY)),
                 new Hit(PATCH, "/api/v1/events/%s/wishlist-params", "wish", """
