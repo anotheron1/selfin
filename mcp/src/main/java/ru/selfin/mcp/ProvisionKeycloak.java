@@ -93,6 +93,12 @@ final class ProvisionKeycloak {
     private void configureRegistration() throws IOException, InterruptedException {
         var components = list("/components?parent=" + encode((String) readObject("").get("id"))
                 + "&type=org.keycloak.services.clientregistration.policy.ClientRegistrationPolicy");
+        for (String provider : List.of("consent-required", "max-clients")) {
+            if (components.stream().noneMatch(c -> "anonymous".equals(c.get("subType"))
+                    && provider.equals(c.get("providerId")))) {
+                throw new IOException("Missing Keycloak anonymous registration policy: " + provider);
+            }
+        }
         // Only the MCP container can register clients. It validates the exact callbacks before forwarding.
         registrationPolicy(components, "trusted-hosts", Map.of("trusted-hosts", List.of("mcp"),
                 "host-sending-registration-request-must-match", List.of("true"),

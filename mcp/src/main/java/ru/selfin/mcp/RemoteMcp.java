@@ -31,10 +31,12 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Stream;
 
 final class RemoteMcp implements Filter {
     private static final String ENDPOINT = "/mcp";
@@ -42,6 +44,8 @@ final class RemoteMcp implements Filter {
     private static final String ROOT_METADATA = "/.well-known/oauth-protected-resource";
     private static final String ACCESS = RemoteMcp.class.getName();
     private static final int MAX_SESSIONS = 256;
+    private static final int MAX_SESSIONS_PER_PERSON = 8;
+    private static final int STARTS_PER_MINUTE = 12;
     private static final int MAX_BODY = 1024 * 1024;
     private static final int CALLS_PER_MINUTE = 60;
     private static final Set<String> WRITE_TOOLS = Set.of("prepare_plan", "save_plan", "prepare_fact", "save_fact",
@@ -55,7 +59,9 @@ final class RemoteMcp implements Filter {
     private final String origin;
     private final KeycloakAccess auth;
     private final Map<String, Session> sessions = new ConcurrentHashMap<>();
+    private final Set<Session> starting = new HashSet<>();
     private final Map<String, Integer> calls = new HashMap<>();
+    private final Map<String, Integer> starts = new HashMap<>();
     private long currentMinute;
 
     RemoteMcp(String origin, KeycloakAccess auth) {
@@ -156,13 +162,16 @@ final class RemoteMcp implements Filter {
             challenge(response, 403, KeycloakAccess.READ, "insufficient_scope");
             return;
         }
+        boolean initializing = false;
         if ("POST".equals(request.getMethod())) {
             byte[] body = request.getInputStream().readNBytes(MAX_BODY + 1);
             if (body.length > MAX_BODY) {
                 response.setStatus(413);
                 return;
             }
-            String tool = requestedTool(body);
+            var message = readMessage(body);
+            initializing = "initialize".equals(message.get("method"));
+            String tool = requestedTool(message);
             if (tool != null && WRITE_TOOLS.contains(tool) && !principal.scopes().contains(KeycloakAccess.WRITE)) {
                 challenge(response, 403, KeycloakAccess.READ + " " + KeycloakAccess.WRITE, "insufficient_scope");
                 return;
@@ -174,8 +183,16 @@ final class RemoteMcp implements Filter {
             response.setStatus(400);
             return;
         }
-        if (sessionIds.isEmpty()) {
+        if (initializing) {
+            if (!sessionIds.isEmpty()) {
+                response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
+                return;
+            }
             initialize(request, response, chain, principal, bearer);
+            return;
+        }
+        if (sessionIds.isEmpty()) {
+            response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
             return;
         }
         String id = sessionIds.getFirst();
@@ -197,23 +214,51 @@ final class RemoteMcp implements Filter {
 
     private void initialize(HttpServletRequest request, HttpServletResponse response, FilterChain chain,
                             KeycloakAccess.Principal principal, String bearer) throws ServletException, IOException {
+        if (!allowStart(principal.subject(), Instant.now().getEpochSecond() / 60)) {
+            response.setStatus(429);
+            return;
+        }
+        var session = new Session(principal);
         synchronized (sessions) {
             sessions.values().removeIf(Session::expired);
-            if (sessions.size() >= MAX_SESSIONS) {
-                response.setStatus(503);
+            long owned = Stream.concat(sessions.values().stream(), starting.stream())
+                    .filter(active -> active.subject.equals(principal.subject())).count();
+            if (owned >= MAX_SESSIONS_PER_PERSON) {
+                response.setStatus(429);
                 return;
             }
-            var session = new Session(principal);
-            request.setAttribute(ACCESS, new RequestAccess(principal, bearer, session));
+            if (sessions.size() + starting.size() >= MAX_SESSIONS) {
+                response.setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
+                return;
+            }
+            starting.add(session);
+        }
+        request.setAttribute(ACCESS, new RequestAccess(principal, bearer, session));
+        try {
             chain.doFilter(request, new HttpServletResponseWrapper(response) {
+                private void register(String name, String value) {
+                    if (!HttpHeaders.MCP_SESSION_ID.equalsIgnoreCase(name) || value == null || value.isBlank()) return;
+                    synchronized (sessions) {
+                        if (starting.remove(session)) sessions.put(value, session);
+                    }
+                }
+
                 @Override
                 public void setHeader(String name, String value) {
-                    if (HttpHeaders.MCP_SESSION_ID.equalsIgnoreCase(name)) {
-                        sessions.put(value, session);
-                    }
+                    register(name, value);
                     super.setHeader(name, value);
                 }
+
+                @Override
+                public void addHeader(String name, String value) {
+                    register(name, value);
+                    super.addHeader(name, value);
+                }
             });
+        } finally {
+            synchronized (sessions) {
+                starting.remove(session);
+            }
         }
     }
 
@@ -223,17 +268,22 @@ final class RemoteMcp implements Filter {
         response.setStatus(status);
     }
 
-    static String requestedTool(byte[] body) {
-        try {
-            var message = McpJsonDefaults.getMapper().readValue(body, Map.class);
-            if (message != null && "tools/call".equals(message.get("method"))
-                    && message.get("params") instanceof Map<?, ?> params && params.get("name") instanceof String name) {
-                return name;
-            }
-        } catch (IOException | RuntimeException malformed) {
-            // The transport returns the JSON-RPC parse error.
+    static String requestedTool(Map<?, ?> message) {
+        if ("tools/call".equals(message.get("method"))
+                && message.get("params") instanceof Map<?, ?> params && params.get("name") instanceof String name) {
+            return name;
         }
         return null;
+    }
+
+    static Map<?, ?> readMessage(byte[] body) {
+        try {
+            var message = McpJsonDefaults.getMapper().readValue(body, Map.class);
+            return message == null ? Map.of() : message;
+        } catch (IOException | RuntimeException malformed) {
+            // Keep malformed requests out of the session initialization path.
+            return Map.of();
+        }
     }
 
     private static HttpServletRequest replayBody(HttpServletRequest request, byte[] body) {
@@ -286,13 +336,22 @@ final class RemoteMcp implements Filter {
     }
 
     synchronized boolean allowCall(String subject, long minute) {
+        return takeSlot(calls, CALLS_PER_MINUTE, subject, minute);
+    }
+
+    synchronized boolean allowStart(String subject, long minute) {
+        return takeSlot(starts, STARTS_PER_MINUTE, subject, minute);
+    }
+
+    private boolean takeSlot(Map<String, Integer> bucket, int limit, String subject, long minute) {
         if (minute > currentMinute) {
             calls.clear();
+            starts.clear();
             currentMinute = minute;
         }
-        int count = calls.getOrDefault(subject, 0);
-        if (count >= CALLS_PER_MINUTE) return false;
-        calls.put(subject, count + 1);
+        int count = bucket.getOrDefault(subject, 0);
+        if (count >= limit) return false;
+        bucket.put(subject, count + 1);
         return true;
     }
 
