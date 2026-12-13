@@ -308,11 +308,84 @@ public class FinancialEventService {
         Category category = categoryRepository.findById(categoryId).filter(c -> !c.isDeleted()).orElse(null);
         if (category == null) return Optional.empty();
         return expectationFor(date, category, type, priority, false)
-                .map(line -> new FactPreviewDto(line.getId(),
-                        line.getDescription() != null && !line.getDescription().isBlank() ? line.getDescription() : category.getName(),
-                        line.getDate(), line.getPlannedAmount(),
+                .map(line -> new FactPreviewDto(line.getId(), lineName(line), line.getDate(), line.getPlannedAmount(),
                         PlanRemainder.settledByAggregates(eventRepository.findFactAggregatesByPlanIds(List.of(line.getId())))
                                 .getOrDefault(line.getId(), BigDecimal.ZERO)));
+    }
+
+    /** Имя строки плана в подсказке: название, без него — категория. */
+    private static String lineName(FinancialEvent line) {
+        return line.getDescription() != null && !line.getDescription().isBlank()
+                ? line.getDescription() : line.getCategory().getName();
+    }
+
+    /**
+     * На какие брони похожа запись (П3 спринта 9, решение 83): подсказка формы «+» и карточки записи. Правило — одно, в
+     * {@link BookingMatch}; ничего не привязывает.
+     *
+     * @return похожие брони, самая похожая первой; пусто — подсказки нет
+     */
+    public List<FactPreviewDto> bookingMatches(LocalDate date, EventType type, BigDecimal amount, UUID categoryId,
+                                               String description) {
+        List<FinancialEvent> rows = eventRepository.findAllByDeletedFalseAndDateBetween(
+                date.minusDays(BookingMatch.WINDOW_DAYS), date.plusDays(BookingMatch.WINDOW_DAYS));
+        List<UUID> bookings = rows.stream()
+                .filter(r -> r.getEventKind() == EventKind.PLAN && r.getPriority() == Priority.HIGH)
+                .map(FinancialEvent::getId).toList();
+        Map<UUID, BigDecimal> settled = bookings.isEmpty() ? Map.of()
+                : PlanRemainder.settledByAggregates(eventRepository.findFactAggregatesByPlanIds(bookings));
+        return BookingMatch.pick(date, categoryId, type, amount, description, rows, settled).stream()
+                .map(b -> new FactPreviewDto(b.getId(), lineName(b), b.getDate(), b.getPlannedAmount(),
+                        settled.getOrDefault(b.getId(), BigDecimal.ZERO)))
+                .toList();
+    }
+
+    /**
+     * Запись — к брони или без брони (П3 спринта 9, решение 83): привязка из карточки потом, отвязка и перепривязка. Решает
+     * человек: правило сходства спрашивает подсказка, а не ручка. Одна транзакция, без «удалить и записать заново».
+     *
+     * <p>Встав к брони, запись берёт у неё категорию и вид (решение 51) и гасит её, как «Оплачено»; прежняя строка — бронь
+     * или ожидание — пересчитывается. Отвязанная запись — как новая без брони: к ожиданию встаёт по правилу п. 1.
+     *
+     * @param planId бронь; {@code null} — без брони
+     * @throws ResourceNotFoundException запись или бронь не найдены
+     * @throws ResponseStatusException   400 — перевод, запись «частями», строка — не бронь или другого типа
+     */
+    @Transactional
+    public FinancialEventDto setBooking(UUID factId, UUID planId) {
+        FinancialEvent fact = eventRepository.findById(factId)
+                .filter(e -> !e.isDeleted() && e.getEventKind() == EventKind.FACT)
+                .orElseThrow(() -> new ResourceNotFoundException("FinancialEvent (FACT)", factId));
+        if (fact.getType() == EventType.FUND_TRANSFER) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A transfer into a fund has no booking");
+        }
+        FinancialEvent oldParent = fact.getParentEventId() == null ? null
+                : eventRepository.findById(fact.getParentEventId()).filter(p -> !p.isDeleted()).orElse(null);
+        FinancialEvent plan;
+        if (planId != null) {
+            plan = eventRepository.findById(planId)
+                    .filter(e -> !e.isDeleted() && e.getEventKind() == EventKind.PLAN)
+                    .orElseThrow(() -> new ResourceNotFoundException("FinancialEvent (PLAN)", planId));
+            if (plan.getPriority() != Priority.HIGH || plan.getType() != fact.getType()) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "A record goes to a booking of its own type, not to " + plan.getPriority() + " " + plan.getType());
+            }
+            // Срез 4, п. 1: запись «частями» в плане не бывает — иначе бронь погасилась бы деньгами с кредитки.
+            if (fact.isOnCredit()) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A record on credit cannot go to a booking");
+            }
+            fact.setCategory(plan.getCategory());
+            fact.setPriority(plan.getPriority());
+        } else {
+            if (oldParent == null || oldParent.getPriority() != Priority.HIGH) return toDto(fact, null, oldParent);
+            plan = expectationFor(fact.getDate(), fact.getCategory(), fact.getType(), fact.getPriority(), fact.isOnCredit())
+                    .orElse(null);
+        }
+        fact.setParentEventId(plan != null ? plan.getId() : null);
+        FinancialEvent saved = eventRepository.save(fact);
+        if (oldParent != null && oldParent != plan) resettlePlan(oldParent);
+        if (plan != null) resettlePlan(plan);
+        return toDto(saved, null, plan);
     }
 
     /** Строка ожидания, к которой встаёт запись без брони (срез 3 п. 1); правило — в {@link ExpectationMatch}. */

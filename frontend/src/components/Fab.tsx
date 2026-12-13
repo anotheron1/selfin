@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
-import { ChevronDown, Copy, Repeat } from 'lucide-react';
+import { Check, ChevronDown, Copy, Repeat } from 'lucide-react';
 import {
-    createPlanWithFact, createStandaloneFact, deleteEvent, fetchAccounts, fetchCategories, fetchFactPreview, fetchFunds,
-    fetchPocket, patchEventFact, transferToFund, updateEvent,
+    createLinkedFact, createPlanWithFact, createStandaloneFact, deleteEvent, fetchAccounts, fetchBookingMatches, fetchCategories,
+    fetchFactPreview, fetchFunds, fetchPocket, patchEventFact, transferToFund, updateEvent,
 } from '../api';
 import type {
     Account, Category, FactPreview, FinancialEvent, FinancialEventCreateDto, Priority, RecurringFrequency, ScopeEnum, TargetFund,
@@ -25,8 +25,8 @@ import {
 import { autoFundId } from '../lib/fundPicker';
 import { TrashButton, writeDuplicate } from './journal/EventCard';
 import {
-    CREDIT_OVER_NOTE, ON_MAIN_NOTE, SAVINGS_ID, TERMS, addMonths, afterLine, canSubmitQuickAdd, categoryChips, chipOf, creditForm,
-    creditOffered, creditWritten, firstReturn, formButtons, formLine, freeEffect, fundReserved, kindOf, repeatLabel, repeatOf,
+    CREDIT_OVER_NOTE, ON_MAIN_NOTE, SAVINGS_ID, TERMS, addMonths, afterLine, bookingAsk, bookingQuery, bookingYes, canSubmitQuickAdd,
+    categoryChips, chipOf, creditForm, creditOffered, creditWritten, firstReturn, formButtons, formLine, freeEffect, fundReserved, kindOf, repeatLabel, repeatOf,
     returnsFailed, returnsLine, returnsOf, returnsRecurring, returnsState, transferFundChoice, type FormAction, type Term,
 } from '../lib/quickAdd';
 import { writeFailure } from '../lib/writeFailure';
@@ -151,7 +151,30 @@ export default function QuickAddModal({ onClose, onSuccess, preset, edit }: {
     const buttons = formButtons(date, today, repeatOn);
     const main: FormAction = buttons[buttons.length - 1];
     // «Частями» — у расхода без плана; у новой записи действует только на «Записать» (п. 17).
-    const creditShown = creditOffered({ type, transfer, buttons, edit: ev });
+    const creditAllowed = creditOffered({ type, transfer, buttons, edit: ev });
+
+    // Бронь (П3, решение 83): похожую называет сервер тихой строкой; запись уходит к ней, только если человек коснулся.
+    const bq = bookingQuery({
+        isNew: !ev, record: main === 'record', transfer, type, categoryId: chosen && !transfer ? chosen.id : undefined, amount,
+        description, date, credit: creditAllowed && onCredit,
+    });
+    const bqKey = bq ? JSON.stringify(bq) : null;
+    const [booking, setBooking] = useState<{ key: string; value: FactPreview | null } | null>(null);
+    const [bookingOn, setBookingOn] = useState<string | null>(null);
+    useEffect(() => {
+        if (!bq || !bqKey) return;
+        let gone = false;
+        // Пауза — не спрашивать на каждую цифру суммы и букву названия; запись подсказку не ждёт.
+        const wait = setTimeout(() => fetchBookingMatches(bq).then(
+            v => { if (!gone) setBooking({ key: bqKey, value: v[0] ?? null }); },
+            () => { if (!gone) setBooking(null); }), 300);
+        return () => { gone = true; clearTimeout(wait); };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [bqKey]);
+    const match = bqKey && booking?.key === bqKey ? booking.value : null;
+    const linked = match && bookingOn === match.id ? match : null;
+    // Запись к брони — уже в плане: «Частями» у неё не бывает (срез 4, п. 1).
+    const creditShown = creditAllowed && !linked;
 
     // Строка ожидания, к которой встанет запись, — у сервера (правило п. 1 на клиенте не повторяется).
     const previewKey = main === 'record' && !transfer && category ? `${category.id}|${date}|${type}|${kind}` : null;
@@ -172,11 +195,12 @@ export default function QuickAddModal({ onClose, onSuccess, preset, edit }: {
     // после записи — по нажатой: «Запланировать» рядом с «Записать» держит сумму, строка ожидания ему ни при чём.
     // У правки строки нет: что изменится со «Свободно», в спеке не задано.
     const effectOf = (action: FormAction) => !ev && pocket && canSubmit
-        && (transfer || action === 'plan' || previewKey == null || line?.key === previewKey)
+        && (transfer || action === 'plan' || previewKey == null || line?.key === previewKey || linked != null)
         ? freeEffect({
             action: transfer && action === 'record' ? 'transfer' : action, type, kind, amount, date, today,
-            checkpointDate: pocket.checkpointDate, horizon: pocket.horizon, line: action === 'record' ? lineNow : null,
+            checkpointDate: pocket.checkpointDate, horizon: pocket.horizon, line: action === 'record' ? linked ?? lineNow : null,
             fundName: fund?.name, fundReserved: fundReserved(fund), trajectory: pocket.trajectory, repeat: repeatOn,
+            booking: action === 'record' && linked != null,
         })
         : null;
     const effect = effectOf(main);
@@ -218,6 +242,12 @@ export default function QuickAddModal({ onClose, onSuccess, preset, edit }: {
                 // Ответ несёт точный факт по тому же ключу попытки; старый ответ без id не даёт удалять запись наугад.
                 const id = saved.transferEventId;
                 undo = () => (id ? deleteEvent(id) : Promise.reject(new Error('перевод не найден')));
+            } else if (action === 'record' && linked) {
+                // Запись к брони — тем же путём, что «Оплачено»: категория и вид — от брони (решение 51).
+                const made = await createLinkedFact(attempts, linked.id, {
+                    date, factAmount: amount, description: description || undefined, rawInput,
+                });
+                undo = () => deleteEvent(made.id);
             } else if (action === 'record') {
                 const made = await createStandaloneFact(attempts, {
                     date, categoryId: chosen!.id, type, factAmount: amount, description: description || undefined,
@@ -455,6 +485,15 @@ export default function QuickAddModal({ onClose, onSuccess, preset, edit }: {
                     <span className="px-1 text-sf-label text-sf-muted">Изменить</span>
                     <Choices name="scope" label="Изменить" value={scope} options={SCOPES} onChange={(v) => setScope(v as ScopeEnum)} />
                 </div>
+            )}
+            {/* Бронь (П3, решение 83): строка, а не поле и не кнопка; касание — согласие, не тронул — обычная запись. */}
+            {match && (
+                <button type="button" aria-pressed={linked != null} onClick={() => setBookingOn(linked ? null : match.id)}
+                    className="-my-2 flex min-h-[44px] items-center gap-1.5 self-start px-1 text-left text-sf-note text-sf-muted outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-sf-accent">
+                    {linked
+                        ? <><Check size={15} strokeWidth={2.2} className="shrink-0 text-sf-accent" />{bookingYes(match)}</>
+                        : <span className="underline decoration-dotted underline-offset-4">{bookingAsk(match)}</span>}
+                </button>
             )}
             {lineText && <span role="status" className="px-1 text-sf-note">{lineText}</span>}
             {error && <p className="px-1 text-sf-note text-sf-error">{error}</p>}

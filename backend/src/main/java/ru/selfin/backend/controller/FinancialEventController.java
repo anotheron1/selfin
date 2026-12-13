@@ -10,6 +10,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
+import ru.selfin.backend.dto.FactBookingDto;
 import ru.selfin.backend.dto.FactCreateDto;
 import ru.selfin.backend.dto.FactPreviewDto;
 import ru.selfin.backend.model.enums.EventType;
@@ -25,6 +26,7 @@ import ru.selfin.backend.model.enums.ScopeEnum;
 import ru.selfin.backend.service.FinancialEventService;
 import ru.selfin.backend.service.RecurringRuleService;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
@@ -108,6 +110,32 @@ public class FinancialEventController {
         return eventService.factPreview(categoryId, date, type, priority)
                 .map(ResponseEntity::ok)
                 .orElseGet(() -> ResponseEntity.noContent().build());
+    }
+
+    @Operation(summary = "На какие брони похожа запись",
+            description = "П3 спринта 9, решение 83: брони расхода с остатком, не дальше 10 дней от записи, совпавшие хотя бы "
+                    + "двумя признаками из трёх — категория, сумма (10 % от остатка), название. Самая похожая первой; "
+                    + "пусто — подсказки нет. Ничего не привязывает.")
+    @GetMapping("/booking-match")
+    public List<FactPreviewDto> bookingMatch(
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
+            @RequestParam EventType type,
+            @RequestParam BigDecimal amount,
+            @RequestParam(required = false) UUID categoryId,
+            @RequestParam(required = false) String description) {
+        return eventService.bookingMatches(date, type, amount, categoryId, description);
+    }
+
+    @Operation(summary = "Запись — к брони или без брони",
+            description = "П3 спринта 9, решение 83: привязка записи к брони из карточки, отвязка (planId: null) и перепривязка "
+                    + "одной транзакцией. Запись берёт у брони категорию и вид и гасит её, как «Оплачено»; отвязанная — "
+                    + "как новая без брони. Перевод, запись «частями», не бронь — 400.")
+    @WritesData
+    @PutMapping("/{id}/booking")
+    public FinancialEventDto setBooking(
+            @Parameter(description = "ID записи") @PathVariable UUID id,
+            @RequestBody FactBookingDto dto) {
+        return eventService.setBooking(id, dto.planId());
     }
 
     @Operation(summary = "Создать событие (идемпотентно)", description = "Клиент обязан передать заголовок Idempotency-Key (UUID). "

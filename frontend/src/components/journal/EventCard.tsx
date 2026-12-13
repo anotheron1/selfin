@@ -1,16 +1,20 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ChevronRight, Repeat, SkipForward, Trash2 } from 'lucide-react';
 import { Button, IconButton, KindMark, Plate, buttonVariants } from '@/ds';
 import { cn } from '@/lib/utils';
 import {
-    createStandaloneFact, deleteEvent, fetchAccounts, fetchFactPreview, fetchPocket, transferToFund, updateEvent,
+    createStandaloneFact, deleteEvent, fetchAccounts, fetchBookingMatches, fetchFactPreview, fetchPocket, setFactBooking, transferToFund,
+    updateEvent,
 } from '../../api';
-import type { FinancialEvent, ScopeEnum } from '../../types/api';
+import type { FactPreview, FinancialEvent, ScopeEnum } from '../../types/api';
 import FormSheet from '../FormSheet';
 import DeleteRecurringDialog from '../DeleteRecurringDialog';
 import { iconOf } from './JournalList';
 import { AttemptKeys } from '../../lib/attemptKey';
-import { dayLabel, duplicateOf, endSeriesDto, eventName, factNote, opensPlan, paidNote, planDeleteConflict, seriesOf, transferComment } from '../../lib/eventCard';
+import {
+    bookingCardAsk, cardBookingQuery, dayLabel, duplicateOf, endSeriesDto, eventName, factNote, opensPlan, paidNote, planDeleteConflict,
+    seriesOf, transferComment,
+} from '../../lib/eventCard';
 import { fmtDayShort, fmtRub } from '../../lib/format';
 import { fundMovementMessage } from '../../lib/fundMovement';
 import { PRIORITY_DOT_CONFIG } from '../../lib/priority';
@@ -19,6 +23,9 @@ import type { QuickClose } from '../../lib/quickClose';
 import { DELETE_FAILED, LOAD_FAILED, writeFailure } from '../../lib/writeFailure';
 
 const KIND = { HIGH: 'bron', MEDIUM: 'ozh', LOW: 'hot' } as const;
+
+/** Тихая ссылка брони (П3, решение 83): мелкий серый текст с пунктиром, касание не меньше 44 px. */
+const BOOKING_LINK = 'min-h-[44px] px-1 text-sf-label text-sf-muted underline decoration-dotted underline-offset-4';
 
 /** Что записано — для строки снизу и «Отменить» (S3-F3); частями — ещё «Обновить кредитку», если она есть (S4-K2). */
 export interface Written { text: string; undo: () => Promise<unknown>; credit?: boolean }
@@ -125,6 +132,19 @@ export default function EventCard({ event: e, today, pay, held, onClose, onEdit,
     const sub = fact ? `запись · ${what}`
         : [`план · ${kind}`, e.date && dayLabel(e.date, today), paidNote(e)].filter(Boolean).join(' · ');
 
+    // Бронь (П3, решение 83): у записи без брони — похожие брони с сервера; касание — привязка, карточка перечитается сама.
+    const bq = cardBookingQuery(e);
+    const bqKey = bq ? JSON.stringify(bq) : null;
+    const [matches, setMatches] = useState<{ key: string; list: FactPreview[] } | null>(null);
+    useEffect(() => {
+        if (!bq || !bqKey) return;
+        let gone = false;
+        fetchBookingMatches(bq).then(list => { if (!gone) setMatches({ key: bqKey, list }); }, () => {});
+        return () => { gone = true; };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [bqKey]);
+    const bookings = bqKey && matches?.key === bqKey ? matches.list : [];
+
     const act = (run: () => Promise<unknown>, done: () => void, removes = false) => {
         setBusy(true);
         setError(null);
@@ -179,16 +199,34 @@ export default function EventCard({ event: e, today, pay, held, onClose, onEdit,
                     : [line('Дата', e.date ? dayLabel(e.date, today) : '—'), line('Категория', e.categoryName),
                         ...(e.type === 'FUND_TRANSFER' ? [line('Комментарий', transferComment(e) || '—')] : [])]}
             </div>
-            {fact && factNote(e) && (opensPlan(e) && onOpenPlan
-                ? <button type="button" disabled={busy}
-                    onClick={() => {
-                        setError(null);
-                        onOpenPlan().then(ok => { if (!ok) setError(LOAD_FAILED); }, err => { console.error(err); setError(LOAD_FAILED); });
-                    }}
-                    className="-my-2 flex min-h-[44px] items-center gap-1 self-start px-1 text-left text-sf-label text-sf-muted">
-                    {factNote(e)}<ChevronRight size={14} strokeWidth={2} className="shrink-0" />
-                </button>
+            {fact && factNote(e) && (opensPlan(e)
+                ? (
+                    <div className="-my-2 flex flex-wrap items-center gap-x-1">
+                        {onOpenPlan
+                            ? <button type="button" disabled={busy}
+                                onClick={() => {
+                                    setError(null);
+                                    onOpenPlan().then(ok => { if (!ok) setError(LOAD_FAILED); }, err => { console.error(err); setError(LOAD_FAILED); });
+                                }}
+                                className="flex min-h-[44px] items-center gap-1 px-1 text-left text-sf-label text-sf-muted">
+                                {factNote(e)}<ChevronRight size={14} strokeWidth={2} className="shrink-0" />
+                            </button>
+                            : <span className="px-1 text-sf-label text-sf-muted">{factNote(e)}</span>}
+                        {/* Отвязать (П3, решение 83): запись снова без брони, бронь держит сумму; перепривязать — строкой ниже. */}
+                        <button type="button" disabled={busy} onClick={() => act(() => setFactBooking(e.id, null), () => {})}
+                            className={BOOKING_LINK}>
+                            отвязать
+                        </button>
+                    </div>
+                )
                 : <span className="px-1 text-sf-label text-sf-muted">{factNote(e)}</span>)}
+            {/* Бронь потом (П3, решение 83): тихая строка у записи без брони — тем же правилом, что в форме «+». */}
+            {bookings.map(b => (
+                <button type="button" key={b.id} disabled={busy} onClick={() => act(() => setFactBooking(e.id, b.id), () => {})}
+                    className={cn('-my-2 flex items-center self-start text-left', BOOKING_LINK)}>
+                    {bookingCardAsk(b)}
+                </button>
+            ))}
             {series && (
                 <Plate className="flex flex-col gap-2 px-3.5 py-3">
                     <span className="flex items-center gap-2 text-sf-body font-semibold"><Repeat size={16} strokeWidth={1.8} />{series.title}</span>

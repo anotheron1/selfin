@@ -322,6 +322,8 @@ const apiMocks = vi.hoisted(() => ({
     fetchCategories: vi.fn(),
     fetchPocket: vi.fn(),
     fetchFactPreview: vi.fn(),
+    fetchBookingMatches: vi.fn(),
+    setFactBooking: vi.fn(),
     fetchFunds: vi.fn(),
     patchEventFact: vi.fn(),
     transferToFund: vi.fn(),
@@ -395,6 +397,7 @@ describe('интерактивные потоки: бронь «Больше н�
         apiMocks.fetchEventMonths.mockResolvedValue([NOW_M]);
         apiMocks.fetchHintsSettings.mockResolvedValue({ off: true, closed: [] });
         apiMocks.fetchFactPreview.mockResolvedValue(undefined);
+        apiMocks.fetchBookingMatches.mockResolvedValue([]);
         apiMocks.deleteEvent.mockResolvedValue(undefined);
     });
 
