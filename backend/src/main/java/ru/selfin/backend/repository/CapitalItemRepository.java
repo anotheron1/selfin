@@ -24,4 +24,14 @@ public interface CapitalItemRepository extends JpaRepository<CapitalItem, UUID> 
             ORDER BY i.createdAt ASC
             """)
     List<CapitalItem> findAllActive(@Param("kind") CapitalItemKind kind);
+
+    /** Живые долги со ставкой и привязанной бронью (V45) — те, что тают на тело платежей. */
+    @Query("""
+            SELECT i FROM CapitalItem i
+            WHERE i.deleted = false
+              AND i.kind = ru.selfin.backend.model.enums.CapitalItemKind.LIABILITY
+              AND i.rate IS NOT NULL
+              AND i.paymentRuleId IS NOT NULL
+            """)
+    List<CapitalItem> findLinkedDebts();
 }

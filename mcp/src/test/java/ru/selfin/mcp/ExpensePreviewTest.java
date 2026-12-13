@@ -7,6 +7,8 @@ import io.modelcontextprotocol.json.TypeRef;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.io.IOException;
 import java.math.BigDecimal;
@@ -31,6 +33,7 @@ class ExpensePreviewTest {
     private volatile boolean noIncome;
     private volatile boolean minimumBeforePurchase;
     private volatile boolean inconsistentResponse;
+    private volatile BigDecimal buffer = new BigDecimal("100.00");
 
     @BeforeEach
     void start() throws IOException {
@@ -56,10 +59,33 @@ class ExpensePreviewTest {
         assertEquals(INCOME_DAY, field(period, "horizon").get("endDate"));
         assertEquals("4000.00", field(period, "baseline").get("available"));
         assertEquals("2499.99", field(period, "withPurchase").get("available"));
+        assertEquals("Свободно 2\u00a0500\u00a0₽", field(period, "withPurchase").get("free_text"));
         assertEquals("-1500.01", period.get("difference"));
         assertEquals("6499.99", field(period, "purchaseDay").get("balanceWithPurchase"));
         assertFalse(answer.containsKey("extendedPeriod"));
         assertEquals(List.of(new SandboxCall("POST", "NEXT_INCOME", TODAY.plusDays(1), AMOUNT, null)), calls);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "6000.49, -2000.49, 2999.51, Придётся взять из НЗ",
+            "11000.49, -7000.49, -2000.49, Не хватает"
+    })
+    void separatesCashShortageFromDrawingOnReserve(String purchase, String available,
+                                                  String minimum, String label) throws Exception {
+        buffer = new BigDecimal("5000.00");
+        var answer = preview.preview(new ExpensePreview.Request(new BigDecimal(purchase), "tomorrow", null, null));
+        var period = field(answer, "requestedPeriod");
+        var fitted = field(period, "withPurchase");
+        assertEquals("Свободно 4\u00a0000\u00a0₽", field(period, "baseline").get("free_text"));
+        assertEquals(available, fitted.get("available"));
+        assertEquals(minimum, field(fitted, "minimum").get("balance"));
+        assertEquals("-" + purchase, period.get("difference"));
+        var result = (PocketView.Row) fitted.get("result");
+        assertEquals(label, result.label());
+        assertEquals("2000.49", result.amount());
+        assertEquals(label + " 2\u00a0000\u00a0₽", fitted.get("free_text"));
+        assertEquals(List.of("NEXT_INCOME"), calls.stream().map(SandboxCall::scope).toList());
     }
 
     @Test
@@ -156,11 +182,11 @@ class ExpensePreviewTest {
                 "fitted", forecast(inconsistentResponse ? end.plusDays(1) : end, fallback, fitted, date, balance.subtract(amount))));
     }
 
-    private static Map<String, Object> forecast(LocalDate end, boolean fallback, BigDecimal available,
-                                                 LocalDate date, BigDecimal dayBalance) {
-        return Map.of("pocket", available, "checkpointDate", TODAY.minusDays(1), "planHasExpectations", true,
+    private Map<String, Object> forecast(LocalDate end, boolean fallback, BigDecimal available,
+                                         LocalDate date, BigDecimal dayBalance) {
+        return Map.of("pocket", available, "buffer", buffer, "checkpointDate", TODAY.minusDays(1), "planHasExpectations", true,
                 "horizon", Map.of("endDate", end, "label", "До " + end, "fallback", fallback),
-                "minPoint", Map.of("date", TODAY, "balance", available.add(new BigDecimal("100.00"))),
+                "minPoint", Map.of("date", TODAY, "balance", available.add(buffer)),
                 "trajectory", List.of(Map.of("date", TODAY, "balance", "8000.00", "income", "0.00"),
                         Map.of("date", date, "balance", dayBalance,
                                 "income", date.equals(INCOME_DAY) ? new BigDecimal("3500.00") : BigDecimal.ZERO)));

@@ -42,6 +42,7 @@ public record FinancialEventDto(
         RecurringFrequency recurringFrequency,
         Integer recurringDayOfMonth,
         Integer recurringMonthOfYear,
+        Integer recurringDayOfWeek,
         // Срез 3 п. 18: серия целиком в карточке плана — с какой даты и до какой (null — без конца).
         LocalDate recurringStartDate,
         LocalDate recurringEndDate,

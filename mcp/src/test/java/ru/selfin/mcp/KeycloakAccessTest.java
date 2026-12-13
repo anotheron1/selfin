@@ -11,6 +11,7 @@ import com.nimbusds.jwt.SignedJWT;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
@@ -18,6 +19,7 @@ import java.time.Instant;
 import java.util.Date;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -65,11 +67,50 @@ class KeycloakAccessTest {
         }
     }
 
+    @Test
+    void delegatedTokenMustPreserveSubjectAndLoginSession() throws Exception {
+        RSAKey key = new RSAKeyGenerator(2048).keyID("test-key").generate();
+        Instant future = Instant.now().plusSeconds(120);
+        var tokenResponse = new AtomicReference<String>();
+        try (var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0)) {
+            server.createContext("/protocol/openid-connect/certs", exchange ->
+                    respond(exchange, new JWKSet(key.toPublicJWK()).toString()));
+            server.createContext("/protocol/openid-connect/token", exchange ->
+                    respond(exchange, "{\"access_token\":\"" + tokenResponse.get() + "\"}"));
+            server.start();
+            var access = new KeycloakAccess(ISSUER, URI.create("http://127.0.0.1:" + server.getAddress().getPort()),
+                    RESOURCE, "test-only");
+            String inbound = token(key, ISSUER, List.of(RESOURCE, "selfin-mcp"), future, "login");
+            var principal = access.authenticate(inbound);
+            for (String sid : List.of("other-login", "login")) {
+                var claims = new JWTClaimsSet.Builder().issuer(ISSUER).subject(principal.subject())
+                        .audience("selfin").expirationTime(Date.from(future)).claim("typ", "Bearer")
+                        .claim("azp", "selfin-mcp").claim("sid", sid).build();
+                tokenResponse.set(sign(key, claims));
+                var delegated = access.forApi(principal, inbound);
+                if (sid.equals("login")) assertEquals(tokenResponse.get(), delegated.get());
+                else assertThrows(IOException.class, delegated::get);
+            }
+        }
+    }
+
+    private static void respond(com.sun.net.httpserver.HttpExchange exchange, String body) throws IOException {
+        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+        try (exchange) {
+            exchange.sendResponseHeaders(200, bytes.length);
+            exchange.getResponseBody().write(bytes);
+        }
+    }
+
     private static String token(RSAKey key, String issuer, List<String> audiences, Instant expiry, String login)
             throws Exception {
         var claims = new JWTClaimsSet.Builder().issuer(issuer).subject("test-owner").audience(audiences)
                 .expirationTime(Date.from(expiry)).claim("typ", "Bearer").claim("azp", "selfin-mcp-codex")
                 .claim("sid", login).claim("scope", KeycloakAccess.READ + " " + KeycloakAccess.WRITE).build();
+        return sign(key, claims);
+    }
+
+    private static String sign(RSAKey key, JWTClaimsSet claims) throws Exception {
         var jwt = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.RS256).keyID(key.getKeyID()).build(), claims);
         jwt.sign(new RSASSASigner(key));
         return jwt.serialize();

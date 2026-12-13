@@ -24,7 +24,8 @@ import java.time.YearMonth;
  * @param balanceConfirmed  остаток по планам, без прогноза обычных трат. Null для PAST.
  * @param balanceLow        P25-граница fan chart. Null для PAST.
  * @param balanceHigh       P75-граница fan chart. Null для PAST.
- * @param capital           капитал (активы − обязательства) на конец месяца
+ * @param capital           капитал (активы − обязательства) на конец месяца; у будущего — сегодняшний плюс
+ *                          изменение «на картах» по ядру, взносы в цели остаются капиталом (срез 6)
  * @param assets            сумма активов
  * @param liabilities       сумма обязательств
  * @param breakdown         разбивка по категориям; null если запрос без breakdown

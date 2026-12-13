@@ -23,6 +23,8 @@ import static ru.selfin.mcp.RemoteMcp.required;
 final class ProvisionKeycloak {
     private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
     private static final String REALM = "/admin/realms/selfin";
+    private static final String FIRST_BROKER = "Selfin first broker login";
+    private static final String MCP_REGISTRATION_GUARD = "Require Selfin registration before MCP";
     private final String endpoint;
     private final String adminToken;
 
@@ -53,6 +55,7 @@ final class ProvisionKeycloak {
         var admin = new ProvisionKeycloak(internal, login(internal, required(env, "KC_ADMIN_PASSWORD")));
         String read = admin.scope(KeycloakAccess.READ);
         String write = admin.scope(KeycloakAccess.WRITE);
+        admin.guardFirstBrokerLogin();
 
         String exchangeId = admin.client("selfin-mcp", Map.of(
                 "name", "Selfin MCP → API",
@@ -81,6 +84,68 @@ final class ProvisionKeycloak {
         System.out.println("Selfin MCP OAuth clients configured");
     }
 
+    private void guardFirstBrokerLogin() throws IOException, InterruptedException {
+        String flows = "/authentication/flows";
+        String firstBroker = flows + "/" + encodePath(FIRST_BROKER);
+        String guard = flows + "/" + encodePath(MCP_REGISTRATION_GUARD);
+        String provider = "/identity-provider/instances/telegram";
+        Map<String, Object> telegram = readObject(provider);
+        String original = (String) telegram.getOrDefault("firstBrokerLoginFlowAlias", "first broker login");
+        if (!list(flows).stream().anyMatch(flow -> FIRST_BROKER.equals(flow.get("alias")))) {
+            request("POST", flows + "/" + encodePath(original) + "/copy", Map.of("newName", FIRST_BROKER), 201);
+        }
+        var executions = list(firstBroker + "/executions");
+        var guardExecution = executions.stream().filter(e -> MCP_REGISTRATION_GUARD.equals(e.get("displayName"))).findFirst();
+        if (guardExecution.isEmpty()) {
+            request("POST", firstBroker + "/executions/flow", Map.of("alias", MCP_REGISTRATION_GUARD,
+                    "type", "basic-flow", "provider", "basic-flow"), 201);
+            guardExecution = list(firstBroker + "/executions").stream()
+                    .filter(e -> MCP_REGISTRATION_GUARD.equals(e.get("displayName"))).findFirst();
+        }
+        ensureExecution(guard, "conditional-client-scope", Map.of("client_scope", KeycloakAccess.READ, "negate", "false"));
+        ensureExecution(guard, "deny-access-authenticator", Map.of("denyErrorMessage", McpText.CONSENT_REQUIRED));
+        var entry = guardExecution.orElseThrow();
+        setRequirement(firstBroker, entry, "CONDITIONAL");
+        for (int i = ((Number) entry.get("index")).intValue(); i > 0; i--) {
+            request("POST", "/authentication/executions/" + entry.get("id") + "/raise-priority", null, 204);
+        }
+        if (!FIRST_BROKER.equals(original)) {
+            telegram.put("firstBrokerLoginFlowAlias", FIRST_BROKER);
+            request("PUT", provider, telegram, 204);
+        }
+    }
+
+    private void ensureExecution(String flow, String provider, Map<String, String> config)
+            throws IOException, InterruptedException {
+        String path = flow + "/executions";
+        var existing = list(path).stream().filter(e -> provider.equals(e.get("providerId"))).findFirst();
+        if (existing.isEmpty()) {
+            request("POST", path + "/execution", Map.of("provider", provider), 201);
+            existing = list(path).stream().filter(e -> provider.equals(e.get("providerId"))).findFirst();
+        }
+        var execution = existing.orElseThrow();
+        if (execution.get("authenticationConfig") == null) {
+            request("POST", "/authentication/executions/" + execution.get("id") + "/config",
+                    Map.of("alias", "Selfin MCP " + provider, "config", config), 201);
+        }
+        setRequirement(flow, execution, "REQUIRED");
+    }
+
+    private void setRequirement(String flow, Map<String, Object> execution, String requirement)
+            throws IOException, InterruptedException {
+        if (!requirement.equals(execution.get("requirement"))) {
+            request("PUT", flow + "/executions", Map.of("id", execution.get("id"), "requirement", requirement), 204);
+        }
+    }
+
+    private Map<String, Object> readObject(String path) throws IOException, InterruptedException {
+        return McpJsonDefaults.getMapper().readValue(request("GET", path, null, 200), new TypeRef<>() {});
+    }
+
+    private static String encodePath(String value) {
+        return encode(value).replace("+", "%20");
+    }
+
     private String client(String name, Map<String, Object> settings) throws IOException, InterruptedException {
         var desired = new LinkedHashMap<>(settings);
         desired.putAll(Map.of("clientId", name, "protocol", "openid-connect", "enabled", true,
@@ -106,7 +171,7 @@ final class ProvisionKeycloak {
         request("POST", "/client-scopes", Map.of("name", name, "protocol", "openid-connect",
                 "attributes", Map.of("include.in.token.scope", "true", "display.on.consent.screen", "true",
                         "consent.screen.text", name.equals(KeycloakAccess.READ)
-                                ? "Чтение плана и журнала Selfin" : "Запись в Selfin с подтверждением")), 201);
+                                ? McpText.OAUTH_CONSENT_READ : McpText.OAUTH_CONSENT_WRITE)), 201);
         return list("/client-scopes").stream().filter(s -> name.equals(s.get("name")))
                 .map(s -> (String) s.get("id")).findFirst().orElseThrow();
     }

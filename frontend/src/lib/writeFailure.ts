@@ -56,16 +56,20 @@ export function deleteFailure(err: unknown, kind: Deletable): string {
  * Копилку с деньгами сменой статуса сервер не удаляет: её удаляют на своём экране, где спрашивают,
  * что с деньгами (`WishlistArtifactService`). Такой экран — «Цели» (ANO-198); строка говорит, где.
  *
+ * «Частями» создаёт копилку-кредит, и деньги в неё попадают: «Отложить» на её карточке «Целей» и перевод из «+» вид
+ * цели не проверяют. Её отказ — словами покупки частями, не копилки (правило 13).
+ *
  * @param to куда переводили: «Отложить» или «Вернуть в обсуждение» (ANO-226) — отказ тот же, глагол свой
+ * @param purchaseType вид созданной цели, как у вопроса перед отказом (`dismissQuestion`)
  */
-export function dismissFailure(err: unknown, kind: Deletable, to: 'DISMISSED' | 'OPEN' = 'DISMISSED'): string {
+export function dismissFailure(err: unknown, kind: Deletable, to: 'DISMISSED' | 'OPEN' = 'DISMISSED',
+    purchaseType?: string | null): string {
     const status = (err as { status?: unknown } | null | undefined)?.status;
     if (status !== 409) return WRITE_FAILED;
     const [failed, without] = to === 'OPEN' ? ['Не вернулось', 'вернётся'] : ['Не отложилось', 'отложится'];
-    return kind === 'EVENT'
-        ? `${failed}: по созданному плану уже есть факт, и его не удалить. Без галочки — ${without}, план останется.`
-        : `${failed}: в созданной копилке лежат деньги. Без галочки — ${without}, а копилку можно `
-            + 'удалить на «Целях»: там спросят, что с ними.';
+    if (kind === 'EVENT') return `${failed}: по созданному плану уже есть факт, и его не удалить. Без галочки — ${without}, план останется.`;
+    const [where, what] = purchaseType === 'CREDIT' ? ['у созданной покупки частями', 'покупку'] : ['в созданной копилке', 'копилку'];
+    return `${failed}: ${where} лежат деньги. Без галочки — ${without}, а ${what} можно удалить на «Целях»: там спросят, что с ними.`;
 }
 
 /** 404 на удалении — части уже нет: цель достигнута, это не отказ. */

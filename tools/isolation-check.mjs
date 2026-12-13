@@ -61,7 +61,7 @@ const READS = ['/accounts', '/analytics/dashboard', '/analytics/report',
   `/analytics/multi-month?startDate=${day(-31)}&endDate=${day(183)}`, '/analytics/forecast',
   '/analytics/forecast-readiness', '/balance-checkpoints', '/capital/items', '/capital/summary', '/capital/trajectory',
   '/categories', `/events?startDate=${day(-31)}&endDate=${day(183)}`, '/events?priority=LOW', '/funds',
-  '/funds/planner', '/hello', '/me', '/pocket', '/settings/wishlist', '/settings/pocket', '/strategy/timeline',
+  '/funds/planner', '/hello', '/me', '/pocket', '/settings/wishlist', '/strategy/timeline',
   '/version', '/wishlist/simulation'];
 
 /** Все чтения человека; два расчёта «что если» — POST, но ничего не пишут. */
@@ -123,7 +123,7 @@ async function probe(person, victim, victimToken, violations) {
     fund: one(`SELECT id FROM target_funds WHERE user_id = '${victim}' AND NOT is_deleted
       ORDER BY (wishlist_status IS NULL) DESC, (purchase_type <> 'CREDIT') DESC LIMIT 1`),
     credit: one(`SELECT id FROM target_funds WHERE user_id = '${victim}' AND NOT is_deleted AND wishlist_status IS NOT NULL LIMIT 1`),
-    // fix и convert от копилки идут через другой репозиторий — свой удар, как в TwoPeopleIsolationIT (ревью Codex на #167).
+    // fix от копилки идут через другой репозиторий — свой удар, как в TwoPeopleIsolationIT (ревью Codex на #167).
     creditFund: one(`SELECT id FROM target_funds WHERE user_id = '${victim}' AND NOT is_deleted AND purchase_type = 'CREDIT'
       AND wishlist_status IS NOT NULL ORDER BY (wishlist_status = 'OPEN') DESC LIMIT 1`),
   };
@@ -147,11 +147,9 @@ async function probe(person, victim, victimToken, violations) {
     hit('POST', '/events/%s/facts', 'plan', { date: day(), factAmount: 1 }),
     hit('PATCH', '/events/%s/wishlist-params', 'wish', { plannedAmount: 1 }),
     hit('PATCH', '/events/%s/wishlist-status', 'wish', { status: 'DISMISSED' }),
-    hit('POST', '/wishlist/items/%s/convert', 'wish', { sourceKind: 'WISHLIST', target: 'PLAN_EVENT' }),
     hit('POST', '/wishlist/items/%s/fix', 'wish', { sourceKind: 'WISHLIST', amount: 1 }),
     hit('POST', '/wishlist/items/%s/fix', 'creditFund',
       { sourceKind: 'CREDIT', amount: 1, date: day(183), stretchMonths: 0, creditRate: 12, creditTermMonths: 12 }),
-    hit('POST', '/wishlist/items/%s/convert', 'creditFund', { sourceKind: 'CREDIT', target: 'PLAN_EVENT' }),
     hit('PUT', '/funds/%s', 'fund', { name: 'Чужая', targetAmount: 1 }),
     hit('POST', '/funds/%s/transfer', 'fund', { amount: 1, confirm: true }),
     hit('PATCH', '/funds/%s/wishlist-params', 'credit', { targetAmount: 1 }),

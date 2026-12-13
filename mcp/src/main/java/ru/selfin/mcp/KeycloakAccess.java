@@ -105,7 +105,9 @@ final class KeycloakAccess {
                 try {
                     var claims = verify(token);
                     if (!claims.getAudience().equals(List.of(API_AUDIENCE))
-                            || !principal.subject().equals(claims.getSubject())) {
+                            || !principal.subject().equals(claims.getSubject())
+                            || !principal.loginSession().equals(claims.getStringClaim("sid"))
+                            || !EXCHANGER.equals(claims.getStringClaim("azp"))) {
                         throw new IOException("Unexpected delegated access");
                     }
                     requireCurrent(principal);

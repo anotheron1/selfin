@@ -89,12 +89,12 @@ class RecurringRuleServiceTest {
         // 2026-06-15 уже EXECUTED — генерация должна его пропустить
         when(ruleRepo.findForUpdate(ruleId)).thenReturn(java.util.Optional.of(rule));
         when(ruleRepo.findById(ruleId)).thenReturn(java.util.Optional.of(rule));
-        when(eventRepo.findExecutedDatesByRule(ruleId))
+        when(eventRepo.findPreservedDatesByRule(ruleId))
                 .thenReturn(java.util.Set.of(LocalDate.of(2026, 6, 15)));
 
         service.regenerate(rule, LocalDate.of(2026, 6, 15));
 
-        verify(eventRepo).softDeletePlanEventsByRuleFromDate(ruleId, LocalDate.of(2026, 6, 15));
+        verify(eventRepo).softDeleteUnpaidPlanEventsByRuleFromDate(ruleId, LocalDate.of(2026, 6, 15));
 
         ArgumentCaptor<List<FinancialEvent>> cap = ArgumentCaptor.forClass(List.class);
         verify(eventRepo).saveAll(cap.capture());
@@ -123,7 +123,7 @@ class RecurringRuleServiceTest {
 
         when(ruleRepo.findForUpdate(ruleId)).thenReturn(java.util.Optional.of(rule));
         when(ruleRepo.findById(ruleId)).thenReturn(java.util.Optional.of(rule));
-        when(eventRepo.findExecutedDatesByRule(ruleId)).thenReturn(java.util.Set.of());
+        when(eventRepo.findPreservedDatesByRule(ruleId)).thenReturn(java.util.Set.of());
 
         service.regenerate(rule, start);
 
@@ -399,5 +399,86 @@ class RecurringRuleServiceTest {
                     assertThat(rse.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
                     assertThat(rse.getReason()).contains("start_date is immutable");
                 });
+    }
+
+    @Test
+    void applyDtoToRule_updatesCategoryWhenProvided() {
+        Category nextCategory = Category.builder().id(UUID.randomUUID()).name("Связь и подписки").build();
+        RecurringRule rule = RecurringRule.builder()
+                .id(UUID.randomUUID())
+                .category(category)
+                .eventType(EventType.EXPENSE)
+                .plannedAmount(new BigDecimal("499"))
+                .priority(Priority.HIGH)
+                .description("Подписка")
+                .frequency(RecurringFrequency.MONTHLY)
+                .dayOfMonth(15)
+                .startDate(LocalDate.of(2026, 5, 15))
+                .build();
+        var dto = new FinancialEventCreateDto(
+                LocalDate.of(2026, 6, 15), nextCategory.getId(), EventType.EXPENSE,
+                new BigDecimal("499"), Priority.HIGH, "Подписка", null, null, null);
+
+        service.applyDtoToRule(rule, dto, nextCategory);
+
+        assertThat(rule.getCategory()).isEqualTo(nextCategory);
+    }
+
+    @Test
+    void createFromDto_weekly_derivesDayOfWeekFromStartDate_and_rejectsInvalidConfig() {
+        LocalDate start = LocalDate.now().plusDays(1);
+        LocalDate end = start.plusWeeks(2);
+        RecurringConfigDto cfg = new RecurringConfigDto(
+                RecurringFrequency.WEEKLY, null, null, start, end, null);
+
+        var result = service.createFromDto(category, EventType.EXPENSE, new BigDecimal("1200"),
+                Priority.MEDIUM, "Продукты", cfg);
+
+        assertThat(result.rule().getFrequency()).isEqualTo(RecurringFrequency.WEEKLY);
+        assertThat(result.rule().getDayOfWeek()).isEqualTo(start.getDayOfWeek().getValue());
+        assertThat(result.rule().getDayOfMonth()).isEqualTo(start.getDayOfMonth());
+        assertThat(result.events()).extracting("date").containsExactly(start, start.plusWeeks(1), start.plusWeeks(2));
+
+        // Mismatched dayOfWeek -> 400 / IllegalArgumentException
+        int wrongDow = (start.getDayOfWeek().getValue() % 7) + 1;
+        assertThatThrownBy(() -> service.createFromDto(category, EventType.EXPENSE, BigDecimal.TEN,
+                Priority.MEDIUM, "x", new RecurringConfigDto(RecurringFrequency.WEEKLY, null, null, start, end, wrongDow)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("dayOfWeek");
+
+        // monthOfYear on WEEKLY -> rejected
+        assertThatThrownBy(() -> service.createFromDto(category, EventType.EXPENSE, BigDecimal.TEN,
+                Priority.MEDIUM, "x", new RecurringConfigDto(RecurringFrequency.WEEKLY, null, 5, start, end, null)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("monthOfYear");
+
+        // dayOfWeek on MONTHLY -> rejected
+        assertThatThrownBy(() -> service.createFromDto(category, EventType.EXPENSE, BigDecimal.TEN,
+                Priority.MEDIUM, "x", new RecurringConfigDto(RecurringFrequency.MONTHLY, 15, null, start, end, 3)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("dayOfWeek");
+    }
+
+    @Test
+    void extendIndefiniteRules_weekly_appendsMissingWeeksAcrossMonthBoundary() {
+        UUID ruleId = UUID.randomUUID();
+        RecurringRule rule = RecurringRule.builder()
+                .id(ruleId).category(category).eventType(EventType.EXPENSE)
+                .plannedAmount(new BigDecimal("1500"))
+                .frequency(RecurringFrequency.WEEKLY).dayOfMonth(21).dayOfWeek(3)
+                .startDate(LocalDate.of(2026, 1, 21)).endDate(null).build();
+
+        when(ruleRepo.findIndefiniteActiveIds()).thenReturn(List.of(ruleId));
+        when(ruleRepo.findForUpdate(ruleId)).thenReturn(java.util.Optional.of(rule));
+        when(eventRepo.findMaxActiveDateByRule(ruleId))
+                .thenReturn(java.util.Optional.of(LocalDate.of(2026, 1, 28)));
+
+        service.extendIndefiniteRules(LocalDate.of(2026, 2, 12));
+
+        ArgumentCaptor<List<FinancialEvent>> cap = ArgumentCaptor.forClass(List.class);
+        verify(eventRepo).saveAll(cap.capture());
+        assertThat(cap.getValue()).extracting("date").containsExactly(
+                LocalDate.of(2026, 2, 4),
+                LocalDate.of(2026, 2, 11));
     }
 }

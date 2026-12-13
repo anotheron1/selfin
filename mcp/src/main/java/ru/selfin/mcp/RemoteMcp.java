@@ -3,47 +3,62 @@ package ru.selfin.mcp;
 import io.modelcontextprotocol.common.McpTransportContext;
 import io.modelcontextprotocol.json.McpJsonDefaults;
 import io.modelcontextprotocol.server.McpServer;
+import io.modelcontextprotocol.server.McpServerFeatures.SyncToolSpecification;
 import io.modelcontextprotocol.server.transport.HttpServletStreamableServerTransportProvider;
 import io.modelcontextprotocol.spec.HttpHeaders;
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.Filter;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
+import jakarta.servlet.ServletInputStream;
+import jakarta.servlet.ReadListener;
 import jakarta.servlet.ServletRequest;
 import jakarta.servlet.ServletResponse;
 import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletRequestWrapper;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpServletResponseWrapper;
 import org.apache.catalina.startup.Tomcat;
 import org.apache.tomcat.util.descriptor.web.FilterDef;
 import org.apache.tomcat.util.descriptor.web.FilterMap;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.net.URI;
 import java.nio.file.Files;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 final class RemoteMcp implements Filter {
     private static final String ENDPOINT = "/mcp";
     private static final String METADATA = "/.well-known/oauth-protected-resource/mcp";
+    private static final String ROOT_METADATA = "/.well-known/oauth-protected-resource";
     private static final String ACCESS = RemoteMcp.class.getName();
     private static final int MAX_SESSIONS = 256;
+    private static final int MAX_BODY = 1024 * 1024;
+    private static final int CALLS_PER_MINUTE = 60;
+    private static final Set<String> WRITE_TOOLS = Set.of("prepare_plan", "save_plan", "prepare_fact", "save_fact",
+            "prepare_entries", "commit_entries", "undo_entry");
+    private static final Set<String> AUDIT_OUTCOMES = Set.of("prepared", "clarify", "saved", "stale", "expired",
+            "not_found", "conflict", "rejected", "unknown", "declined", "undone");
+    private static final System.Logger LOG = System.getLogger(RemoteMcp.class.getName());
     private static final Duration SESSION_LIFETIME = Duration.ofHours(2);
     private static final Set<String> LOOPBACK = Set.of("localhost", "127.0.0.1", "[::1]");
 
     private final String origin;
     private final KeycloakAccess auth;
     private final Map<String, Session> sessions = new ConcurrentHashMap<>();
+    private final Map<String, Integer> calls = new HashMap<>();
+    private long currentMinute;
 
-    private RemoteMcp(String origin, KeycloakAccess auth) {
+    RemoteMcp(String origin, KeycloakAccess auth) {
         this.origin = origin;
         this.auth = auth;
     }
@@ -64,17 +79,13 @@ final class RemoteMcp implements Filter {
                 .contextExtractor(request -> McpTransportContext.create(Map.of(ACCESS, request.getAttribute(ACCESS))))
                 .keepAliveInterval(Duration.ofSeconds(15))
                 .sessionSweepInterval(Duration.ofMinutes(15))
-                .maxRequestSize(1024 * 1024)
+                .maxRequestSize(MAX_BODY)
                 .build();
-        var server = SelfinMcp.configure(McpServer.sync(transport).requestTimeout(Duration.ofMinutes(2)),
-                (exchange, writes) -> {
+        var server = SelfinMcp.configure(McpServer.sync(transport), exchange -> {
                     var request = (RequestAccess) exchange.transportContext().get(ACCESS);
-                    if (writes && !request.session.writable) {
-                        throw new IllegalArgumentException("Подключение Selfin разрешает только чтение.");
-                    }
                     var selfin = new SelfinClient(api, auth.forApi(request.principal, request.bearer), true);
-                    return new SelfinMcp.Tools(selfin, request.session.plans, request.session.facts);
-                });
+                    return new SelfinMcp.Tools(selfin, request.session.plans, request.session.entries);
+                }, filter::audit);
 
         var tomcat = new Tomcat();
         String base = Files.createTempDirectory("selfin-mcp").toString();
@@ -87,6 +98,7 @@ final class RemoteMcp implements Filter {
         Tomcat.addServlet(context, "mcp-metadata", new HttpServlet() {
             @Override
             protected void doGet(HttpServletRequest request, HttpServletResponse response) throws IOException {
+                response.setHeader("Cache-Control", "no-store");
                 response.setContentType("application/json");
                 response.getWriter().write(McpJsonDefaults.getMapper().writeValueAsString(Map.of(
                         "resource", origin + ENDPOINT,
@@ -96,6 +108,7 @@ final class RemoteMcp implements Filter {
             }
         });
         context.addServletMappingDecoded(METADATA, "mcp-metadata");
+        context.addServletMappingDecoded(ROOT_METADATA, "mcp-metadata");
         var definition = new FilterDef();
         definition.setFilterName("mcp-auth");
         definition.setFilter(filter);
@@ -125,7 +138,7 @@ final class RemoteMcp implements Filter {
         var headers = Collections.list(request.getHeaders("Authorization"));
         String credential = headers.size() == 1 ? headers.getFirst() : "";
         if (credential.length() <= 7 || !credential.regionMatches(true, 0, "Bearer ", 0, 7)) {
-            challenge(response, 401, "");
+            challenge(response, 401, KeycloakAccess.READ, null);
             return;
         }
         String bearer = credential.substring(7);
@@ -133,12 +146,25 @@ final class RemoteMcp implements Filter {
         try {
             principal = auth.authenticate(bearer);
         } catch (KeycloakAccess.InvalidToken e) {
-            challenge(response, 401, ", error=\"invalid_token\"");
+            challenge(response, 401, KeycloakAccess.READ, "invalid_token");
             return;
         }
         if (!principal.scopes().contains(KeycloakAccess.READ)) {
-            challenge(response, 403, ", error=\"insufficient_scope\"");
+            challenge(response, 403, KeycloakAccess.READ, "insufficient_scope");
             return;
+        }
+        if ("POST".equals(request.getMethod())) {
+            byte[] body = request.getInputStream().readNBytes(MAX_BODY + 1);
+            if (body.length > MAX_BODY) {
+                response.setStatus(413);
+                return;
+            }
+            String tool = requestedTool(body);
+            if (tool != null && WRITE_TOOLS.contains(tool) && !principal.scopes().contains(KeycloakAccess.WRITE)) {
+                challenge(response, 403, KeycloakAccess.READ + " " + KeycloakAccess.WRITE, "insufficient_scope");
+                return;
+            }
+            request = replayBody(request, body);
         }
         var sessionIds = Collections.list(request.getHeaders(HttpHeaders.MCP_SESSION_ID));
         if (sessionIds.size() > 1) {
@@ -188,11 +214,83 @@ final class RemoteMcp implements Filter {
         }
     }
 
-    private void challenge(HttpServletResponse response, int status, String error) {
-        String scope = status == 401 ? KeycloakAccess.READ + " " + KeycloakAccess.WRITE : KeycloakAccess.READ;
+    private void challenge(HttpServletResponse response, int status, String scope, String error) {
         response.setHeader("WWW-Authenticate", "Bearer resource_metadata=\"" + origin + METADATA
-                + "\", scope=\"" + scope + "\"" + error);
+                + "\", scope=\"" + scope + "\"" + (error == null ? "" : ", error=\"" + error + "\""));
         response.setStatus(status);
+    }
+
+    static String requestedTool(byte[] body) {
+        try {
+            var message = McpJsonDefaults.getMapper().readValue(body, Map.class);
+            if (message != null && "tools/call".equals(message.get("method"))
+                    && message.get("params") instanceof Map<?, ?> params && params.get("name") instanceof String name) {
+                return name;
+            }
+        } catch (IOException | RuntimeException malformed) {
+            // The transport returns the JSON-RPC parse error.
+        }
+        return null;
+    }
+
+    private static HttpServletRequest replayBody(HttpServletRequest request, byte[] body) {
+        return new HttpServletRequestWrapper(request) {
+            private final ByteArrayInputStream bytes = new ByteArrayInputStream(body);
+            private final ServletInputStream stream = new ServletInputStream() {
+                @Override public int read() { return bytes.read(); }
+                @Override public int read(byte[] buffer, int start, int length) { return bytes.read(buffer, start, length); }
+                @Override public boolean isFinished() { return bytes.available() == 0; }
+                @Override public boolean isReady() { return true; }
+                @Override public void setReadListener(ReadListener listener) { throw new UnsupportedOperationException(); }
+            };
+
+            @Override public ServletInputStream getInputStream() { return stream; }
+        };
+    }
+
+    private SyncToolSpecification audit(SyncToolSpecification specification) {
+        String tool = specification.tool().name();
+        return new SyncToolSpecification(specification.tool(), (exchange, request) -> {
+            var access = (RequestAccess) exchange.transportContext().get(ACCESS);
+            long started = System.nanoTime();
+            String outcome = "error";
+            int rows = 0;
+            try {
+                // Keep a second scope check at the handler boundary, including if the transport parser changes.
+                if (WRITE_TOOLS.contains(tool) && !access.principal.scopes().contains(KeycloakAccess.WRITE)) {
+                    outcome = "insufficient_scope";
+                    return SelfinMcp.error(McpText.HTTP_WRITE_SCOPE);
+                }
+                if (!allowCall(access.principal.subject(), Instant.now().getEpochSecond() / 60)) {
+                    outcome = "rate_limited";
+                    return SelfinMcp.error(McpText.HTTP_RATE_LIMIT);
+                }
+                var result = specification.callHandler().apply(exchange, request);
+                outcome = Boolean.TRUE.equals(result.isError()) ? "tool_error" : "ok";
+                if (result.structuredContent() instanceof Map<?, ?> content) {
+                    if (content.get("status") instanceof String status && AUDIT_OUTCOMES.contains(status)) {
+                        outcome = status;
+                    }
+                    if (content.get("savedCount") instanceof Number count) rows = count.intValue();
+                    else if (content.get("rows") instanceof List<?> returned) rows = returned.size();
+                }
+                return result;
+            } finally {
+                LOG.log(System.Logger.Level.INFO, "mcp tool={0} outcome={1} duration_ms={2} rows={3}",
+                        tool, outcome, Duration.ofNanos(System.nanoTime() - started).toMillis(), rows);
+            }
+        });
+    }
+
+    synchronized boolean allowCall(String subject, long minute) {
+        if (minute > currentMinute) {
+            calls.clear();
+            currentMinute = minute;
+        }
+        int count = calls.getOrDefault(subject, 0);
+        if (count >= CALLS_PER_MINUTE) return false;
+        calls.put(subject, count + 1);
+        return true;
     }
 
     static String required(Map<String, String> env, String key) {
@@ -220,22 +318,19 @@ final class RemoteMcp implements Filter {
         private final String subject;
         private final String client;
         private final String login;
-        private final boolean writable;
         private final Instant expiresAt = Instant.now().plus(SESSION_LIFETIME);
         private final PlanTools.State plans = new PlanTools.State();
-        private final FactTools.State facts = new FactTools.State();
+        private final EntryTools.State entries = new EntryTools.State();
 
         private Session(KeycloakAccess.Principal principal) {
             subject = principal.subject();
             client = principal.client();
             login = principal.loginSession();
-            writable = principal.scopes().contains(KeycloakAccess.WRITE);
         }
 
         private boolean matches(KeycloakAccess.Principal principal) {
-            return subject.equals(principal.subject()) && Objects.equals(client, principal.client())
-                    && Objects.equals(login, principal.loginSession())
-                    && (!writable || principal.scopes().contains(KeycloakAccess.WRITE));
+            return subject.equals(principal.subject()) && client.equals(principal.client())
+                    && login.equals(principal.loginSession());
         }
 
         private boolean expired() {

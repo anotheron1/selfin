@@ -47,12 +47,12 @@ export function batchOf(cards: BalanceSheetCard[], raws: Record<string, string>)
     return { entries };
 }
 
-/** «В кредит записано» — одной суммой под последней кредиткой (п. 2): у записи нет карты. */
+/** «Частями записано» — одной суммой под последней кредиткой (п. 2): у записи нет карты. */
 export const lastCreditId = (cards: BalanceSheetCard[]): string | null =>
     cards.filter(c => c.kind === 'CREDIT').pop()?.accountId ?? null;
 
 export const onCreditLine = (o: NonNullable<BalanceSheet['onCredit']>, today: string): string =>
-    `с ${fmtDayYear(o.since, today)} в кредит записано ${fmtAmount(o.amount)}`;
+    `с ${fmtDayYear(o.since, today)} частями записано ${fmtAmount(o.amount)}`;
 
 /**
  * «Свободно» предпросмотра — до ближайшего дохода, как в шапке; на «Сегодня» может быть выбран другой период, поэтому срок

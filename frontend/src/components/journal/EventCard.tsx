@@ -3,26 +3,25 @@ import { ChevronRight, Repeat, SkipForward, Trash2 } from 'lucide-react';
 import { Button, IconButton, KindMark, Plate, buttonVariants } from '@/ds';
 import { cn } from '@/lib/utils';
 import {
-    createStandaloneFact, deleteEvent, fetchFactPreview, fetchPocket, transferToFund, updateEvent,
+    createStandaloneFact, deleteEvent, fetchAccounts, fetchFactPreview, fetchPocket, transferToFund, updateEvent,
 } from '../../api';
 import type { FinancialEvent, ScopeEnum } from '../../types/api';
 import FormSheet from '../FormSheet';
 import DeleteRecurringDialog from '../DeleteRecurringDialog';
-import { transferEventId } from '../Fab';
 import { iconOf } from './JournalList';
 import { AttemptKeys } from '../../lib/attemptKey';
-import { dayLabel, duplicateOf, endSeriesDto, eventName, factNote, seriesOf } from '../../lib/eventCard';
+import { dayLabel, duplicateOf, endSeriesDto, eventName, factNote, opensPlan, paidNote, planDeleteConflict, seriesOf, transferComment } from '../../lib/eventCard';
 import { fmtDayShort, fmtRub } from '../../lib/format';
 import { fundMovementMessage } from '../../lib/fundMovement';
 import { PRIORITY_DOT_CONFIG } from '../../lib/priority';
-import { afterLine, freeEffect } from '../../lib/quickAdd';
+import { afterLine, creditWritten, freeEffect } from '../../lib/quickAdd';
 import type { QuickClose } from '../../lib/quickClose';
-import { DELETE_FAILED, writeFailure } from '../../lib/writeFailure';
+import { DELETE_FAILED, LOAD_FAILED, writeFailure } from '../../lib/writeFailure';
 
 const KIND = { HIGH: 'bron', MEDIUM: 'ozh', LOW: 'hot' } as const;
 
-/** Что записано — для строки снизу и «Отменить» (S3-F3). */
-export interface Written { text: string; undo: () => Promise<unknown> }
+/** Что записано — для строки снизу и «Отменить» (S3-F3); частями — ещё «Обновить кредитку», если она есть (S4-K2). */
+export interface Written { text: string; undo: () => Promise<unknown>; credit?: boolean }
 
 /**
  * «Ещё раз сегодня» (п. 17, ANO-254): новая запись сегодняшним числом по образцу, строка снизу — как после формы «+»:
@@ -32,12 +31,19 @@ export async function writeDuplicate(e: FinancialEvent, today: string, attempts:
     const amount = e.factAmount ?? 0;
     const head = `Записано: ${eventName(e)}, ${fmtRub(amount)}.`;
     if (e.type === 'FUND_TRANSFER') {
-        // Перевод — тем же путём, что «Отложить» в форме: копилка растёт; запись ищется для «Отменить».
-        await transferToFund(attempts, e.targetFundId!, amount, true, undefined, today);
-        const id = await transferEventId(e.targetFundId!, amount, today).catch(() => undefined);
+        const comment = transferComment(e);
+        const fund = await transferToFund(attempts, e.targetFundId!, amount, true, undefined, today, comment || undefined);
+        const id = fund.transferEventId;
         return { text: head, undo: () => (id ? deleteEvent(id) : Promise.reject(new Error('перевод не найден'))) };
     }
     const dto = duplicateOf(e, today);
+    // Частями (срез 4, п. 17; решение 72): «Свободно» не меняется — строка S4-K2, без строки ожидания; возвраты копия не
+    // повторяет. «Обновить кредитку» — только у кого она есть.
+    if (dto.onCredit) {
+        const fact = await createStandaloneFact(attempts, dto);
+        const card = await fetchAccounts().then(a => a.some(x => x.kind === 'CREDIT'), () => false);
+        return { text: creditWritten(eventName(e), amount), undo: () => deleteEvent(fact.id), credit: card };
+    }
     // undefined — строка ожидания не пришла: строки о «Свободно» нет, как у формы.
     const [pocket, line] = await Promise.all([
         fetchPocket().catch(() => null),
@@ -53,18 +59,18 @@ export async function writeDuplicate(e: FinancialEvent, today: string, attempts:
 }
 
 /**
- * Корзина: без серии — «Удалить запись?»; у серии — выбор «это, дальше, все», «Исполненные события прошлого не
- * удаляются» (DeleteRecurringDialog). Отказ сервера — словами (ANO-201).
+ * Корзина: без серии — «Удалить запись?»; у серии — выбор удаляемых открытых планов с сохранением уже записанных
+ * платежей (DeleteRecurringDialog). Отказ сервера — словами (ANO-201).
  */
-export function TrashButton({ event, label, disabled, onDeleted, onError }: {
-    event: FinancialEvent; label: string; disabled?: boolean; onDeleted: () => void; onError: (text: string | null) => void;
+export function TrashButton({ event, label, disabled, fromEdit, onDeleted, onError }: {
+    event: FinancialEvent; label: string; disabled?: boolean; fromEdit?: boolean; onDeleted: () => void; onError: (text: string | null) => void;
 }) {
     const [ask, setAsk] = useState(false);
     const run = (scope: ScopeEnum) => {
         onError(null);
         deleteEvent(event.id, scope).then(onDeleted, (err) => {
             console.error(err);
-            onError(fundMovementMessage(err) ?? DELETE_FAILED);
+            onError(fundMovementMessage(err) ?? planDeleteConflict(err, event) ?? DELETE_FAILED);
         });
     };
     return (
@@ -73,7 +79,8 @@ export function TrashButton({ event, label, disabled, onDeleted, onError }: {
                 onClick={() => { if (event.recurringRuleId) setAsk(true); else if (confirm('Удалить запись?')) run('THIS'); }}>
                 <Trash2 size={20} strokeWidth={1.7} />
             </IconButton>
-            <DeleteRecurringDialog open={ask} onClose={() => setAsk(false)} onConfirm={(s) => { setAsk(false); run(s); }} />
+            <DeleteRecurringDialog open={ask} event={event} fromEdit={fromEdit ?? label === 'Удалить план'}
+                onClose={() => setAsk(false)} onConfirm={(s) => { setAsk(false); run(s); }} />
         </>
     );
 }
@@ -84,7 +91,7 @@ export function TrashButton({ event, label, disabled, onDeleted, onError }: {
  * если дата наступила, строки, серия целиком, «Удалить этот платёж», «Пропустить», «Изменить этот». Строка карточки и
  * «Изменить» открывают ту же форму «+», заполненную (S3-E1a, S3-E1b).
  */
-export default function EventCard({ event: e, today, pay, held, onClose, onEdit, onPaid, onOwn, onWritten }: {
+export default function EventCard({ event: e, today, pay, held, onClose, onEdit, onPaid, onOwn, onWritten, onOpenPlan }: {
     event: FinancialEvent;
     /** Сегодня по календарю сервера — дата дубля (ANO-235). */
     today: string;
@@ -99,6 +106,8 @@ export default function EventCard({ event: e, today, pay, held, onClose, onEdit,
     onOwn: () => void;
     /** Дубль записан — строка снизу с «Отменить». Журнал перечитывается сам — по selfin:changed. */
     onWritten: (w: Written) => void;
+    /** «По брони «…»» у записи — открыть карточку брони (решение 73, п. 11); false — бронь не нашлась. */
+    onOpenPlan?: () => Promise<boolean>;
 }) {
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -113,14 +122,15 @@ export default function EventCard({ event: e, today, pay, held, onClose, onEdit,
     const pays = pay?.kind === 'tap' || pay?.kind === 'askDate';
     const income = e.type === 'INCOME';
     const what = e.type === 'FUND_TRANSFER' ? (amount < 0 ? 'из копилки' : 'в копилку') : income ? 'доход' : 'трата';
-    const sub = fact ? `запись · ${what}` : `план · ${kind}${e.date ? ` · ${dayLabel(e.date, today)}` : ''}`;
+    const sub = fact ? `запись · ${what}`
+        : [`план · ${kind}`, e.date && dayLabel(e.date, today), paidNote(e)].filter(Boolean).join(' · ');
 
     const act = (run: () => Promise<unknown>, done: () => void, removes = false) => {
         setBusy(true);
         setError(null);
         run().then(done, (err) => {
             console.error(err);
-            setError(removes ? fundMovementMessage(err) ?? DELETE_FAILED : writeFailure(err));
+            setError(removes ? fundMovementMessage(err) ?? planDeleteConflict(err, e) ?? DELETE_FAILED : writeFailure(err));
         }).finally(() => setBusy(false));
     };
     const line = (k: string, v: string) => (
@@ -160,10 +170,25 @@ export default function EventCard({ event: e, today, pay, held, onClose, onEdit,
             <div className="flex flex-col">
                 {fact
                     ? [line('Категория', e.categoryName), line('Дата', e.date ? dayLabel(e.date, today) : '—'),
-                        line('Название', e.description || '—'), line('Вид', kind)]
-                    : [line('Дата', e.date ? dayLabel(e.date, today) : '—'), line('Категория', e.categoryName)]}
+                        e.type === 'FUND_TRANSFER'
+                            ? line('Комментарий', transferComment(e) || '—')
+                            : line('Название', e.description || '—'),
+                        line('Вид', kind),
+                        // Срез 4, п. 18: отметка правится в той же форме, что строка.
+                        ...(e.onCredit ? [line('Частями', 'да')] : [])]
+                    : [line('Дата', e.date ? dayLabel(e.date, today) : '—'), line('Категория', e.categoryName),
+                        ...(e.type === 'FUND_TRANSFER' ? [line('Комментарий', transferComment(e) || '—')] : [])]}
             </div>
-            {fact && factNote(e) && <span className="px-1 text-sf-label text-sf-muted">{factNote(e)}</span>}
+            {fact && factNote(e) && (opensPlan(e) && onOpenPlan
+                ? <button type="button" disabled={busy}
+                    onClick={() => {
+                        setError(null);
+                        onOpenPlan().then(ok => { if (!ok) setError(LOAD_FAILED); }, err => { console.error(err); setError(LOAD_FAILED); });
+                    }}
+                    className="-my-2 flex min-h-[44px] items-center gap-1 self-start px-1 text-left text-sf-label text-sf-muted">
+                    {factNote(e)}<ChevronRight size={14} strokeWidth={2} className="shrink-0" />
+                </button>
+                : <span className="px-1 text-sf-label text-sf-muted">{factNote(e)}</span>)}
             {series && (
                 <Plate className="flex flex-col gap-2 px-3.5 py-3">
                     <span className="flex items-center gap-2 text-sf-body font-semibold"><Repeat size={16} strokeWidth={1.8} />{series.title}</span>

@@ -1,17 +1,19 @@
 import { useEffect, useState } from 'react';
 import { Button, Choices, Field, KindMark, Plate, chipVariants } from '@/ds';
 import { cn } from '@/lib/utils';
-import { createLinkedFact, fetchPocket } from '../api';
+import { createLinkedFact, deleteEvent, fetchPocket } from '../api';
 import type { FinancialEvent } from '../types/api';
 import { amountRawInput, amountValue } from './ui/amount-input';
 import { AmountField, DateChips } from './formParts';
 import FormSheet from './FormSheet';
+import type { Written } from './journal/EventCard';
 import { iconOf } from './journal/JournalList';
 import { AttemptKeys } from '../lib/attemptKey';
 import { canRecordFact, latestAllowedIso } from '../lib/factDate';
+import { TRANSFER_COMMENT_MAX, TRANSFER_COMMENT_TOO_LONG, transferComment } from '../lib/eventCard';
 import { fmtDayShort, fmtRub } from '../lib/format';
 import { fundMovementMessage } from '../lib/fundMovement';
-import { askDateChoices, askDateNote, closePlanOf, ownEffect, planRest, restQuestion, type RestChoice } from '../lib/ownFact';
+import { askDateChoices, askDateNote, closePlanOf, expectationOwnEffect, ownEffect, planRest, restQuestion, type RestChoice } from '../lib/ownFact';
 
 const KIND = { HIGH: 'bron', MEDIUM: 'ozh', LOW: 'hot' } as const;
 const TO = { HIGH: 'К брони', MEDIUM: 'К ожиданию', LOW: 'К хотелке' } as const;
@@ -31,14 +33,18 @@ export default function PlanFactSheet({ plan, name, askDate, checkpointDate, onC
     /** Дата последней сверки: бронь не позже неё «Свободно» не держит — строки о нём нет. */
     checkpointDate?: string | null;
     onClose: () => void;
-    onCreated: () => void;
+    /** Запись создана — опционально отдаёт `Written` для строки снизу с «Отменить» (S3-F3). */
+    onCreated: (written?: Written) => void;
 }) {
     // ANO-155, ANO-235: дата записи — не позже сегодня, местной датой и не позже даты сервера.
     const today = latestAllowedIso(new Date());
     const rest = planRest(plan);
-    const [amountRaw, setAmountRaw] = useState(rest > 0 ? String(rest) : '');
+    const transfer = plan.type === 'FUND_TRANSFER';
+    const expectation = plan.priority === 'MEDIUM';
+    // У ожидания сумма пустая: человек вводит конкретный чек, а подстановка остатка выглядела бы как «осталось» (запрет 1).
+    const [amountRaw, setAmountRaw] = useState(!expectation && rest > 0 ? String(rest) : '');
     const [date, setDate] = useState(askDate ? '' : today);
-    const [description, setDescription] = useState('');
+    const [description, setDescription] = useState(transfer ? transferComment(plan) : '');
     const [choice, setChoice] = useState<RestChoice>('later');
     const [loading, setLoading] = useState(false);
     // ANO-169: отказ сервера виден — например, у плана перевода в копилку на счёте.
@@ -52,21 +58,45 @@ export default function PlanFactSheet({ plan, name, askDate, checkpointDate, onC
     const amount = amountValue(amountRaw);
     const question = restQuestion(plan, amount);
     const effect = pocket ? ownEffect(plan, amount, choice, checkpointDate, date, pocket) : null;
+    const expEffect = expectation ? expectationOwnEffect(plan, name, amount, today, checkpointDate, date, pocket) : null;
+    const statusLine = effect ?? expEffect?.line ?? null;
     const priority = plan.priority ?? 'MEDIUM';
     const label = `Записать к ${TITLE[priority]} «${name}»`;
     const choices = askDate ? askDateChoices(plan, today) : [];
     const other = askDate != null && date !== '' && !choices.some(c => c.value === date);
+    const income = plan.type === 'INCOME';
+    const sign = income ? '+' : '';
+    const subContext = transfer ? 'в копилку' : (plan.categoryName && plan.categoryName !== name ? plan.categoryName : null);
 
     const submit = async () => {
         if (amount == null || !canRecordFact(date, today)) return;
+        if (transfer && description.trim().length > TRANSFER_COMMENT_MAX) {
+            setError(TRANSFER_COMMENT_TOO_LONG);
+            return;
+        }
         setLoading(true);
         setError(null);
         try {
-            await createLinkedFact(attempts, plan.id, {
-                date, factAmount: amount, description: description || undefined, rawInput: amountRawInput(amountRaw),
-                closePlan: closePlanOf(plan, amount, choice),
+            const closePlan = closePlanOf(plan, amount, choice);
+            const created = await createLinkedFact(attempts, plan.id, {
+                date, factAmount: amount,
+                description: transfer ? (description.trim() || undefined) : (description || undefined),
+                rawInput: amountRawInput(amountRaw),
+                closePlan,
             });
-            onCreated();
+            // UndoToast из PlanFactSheet — только для ожиданий без необратимого изменения плана: при closePlan=true
+            // сервер уменьшает plannedAmount брони, и deleteEvent(created.id) исходную сумму брони не восстановит.
+            // Прежнее поведение «своё» у брони сохраняется без изменений.
+            if (expectation && !closePlan) {
+                const factLabel = transfer ? name : (description.trim() || name);
+                const after = expEffect?.after ?? null;
+                onCreated({
+                    text: `Записано: ${factLabel}, ${sign}${fmtRub(amount)}.${after ? ` ${after}` : ''}`,
+                    undo: () => deleteEvent(created.id),
+                });
+            } else {
+                onCreated();
+            }
             onClose();
         } catch (err) {
             console.error(err);
@@ -83,12 +113,12 @@ export default function PlanFactSheet({ plan, name, askDate, checkpointDate, onC
                 <div className="min-w-0">
                     <div className="truncate text-sf-body font-semibold">{TO[priority]} «{name}»</div>
                     <div className="text-sf-label text-sf-muted">
-                        по плану {fmtRub(plan.plannedAmount ?? 0)}{plan.date ? ` · ${fmtDayShort(plan.date)}` : ''}{plan.categoryName ? ` · ${plan.categoryName}` : ''}
+                        по плану {sign}{fmtRub(plan.plannedAmount ?? 0)}{plan.date ? ` · ${fmtDayShort(plan.date)}` : ''}{subContext ? ` · ${subContext}` : ''}
                     </div>
                 </div>
             </div>
             <AmountField value={amountRaw} onChange={setAmountRaw} autoFocus
-                note={`по плану — ${fmtRub(plan.plannedAmount ?? 0)}${plan.linkedFactsAmount ? `, записано ${fmtRub(plan.linkedFactsAmount)}` : ''}`} />
+                note={`по плану — ${sign}${fmtRub(plan.plannedAmount ?? 0)}${plan.linkedFactsAmount ? `, записано ${sign}${fmtRub(plan.linkedFactsAmount)}` : ''}`} />
             {question && (
                 <Plate className="flex flex-col gap-2">
                     <span className="text-sf-control">Остальные {fmtRub(question.rest)}</span>
@@ -115,15 +145,17 @@ export default function PlanFactSheet({ plan, name, askDate, checkpointDate, onC
             ) : (
                 <DateChips value={date} today={today} onChange={setDate} max={today} />
             )}
-            <Field aria-label="Название транзакции (необязательно)" placeholder="Название транзакции (необязательно)"
+            <Field aria-label={transfer ? 'Комментарий (необязательно)' : 'Название транзакции (необязательно)'}
+                placeholder={transfer ? 'Комментарий (необязательно)' : 'Название транзакции (необязательно)'}
+                maxLength={transfer ? TRANSFER_COMMENT_MAX : undefined}
                 value={description} onChange={(e) => setDescription(e.target.value)} />
             {askDate && amount != null && amount > 0 && <span className="px-1 text-sf-note text-sf-muted">{askDateNote(plan, amount)}</span>}
-            {!askDate && effect && <span role="status" className="px-1 text-sf-note">{effect}</span>}
+            {!askDate && statusLine && <span role="status" className="px-1 text-sf-note">{statusLine}</span>}
             {error && (
                 <p className="px-1 text-sf-note text-sf-error">{error}</p>
             )}
             <Button disabled={loading || amount == null || amount <= 0 || !canRecordFact(date, today)} onClick={submit}>
-                {loading ? 'Сохраняем…' : 'Записать'}
+                {loading ? 'Сохраняем…' : transfer ? 'Отложить' : 'Записать'}
             </Button>
         </FormSheet>
     );

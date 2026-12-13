@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { CreditCard, List, Plus, RefreshCw, Sun, Target, User } from 'lucide-react';
 import { buttonVariants, capsuleItemVariants, Capsule, iconButtonVariants, Mark, Money, navTabVariants, NavTrack, Tile } from '@/ds';
@@ -114,18 +114,24 @@ export function FrameHeader({ pocket, onReanchor, cards: showCards = true }: {
  * Экраны внутри раздела, где их больше одного: «Журнал | Итоги месяца», «Цели | Примерить покупку | На годы вперёд».
  * Стоит в колонке экрана (App.tsx, Main), чтобы на 1440 начинаться с края содержимого; на 390 три вкладки — кеглем 13.
  */
-export function SectionTrack() {
-    const path = useLocation().pathname;
+export function SectionTrack({ tools }: { tools?: ReactNode }) {
+    const rawPath = useLocation().pathname;
+    const path = rawPath.length > 1 ? rawPath.replace(/\/+$/, '') : rawPath;
     const section = sectionOf(path);
     if (!section || section.screens.length < 2) return null;
     return (
-        <div className="overflow-x-auto px-4 pt-3 scrollbar-none">
-            <NavTrack aria-label="Экраны раздела" className="w-max bg-sf-chip">
-                {section.screens.map(s => (
-                    <Link key={s.to} to={s.to} aria-current={s.to === path ? 'page' : undefined}
-                        className={cn(navTabVariants({ active: s.to === path }), 'px-3 text-sf-note sm:px-[18px] sm:text-sf-control')}>{s.label}</Link>
-                ))}
-            </NavTrack>
+        <div className={cn(tools
+            ? 'contents lg:sticky lg:top-0 lg:z-30 lg:flex lg:flex-wrap lg:items-start lg:gap-3 lg:bg-sf-page lg:px-4'
+            : 'block')}>
+            <div className={cn('overflow-x-auto px-4 pt-3 scrollbar-none', tools && 'lg:shrink-0 lg:px-0 lg:pb-2')}>
+                <NavTrack aria-label="Экраны раздела" className="w-max bg-sf-chip">
+                    {section.screens.map(s => (
+                        <Link key={s.to} to={s.to} aria-current={s.to === path ? 'page' : undefined}
+                            className={cn(navTabVariants({ active: s.to === path }), 'px-3 text-sf-note sm:px-[18px] sm:text-sf-control')}>{s.label}</Link>
+                    ))}
+                </NavTrack>
+            </div>
+            {tools}
         </div>
     );
 }

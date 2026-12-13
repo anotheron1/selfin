@@ -191,10 +191,12 @@ describe('«Добавить карту» (п. 13)', () => {
         expect(html).toMatch(/<button[^>]*type="submit"[^>]*disabled=""/);
     });
 
-    it('«+» в группе для трат (S4-A3): без вопроса, категория чипами, как записывать, «ошибся группой»', () => {
+    it('«+» в группе для трат (S4-A3): без вопроса, категория чипами, как записывать, нейтральная подсказка о смене назначения', () => {
         const html = add('SPEND');
         inOrder(html, ['Карта для отдельных трат', 'остаток не нужен — selfin его не ведёт', 'Название', 'Для каких трат',
             'Бензин', 'Продукты', 'Перевёл на неё 5 000 ₽ — запиши одну трату', 'Добавить', WORDS.wrongGroup]);
+        expect(WORDS.wrongGroup).not.toMatch(/ошиб/i);
+        expect(WORDS.wrongGroup).toContain('Для чего эта карта');
         expect(html).not.toContain('Для чего эта карта?');
         expect(html).not.toContain('Сколько сейчас');
     });
@@ -253,7 +255,7 @@ describe('«Деньги»: «+» в группе и «Не та же ли эт�
     const cash = acc({ id: 'cash', name: 'Наличные', kind: 'CASH', trackBalance: false });
     const deposit = acc({ id: 'd', name: 'Вклад', kind: 'DEPOSIT', balance: 1, balanceDate: '2026-11-01' });
     const debt: CapitalItem = { id: 'i', kind: 'LIABILITY', name: 'Кредитка Т-Банка', description: null, createdAt: '',
-        currentValue: 15000, lastValuedAt: '2026-09-01', isArchived: false };
+        currentValue: 15000, lastValuedAt: '2026-09-01', isArchived: false, rate: null, paymentRuleId: null };
     const view = (creditCheck?: { accountId: string; item: CapitalItem }) => clean(renderToStaticMarkup(
         <MoneyView summary={summary([debt])} accounts={[main, credit, cash, deposit]} funds={[]} points={[]} today="2026-11-22"
             onUpdate={noop} onAddCard={noop} onAccount={noop} onItem={noop} onAddItem={noop}

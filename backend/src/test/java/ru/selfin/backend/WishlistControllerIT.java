@@ -68,6 +68,7 @@ class WishlistControllerIT {
     @Autowired CategoryRepository categoryRepository;
     @Autowired UserSettingsRepository userSettingsRepository;
     @Autowired AccountRepository accountRepository;
+    @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
 
     @AfterEach
     void cleanDb() {
@@ -213,130 +214,10 @@ class WishlistControllerIT {
     }
 
     // ─────────────────────────────────────────────────────────────────────────
-    // Task 4.3 — convert WISHLIST → PLAN_EVENT end-to-end
-    // ─────────────────────────────────────────────────────────────────────────
-
-    @Test
-    void convertWishlistToPlanEvent_fixesSourceAndCreatesArtifact() throws Exception {
-        Category cat = seededExpenseCategory();
-        LocalDate targetDate = LocalDate.now().plusMonths(6);
-
-        FinancialEvent src = eventRepository.save(FinancialEvent.builder()
-                .priority(Priority.LOW)
-                .wishlistStatus(WishlistStatus.OPEN)
-                .type(EventType.EXPENSE)
-                .eventKind(EventKind.PLAN)
-                .status(EventStatus.PLANNED)
-                .plannedAmount(new BigDecimal("150000"))
-                .date(targetDate)
-                .category(cat)
-                .description("Хотелка для конверсии")
-                .build());
-
-        String convertBody = """
-                {"sourceKind":"WISHLIST","target":"PLAN_EVENT"}
-                """;
-
-        String resp = mockMvc.perform(post("/api/v1/wishlist/items/" + src.getId() + "/convert")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(convertBody))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.newStatus").value("FIXED"))
-                .andExpect(jsonPath("$.convertedTo.kind").value("EVENT"))
-                .andExpect(jsonPath("$.convertedTo.id").exists())
-                .andReturn().getResponse().getContentAsString();
-
-        UUID artifactId = UUID.fromString(om.readTree(resp).get("convertedTo").get("id").asText());
-
-        // Reload source: FIXED + convertedToEventId points at the new artifact.
-        FinancialEvent reloaded = eventRepository.findById(src.getId()).orElseThrow();
-        assertThat(reloaded.getWishlistStatus()).isEqualTo(WishlistStatus.FIXED);
-        assertThat(reloaded.getConvertedToEventId()).isEqualTo(artifactId);
-
-        // The artifact is a brand-new PLAN event at the target date with wishlist_status = null.
-        FinancialEvent artifact = eventRepository.findById(artifactId).orElseThrow();
-        assertThat(artifact.getId()).isNotEqualTo(src.getId());
-        assertThat(artifact.getWishlistStatus()).isNull();
-        assertThat(artifact.getEventKind()).isEqualTo(EventKind.PLAN);
-        assertThat(artifact.getDate()).isEqualTo(targetDate);
-
-        // And it is queryable via GET /events for the target day (FinancialEventDto carries no
-        // wishlist_status field, so null-status is asserted on the entity above, not the JSON).
-        String listJson = mockMvc.perform(get("/api/v1/events")
-                        .param("startDate", targetDate.toString())
-                        .param("endDate", targetDate.toString()))
-                .andExpect(status().isOk())
-                .andReturn().getResponse().getContentAsString();
-        List<Map<String, Object>> events = om.readValue(listJson, List.class);
-        boolean artifactReturned = events.stream()
-                .anyMatch(e -> artifactId.toString().equals(e.get("id")));
-        assertThat(artifactReturned)
-                .as("artifact PLAN event must be returned by GET /events at the target date")
-                .isTrue();
-    }
-
-    // ─────────────────────────────────────────────────────────────────────────
-    // ANO-138 — хотелка без срока: воспроизведение из тела задачи
-    // ─────────────────────────────────────────────────────────────────────────
-
-    @Test
-    void convert_wishlistWithoutDate_returns400_andChangesNothing() throws Exception {
-        // Ровно тот путь, которым заведена задача: хотелка «когда-нибудь», человек жмёт
-        // «Зафиксировать» и оставляет предвыбранное «Плановое событие».
-        FinancialEvent src = eventRepository.save(datelessWishlist("Ноут когда-нибудь"));
-
-        mockMvc.perform(post("/api/v1/wishlist/items/" + src.getId() + "/convert")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"sourceKind":"WISHLIST","target":"PLAN_EVENT"}
-                                """))
-                .andExpect(status().isBadRequest());
-
-        FinancialEvent reloaded = eventRepository.findById(src.getId()).orElseThrow();
-        assertThat(reloaded.getWishlistStatus())
-                .as("хотелка обязана остаться в обсуждении: плана-то не появилось")
-                .isEqualTo(WishlistStatus.OPEN);
-        assertThat(reloaded.getConvertedToEventId()).isNull();
-
-        assertThat(eventRepository.findAll().stream().filter(e -> !e.isDeleted()).count())
-                .as("никакого артефакта в базе: раньше здесь оседало событие с пустой датой")
-                .isEqualTo(1);
-    }
-
-    @Test
-    void convert_wishlistWithPlanDate_createsVisibleEvent() throws Exception {
-        // «Событие создано» и «событие видно» — разные утверждения, и дефект жил ровно
-        // на их расхождении. Поэтому проверяем выборкой за месяц, а не фактом сохранения.
-        FinancialEvent src = eventRepository.save(datelessWishlist("Ноут со сроком"));
-        LocalDate chosen = LocalDate.now().plusMonths(2);
-
-        String resp = mockMvc.perform(post("/api/v1/wishlist/items/" + src.getId() + "/convert")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"sourceKind":"WISHLIST","target":"PLAN_EVENT","planDate":"%s"}
-                                """.formatted(chosen)))
-                .andExpect(status().isOk())
-                .andReturn().getResponse().getContentAsString();
-
-        UUID artifactId = UUID.fromString(om.readTree(resp).get("convertedTo").get("id").asText());
-        assertThat(eventRepository.findById(artifactId).orElseThrow().getDate())
-                .as("в план уехал срок из диалога")
-                .isEqualTo(chosen);
-
-        String listJson = mockMvc.perform(get("/api/v1/events")
-                        .param("startDate", chosen.withDayOfMonth(1).toString())
-                        .param("endDate", chosen.withDayOfMonth(chosen.lengthOfMonth()).toString()))
-                .andExpect(status().isOk())
-                .andReturn().getResponse().getContentAsString();
-        List<Map<String, Object>> events = om.readValue(listJson, List.class);
-        assertThat(events.stream().anyMatch(e -> artifactId.toString().equals(e.get("id"))))
-                .as("план виден в выборке за свой месяц — то, чего не случалось с пустой датой")
-                .isTrue();
-    }
-
-    // ─────────────────────────────────────────────────────────────────────────
     // ANO-106 — сконвертированная хотелка не событие периода
     // ─────────────────────────────────────────────────────────────────────────
+    // Ручку конверсии сняли (срез 6: «Решить» — одна запись /fix), а сконвертированные строки лежат в живых данных:
+    // их состояние заводит ConvertedState — так, как его писала конверсия.
 
     @Test
     void convertedWishlist_isNotReturnedByPeriod_itsArtifactIs() throws Exception {
@@ -347,17 +228,13 @@ class WishlistControllerIT {
         FinancialEvent toPlan = eventRepository.save(datedWishlist("В план", day));
         FinancialEvent toFund = eventRepository.save(datedWishlist("В копилку", day));
 
-        UUID planId = convert(toPlan, """
-                {"sourceKind":"WISHLIST","target":"PLAN_EVENT","planDate":"%s"}
-                """.formatted(day));
-        convert(toFund, """
-                {"sourceKind":"WISHLIST","target":"FUND"}
-                """);
+        String planId = ConvertedState.toPlan(jdbc, toPlan.getId(), day);
+        ConvertedState.toFund(jdbc, toFund.getId());
 
         List<String> ids = idsOnDay(day);
         assertThat(ids)
                 .as("из двух одинаковых строк остаётся созданный план; хотелка, ставшая копилкой, — не план дня")
-                .containsExactly(planId.toString());
+                .containsExactly(planId);
     }
 
     @Test
@@ -365,9 +242,7 @@ class WishlistControllerIT {
         // Деньги, записанные до правки в исходную строку, не пропадают: факт — не хотелка.
         LocalDate day = LocalDate.now();
         FinancialEvent src = eventRepository.save(datedWishlist("Факт в исходную", day.plusDays(1)));
-        convert(src, """
-                {"sourceKind":"WISHLIST","target":"PLAN_EVENT","planDate":"%s"}
-                """.formatted(day.plusDays(1)));
+        ConvertedState.toPlan(jdbc, src.getId(), day.plusDays(1));
         FinancialEvent fact = eventRepository.save(FinancialEvent.builder()
                 .eventKind(EventKind.FACT).parentEventId(src.getId())
                 .type(EventType.EXPENSE).status(EventStatus.EXECUTED)
@@ -384,30 +259,13 @@ class WishlistControllerIT {
         // путь закрыт, но такие строки могли остаться — заводим её данными.
         LocalDate day = LocalDate.now();
         FinancialEvent src = eventRepository.save(datedWishlist("Факт в строку", day.plusDays(1)));
-        convert(src, """
-                {"sourceKind":"WISHLIST","target":"PLAN_EVENT","planDate":"%s"}
-                """.formatted(day.plusDays(1)));
+        ConvertedState.toPlan(jdbc, src.getId(), day.plusDays(1));
         FinancialEvent legacy = eventRepository.findById(src.getId()).orElseThrow();
         legacy.setFactAmount(new BigDecimal("1063"));
         legacy.setStatus(EventStatus.EXECUTED);
         eventRepository.save(legacy);
 
         assertThat(idsOnDay(day.plusDays(1))).contains(src.getId().toString());
-    }
-
-    private FinancialEvent datedWishlist(String description, LocalDate date) {
-        FinancialEvent e = datelessWishlist(description);
-        e.setDate(date);
-        return e;
-    }
-
-    private UUID convert(FinancialEvent src, String body) throws Exception {
-        String resp = mockMvc.perform(post("/api/v1/wishlist/items/" + src.getId() + "/convert")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(body))
-                .andExpect(status().isOk())
-                .andReturn().getResponse().getContentAsString();
-        return UUID.fromString(om.readTree(resp).get("convertedTo").get("id").asText());
     }
 
     private List<String> idsOnDay(LocalDate day) throws Exception {
@@ -420,8 +278,7 @@ class WishlistControllerIT {
         return events.stream().map(e -> (String) e.get("id")).toList();
     }
 
-    /** Хотелка «когда-нибудь»: срок не задан — законное состояние (WishlistCreateDto.date). */
-    private FinancialEvent datelessWishlist(String description) {
+    private FinancialEvent datedWishlist(String description, LocalDate date) {
         return FinancialEvent.builder()
                 .priority(Priority.LOW)
                 .wishlistStatus(WishlistStatus.OPEN)
@@ -429,60 +286,38 @@ class WishlistControllerIT {
                 .eventKind(EventKind.PLAN)
                 .status(EventStatus.PLANNED)
                 .plannedAmount(new BigDecimal("150000"))
-                .date(null)
+                .date(date)
                 .category(seededExpenseCategory())
                 .description(description)
                 .build();
     }
 
     // ─────────────────────────────────────────────────────────────────────────
-    // Task 4.4 — double conversion returns 409
+    // Task 4.4 — сконвертированную хотелку не решить второй раз: 409
     // ─────────────────────────────────────────────────────────────────────────
 
     @Test
-    void doubleConversion_returns409_referencingExistingArtifact() throws Exception {
-        Category cat = seededExpenseCategory();
+    void convertedWishlist_fixAgain_returns409_referencingExistingArtifact() throws Exception {
         LocalDate targetDate = LocalDate.now().plusMonths(4);
+        FinancialEvent src = eventRepository.save(datedWishlist("Двойная конверсия", targetDate));
+        UUID artifactId = UUID.fromString(ConvertedState.toPlan(jdbc, src.getId(), null));
 
-        FinancialEvent src = eventRepository.save(FinancialEvent.builder()
-                .priority(Priority.LOW)
-                .wishlistStatus(WishlistStatus.OPEN)
-                .type(EventType.EXPENSE)
-                .eventKind(EventKind.PLAN)
-                .status(EventStatus.PLANNED)
-                .plannedAmount(new BigDecimal("120000"))
-                .date(targetDate)
-                .category(cat)
-                .description("Двойная конверсия")
-                .build());
-
-        String convertBody = """
-                {"sourceKind":"WISHLIST","target":"PLAN_EVENT"}
-                """;
-
-        // First conversion succeeds and produces the artifact.
-        String firstResp = mockMvc.perform(post("/api/v1/wishlist/items/" + src.getId() + "/convert")
+        mockMvc.perform(post("/api/v1/wishlist/items/" + src.getId() + "/fix")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(convertBody))
-                .andExpect(status().isOk())
-                .andReturn().getResponse().getContentAsString();
-        UUID artifactId = UUID.fromString(om.readTree(firstResp).get("convertedTo").get("id").asText());
-
-        // Second conversion of the already-FIXED source → 409 Conflict.
-        mockMvc.perform(post("/api/v1/wishlist/items/" + src.getId() + "/convert")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(convertBody))
+                        .content("""
+                                {"sourceKind":"WISHLIST","method":"ONCE","amount":120000,"date":"%s"}
+                                """.formatted(targetDate)))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.status").value(409));
 
         // The conflict left the source untouched: it still references the original (existing) artifact id.
         FinancialEvent reloaded = eventRepository.findById(src.getId()).orElseThrow();
         assertThat(reloaded.getWishlistStatus()).isEqualTo(WishlistStatus.FIXED);
+        assertThat(reloaded.getPlannedAmount()).as("отказ ничего не записал").isEqualByComparingTo("150000");
         assertThat(reloaded.getConvertedToEventId())
-                .as("double-convert must not replace or clear the existing artifact reference")
+                .as("repeat fix must not replace or clear the existing artifact reference")
                 .isEqualTo(artifactId);
 
-        // And no duplicate artifact PLAN event was created at the target date.
         long artifactsAtDate = eventRepository.findAll().stream()
                 .filter(e -> !e.isDeleted()
                         && e.getWishlistStatus() == null
@@ -490,99 +325,8 @@ class WishlistControllerIT {
                         && targetDate.equals(e.getDate()))
                 .count();
         assertThat(artifactsAtDate)
-                .as("exactly one artifact event should exist after a failed second conversion")
+                .as("exactly one artifact event should exist after a failed repeat")
                 .isEqualTo(1);
-    }
-
-    // ─────────────────────────────────────────────────────────────────────────
-    // Task 4.5 — convert CREDIT → FUND_WITH_CREDIT + recurring rule
-    // ─────────────────────────────────────────────────────────────────────────
-
-    /** Р2-Б (решение владельца 05.10): график — на ту же копилку, копии нет (было: новая копилка + правило). */
-    @Test
-    void convertCredit_schedulesRecurringRuleOnSameFund() throws Exception {
-        TargetFund src = fundRepository.save(TargetFund.builder()
-                .name("Машина в кредит")
-                .purchaseType(FundPurchaseType.CREDIT)
-                .status(FundStatus.FUNDING)
-                .wishlistStatus(WishlistStatus.OPEN)
-                .targetAmount(new BigDecimal("2000000"))
-                .targetDate(LocalDate.now().plusMonths(2))
-                .creditRate(new BigDecimal("16.5"))
-                .creditTermMonths(60)
-                .build());
-
-        long rulesBefore = ruleRepository.count();
-        long fundsBefore = fundRepository.count();
-
-        String convertBody = """
-                {"sourceKind":"CREDIT","target":"FUND_WITH_CREDIT","createRecurringPayments":true}
-                """;
-
-        String resp = mockMvc.perform(post("/api/v1/wishlist/items/" + src.getId() + "/convert")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(convertBody))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.newStatus").value("FIXED"))
-                .andExpect(jsonPath("$.artifactKind").value("FUND_WITH_CREDIT"))
-                .andExpect(jsonPath("$.recurringRuleId").exists())
-                .andReturn().getResponse().getContentAsString();
-
-        var root = om.readTree(resp);
-        assertThat(root.get("recurringRuleId").isNull())
-                .as("FUND_WITH_CREDIT + createRecurringPayments must return a non-null recurringRuleId")
-                .isFalse();
-        assertThat(root.path("convertedTo").isMissingNode() || root.get("convertedTo").isNull())
-                .as("копии нет — и ссылки на неё").isTrue();
-        UUID recurringRuleId = UUID.fromString(root.get("recurringRuleId").asText());
-
-        assertThat(fundRepository.count()).as("новая копилка не заводится").isEqualTo(fundsBefore);
-
-        // A RecurringRule was created and is retrievable by the returned id; its events point to the source.
-        assertThat(ruleRepository.count()).isGreaterThan(rulesBefore);
-        assertThat(ruleRepository.findById(recurringRuleId))
-                .as("the returned recurringRuleId must resolve to a persisted RecurringRule")
-                .isPresent();
-        assertThat(eventRepository.findAll().stream()
-                .filter(e -> e.getRecurringRule() != null && recurringRuleId.equals(e.getRecurringRule().getId())))
-                .isNotEmpty()
-                .allSatisfy(e -> assertThat(e.getTargetFundId()).isEqualTo(src.getId()));
-
-        // Source fund: FIXED, без ссылки конверсии.
-        TargetFund reloaded = fundRepository.findById(src.getId()).orElseThrow();
-        assertThat(reloaded.getWishlistStatus()).isEqualTo(WishlistStatus.FIXED);
-        assertThat(reloaded.getConvertedToFundId()).isNull();
-    }
-
-    // ─────────────────────────────────────────────────────────────────────────
-    // ANO-104 — правило платежей только у кредита
-    // ─────────────────────────────────────────────────────────────────────────
-
-    @Test
-    void convert_recurringPaymentsForFund_returns400_andChangesNothing() throws Exception {
-        // Воспроизведение из задачи: «копить по 30 000 в месяц» — копилка с флагом правила.
-        // Было 200 и recurringRuleId: null — копилка создана, правила нет, и ни слова об этом.
-        FinancialEvent src = eventRepository.save(
-                datedWishlist("Отпуск со взносами", LocalDate.now().plusMonths(6)));
-        long fundsBefore = fundRepository.count();
-        long rulesBefore = ruleRepository.count();
-
-        mockMvc.perform(post("/api/v1/wishlist/items/" + src.getId() + "/convert")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"sourceKind":"WISHLIST","target":"FUND","createRecurringPayments":true}
-                                """))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.message").value(
-                        org.hamcrest.Matchers.containsString("createRecurringPayments")));
-
-        FinancialEvent reloaded = eventRepository.findById(src.getId()).orElseThrow();
-        assertThat(reloaded.getWishlistStatus())
-                .as("хотелка остаётся в обсуждении: ничего не создано")
-                .isEqualTo(WishlistStatus.OPEN);
-        assertThat(reloaded.getConvertedToFundId()).isNull();
-        assertThat(fundRepository.count()).as("копилка не создана").isEqualTo(fundsBefore);
-        assertThat(ruleRepository.count()).as("правило не создано").isEqualTo(rulesBefore);
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -591,30 +335,9 @@ class WishlistControllerIT {
 
     @Test
     void statusFixedToOpen_preservesArtifact() throws Exception {
-        Category cat = seededExpenseCategory();
-        LocalDate targetDate = LocalDate.now().plusMonths(5);
-
-        FinancialEvent src = eventRepository.save(FinancialEvent.builder()
-                .priority(Priority.LOW)
-                .wishlistStatus(WishlistStatus.OPEN)
-                .type(EventType.EXPENSE)
-                .eventKind(EventKind.PLAN)
-                .status(EventStatus.PLANNED)
-                .plannedAmount(new BigDecimal("140000"))
-                .date(targetDate)
-                .category(cat)
-                .description("Хотелка, которую открутят назад")
-                .build());
-
-        // Convert to a PLAN event → source becomes FIXED with convertedToEventId set.
-        String resp = mockMvc.perform(post("/api/v1/wishlist/items/" + src.getId() + "/convert")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"sourceKind":"WISHLIST","target":"PLAN_EVENT"}
-                                """))
-                .andExpect(status().isOk())
-                .andReturn().getResponse().getContentAsString();
-        UUID artifactId = UUID.fromString(om.readTree(resp).get("convertedTo").get("id").asText());
+        FinancialEvent src = eventRepository.save(
+                datedWishlist("Хотелка, которую открутят назад", LocalDate.now().plusMonths(5)));
+        UUID artifactId = UUID.fromString(ConvertedState.toPlan(jdbc, src.getId(), null));
 
         // Move the source back to OPEN ("вернуть в обсуждение"). This now SUCCEEDS: the former
         // chk_event_converted_only_fixed constraint was dropped, because a converted item may

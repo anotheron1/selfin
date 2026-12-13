@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import MonthPicker, { MonthGrid, monthTitle, selectedIn, stepMonth } from './MonthPicker';
+import MonthPicker, { MonthGrid, monthTitle, selectedIn, stepArrow, stepMonth } from './MonthPicker';
 
 const text = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 
@@ -24,6 +24,18 @@ describe('строка месяца', () => {
         expect(stepMonth(2026, 11, 1)).toEqual({ year: 2027, month: 0 });
         expect(stepMonth(2026, 5, 1)).toEqual({ year: 2026, month: 6 });
         expect(monthTitle(2027, 0)).toBe('Январь 2027');
+    });
+
+    it('«По месяцам» (срез 5, п. 15): своя надпись окна; у «Года» стрелки — на год', () => {
+        const html = renderToStaticMarkup(
+            <MonthPicker year={2026} month={9} title="2026" byYear onChange={() => {}} loadMonths={async () => []} />);
+        expect(text(html)).toBe('2026');
+        expect(html).toContain('aria-label="На год раньше"');
+        expect(html).toContain('aria-label="На год позже"');
+        expect(stepArrow(2026, 9, -1, true)).toEqual({ year: 2025, month: 9 });
+        expect(stepArrow(2026, 9, 1, true)).toEqual({ year: 2027, month: 9 });
+        expect(stepArrow(2026, 0, -1, false)).toEqual({ year: 2025, month: 11 });
+        expect(stepArrow(2026, 9, 1, false)).toEqual({ year: 2026, month: 10 });
     });
 });
 

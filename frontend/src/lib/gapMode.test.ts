@@ -123,7 +123,7 @@ describe('buildGapMode (ANO-100)', () => {
         expect(buildGapMode(p)?.subline).toBeNull();
     });
 
-    it('сдвинуть предлагаются только ожидания и хотелки до узкого дня, без просрочки и синтетики', () => {
+    it('сдвинуть предлагаются траты до узкого дня, брони последними; без просрочки и синтетики (решение 73, п. 5)', () => {
         const gap = buildGapMode(owner({
             minPoint: { date: '2026-09-26', balance: -3685, drivenBy: null },
             upcoming: [
@@ -137,7 +137,21 @@ describe('buildGapMode (ANO-100)', () => {
                 row({ date: '2026-09-25', amount: 6000, type: 'FUND_TRANSFER', description: 'В копилку: Отпуск' }),
             ],
         }));
-        expect(gap?.movable.map(m => m.text.split(' · ')[0])).toEqual(['Стрижка', 'Кафе']);
+        expect(gap?.movable.map(m => m.text.split(' · ')[0])).toEqual(['Стрижка', 'Кафе', 'Ипотека']);
+    });
+
+    it('бронь — после ожиданий и хотелок, даже крупнее их; при трёх ожиданиях до неё очередь не доходит', () => {
+        const bron = row({ date: '2026-09-24', amount: 50_000, categoryName: 'Ипотека', priority: 'HIGH' });
+        const names = (upcoming: UpcomingItem[]) => buildGapMode(owner({ upcoming }))?.movable.map(m => m.text.split(' · ')[0]);
+        expect(names([bron, row({ date: '2026-09-24', amount: 900, categoryName: 'Кафе' })])).toEqual(['Кафе', 'Ипотека']);
+        expect(names([bron, ...[100, 200, 300].map(a => row({ date: '2026-09-24', amount: a, categoryName: 'Трата ' + a }))]))
+            .toEqual(['Трата 300', 'Трата 200', 'Трата 100']);
+    });
+
+    it('бронь с прошедшей датой не двигается — у неё «Отметить оплату» и «Не было»', () => {
+        const overdue = row({ date: '2026-09-20', amount: 4000, categoryName: 'Коммуналка', overdue: true, priority: 'HIGH' });
+        expect(buildGapMode(owner({ upcoming: [overdue, row({ date: '2026-09-24', amount: 900, categoryName: 'Кафе' })] }))
+            ?.movable.map(m => m.text.split(' · ')[0])).toEqual(['Кафе']);
     });
 
     it('не больше трёх строк, крупные первыми', () => {

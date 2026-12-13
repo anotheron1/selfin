@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { askDateChoices, askDateNote, closePlanOf, ownEffect, planRest, restQuestion } from './ownFact';
+import { askDateChoices, askDateNote, closePlanOf, expectationOwnEffect, ownEffect, planRest, restQuestion } from './ownFact';
 import type { FinancialEvent } from '../types/api';
 
 const plan = (over: Partial<FinancialEvent> = {}) => ({
@@ -127,9 +127,67 @@ describe('форма записи к плану', () => {
     const src = readFileSync(new URL('../components/PlanFactSheet.tsx', import.meta.url), 'utf8');
     it('пишет к плану, с признаком «Больше не нужно» по правилу closePlanOf', () => {
         expect(src).toContain('createLinkedFact(attempts, plan.id');
-        expect(src).toContain('closePlan: closePlanOf(');
+        expect(src).toContain('const closePlan = closePlanOf(');
+        expect(src).toContain('if (expectation && !closePlan)');
     });
     it('вопрос «до или после» — только при askDate', () => {
         expect(src).toMatch(/askDate \?[\s\S]*askDateChoices\(/);
+    });
+    it('у ожидания сумма изначально пустая (без подстановки «осталось») и при записи отдаёт Written с deleteEvent для UndoToast', () => {
+        expect(src).toContain("useState(!expectation && rest > 0 ? String(rest) : '')");
+        expect(src).toContain('expectationOwnEffect(plan, name, amount, today, checkpointDate, date, pocket)');
+        expect(src).toContain('undo: () => deleteEvent(created.id)');
+    });
+});
+
+describe('expectationOwnEffect — явная строка ожидания (пройденная дата, перерасход, доход, копилка)', () => {
+    const exp = (over: Partial<FinancialEvent> = {}) => plan({
+        priority: 'MEDIUM', plannedAmount: 8000, linkedFactsAmount: 0, date: '2026-11-16', description: 'Стоматолог', ...over,
+    });
+    const pocket = (trajectory: { date: string; balance: number }[], horizonEnd = '2026-11-30') => ({ horizonEnd, trajectory });
+    const flat = pocket([{ date: '2026-11-12', balance: 50000 }, { date: '2026-11-16', balance: 42000 }]);
+
+    it('будущее ожидание в рамках остатка — «Свободно» не изменится', () => {
+        expect(expectationOwnEffect(exp(), 'Стоматолог', 3000, '2026-11-12', '2026-11-10', '2026-11-12', flat))
+            .toEqual({ line: 'Трата встанет к ожиданию «Стоматолог» — «Свободно» не изменится.', after: '«Свободно» не изменилось.' });
+    });
+
+    it('запись сверх остатка будущего ожидания — лишнее сразу уменьшает «Свободно»', () => {
+        const res = expectationOwnEffect(exp({ linkedFactsAmount: 6500 }), 'Стоматолог', 2500, '2026-11-12', '2026-11-10', '2026-11-12', flat);
+        expect(res).toEqual({
+            line: 'Трата встанет к ожиданию «Стоматолог» — «Свободно» меньше на 1 000 ₽.',
+            after: '«Свободно» меньше на 1 000 ₽.',
+        });
+    });
+
+    it('прошедшая дата ожидания — строка не держится, вся запись уменьшает «Свободно»', () => {
+        const res = expectationOwnEffect(exp({ date: '2026-11-09', linkedFactsAmount: 0 }), 'Продукты', 1200, '2026-11-12', '2026-11-10', '2026-11-12', flat);
+        expect(res).toEqual({
+            line: 'Трата встанет к ожиданию «Продукты» — «Свободно» меньше на 1 200 ₽.',
+            after: '«Свободно» меньше на 1 200 ₽.',
+        });
+    });
+
+    it('запись датой до сверки к будущему ожиданию освобождает его часть; к прошедшему — ничего не меняет', () => {
+        expect(expectationOwnEffect(exp(), 'Стоматолог', 1200, '2026-11-12', '2026-11-12', '2026-11-11', flat))
+            .toEqual({ line: 'Трата встанет к ожиданию «Стоматолог» — «Свободно» больше на 1 200 ₽.', after: '«Свободно» больше на 1 200 ₽.' });
+        expect(expectationOwnEffect(exp({ date: '2026-11-09' }), 'Продукты', 1200, '2026-11-12', '2026-11-12', '2026-11-11', flat))
+            .toEqual({ line: 'Трата встанет к ожиданию «Продукты» — «Свободно» не изменится.', after: '«Свободно» не изменилось.' });
+    });
+
+    it('ожидание за концом расчёта или после минимума траектории — «Свободно» меньше на сумму записи', () => {
+        const shortHorizon = pocket([{ date: '2026-11-12', balance: 50000 }], '2026-11-15');
+        expect(expectationOwnEffect(exp(), 'Стоматолог', 1500, '2026-11-12', null, '2026-11-12', shortHorizon)?.after)
+            .toBe('«Свободно» меньше на 1 500 ₽.');
+        const minBefore = pocket([{ date: '2026-11-12', balance: 5000 }, { date: '2026-11-14', balance: 40000 }, { date: '2026-11-16', balance: 32000 }]);
+        expect(expectationOwnEffect(exp(), 'Стоматолог', 1500, '2026-11-12', null, '2026-11-12', minBefore)?.after)
+            .toBe('«Свободно» меньше на 1 500 ₽.');
+    });
+
+    it('доход и перевод в копилку называют целевую строку без обещания дельты «Свободно»', () => {
+        expect(expectationOwnEffect(exp({ type: 'INCOME' }), 'Фриланс', 10000, '2026-11-12', null, '2026-11-12', flat))
+            .toEqual({ line: 'Поступление встанет к ожиданию «Фриланс».', after: null });
+        expect(expectationOwnEffect(exp({ type: 'FUND_TRANSFER', targetFundName: 'Отпуск' }), 'Отпуск', 5000, '2026-11-12', null, '2026-11-12', flat))
+            .toEqual({ line: 'Перевод встанет к ожиданию «Отпуск».', after: null });
     });
 });

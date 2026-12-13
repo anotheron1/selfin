@@ -74,7 +74,8 @@ class TargetFundAccountTest {
                 new AccountBalanceService(accountRepo, checkpointRepo, eventRepo, txRepo, linkRepo);
         service = new TargetFundService(fundRepo, txRepo, linkRepo, eventRepo, categoryService(),
                 accountRepo, balanceService, mock(WishlistArtifactService.class),
-                mock(CreditPaymentService.class), pocketService, Clock.systemDefaultZone());
+                mock(CreditPaymentService.class), mock(GoalContributionService.class), pocketService,
+                Clock.systemDefaultZone());
     }
 
     /** Настоящий сервис категорий поверх мока: системную категорию он ищет и среди удалённых (ANO-224). */
@@ -161,7 +162,7 @@ class TargetFundAccountTest {
         ZoneId zone = ZoneId.systemDefault();
         return new TargetFundService(fundRepo, txRepo, linkRepo, eventRepo, categoryService(), accountRepo,
                 new AccountBalanceService(accountRepo, checkpointRepo, eventRepo, txRepo, org.mockito.Mockito.mock(ru.selfin.backend.repository.FundAccountLinkRepository.class)),
-                mock(WishlistArtifactService.class), mock(CreditPaymentService.class), pocketService,
+                mock(WishlistArtifactService.class), mock(CreditPaymentService.class), mock(GoalContributionService.class), pocketService,
                 Clock.fixed(today.atStartOfDay(zone).toInstant(), zone));
     }
 

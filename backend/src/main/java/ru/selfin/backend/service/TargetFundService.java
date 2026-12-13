@@ -69,6 +69,8 @@ public class TargetFundService {
     private final WishlistArtifactService wishlistArtifactService;
     /** Р2-Б: отказ от кредита — возврат в обсуждение, отложение, удаление — снимает его будущие платежи. */
     private final CreditPaymentService creditPayments;
+    /** Срез 6, пп. 1, 8: цель с суммой и сроком ставит взносы планом; правка их пересчитывает, удаление снимает. */
+    private final GoalContributionService contributions;
     /** ANO-88: вопрос «отложить всё равно?» задаётся по кармашку после перевода. */
     private final PocketService pocketService;
     /** ANO-39: «сегодня» приходит извне — иначе календарную логику не проверить детерминированно. */
@@ -88,6 +90,13 @@ public class TargetFundService {
         return new FundsOverviewDto(fundDtos);
     }
 
+    /** Живая цель или 404. */
+    public TargetFund goal(UUID id) {
+        return fundRepository.findById(id)
+                .filter(f -> !f.isDeleted())
+                .orElseThrow(() -> new ResourceNotFoundException("TargetFund", id));
+    }
+
     /**
      * Создаёт новый целевой фонд.
      * Если {@code priority} не указан — назначается значение 100 (низкий приоритет).
@@ -105,10 +114,14 @@ public class TargetFundService {
                 .purchaseType(dto.purchaseType() != null ? dto.purchaseType() : FundPurchaseType.SAVINGS)
                 .creditRate(dto.creditRate())
                 .creditTermMonths(dto.creditTermMonths())
-                .accountId(validateAccountLink(dto.accountId(), null))
+                .accountId(validateAccountLink(dto.accountId(), null, false))
                 .build();
         TargetFund saved = fundRepository.save(fund);
         recordAccountLink(saved.getId(), null, saved.getAccountId());
+        // Срез 6, п. 1: цель с суммой и сроком сама ставит взносы; без срока их нет — строка листа это и говорит.
+        if (Boolean.TRUE.equals(dto.contributions()) && contributions.canSchedule(saved)) {
+            contributions.schedule(saved);
+        }
         return toDto(saved);
     }
 
@@ -158,7 +171,7 @@ public class TargetFundService {
         // Срез 4, п. 6: переводы, сделанные на счёт, остались на счёте — копилке возвращаются только движения вне
         // привязки. Считается после закрытия привязки: перевод дня отвязки — уже день конверта.
         boolean unlinking = fund.getAccountId() != null && dto.accountId() == null;
-        UUID accountId = validateAccountLink(dto.accountId(), fund.getId());
+        UUID accountId = validateAccountLink(dto.accountId(), fund.getId(), fund.isReserve());
         if (!Objects.equals(fund.getAccountId(), accountId)) requireNoMovementToday(fund);
         recordAccountLink(fund.getId(), fund.getAccountId(), accountId);
         fund.setAccountId(accountId);
@@ -174,7 +187,24 @@ public class TargetFundService {
         }
         TargetFundDto saved = toDto(fundRepository.save(fund));
         rescheduleIfTermsChanged(fund, before);
+        applyContributions(fund, before, dto.contributions());
         return saved;
+    }
+
+    /**
+     * «Ставить взносы в план» в правке (срез 6, п. 8): выключили — взносы вперёд сняты; включили — поставлены по сумме
+     * и сроку; не прислали — стоящие пересчитываются, когда сменились сумма или срок. Оплаченные и прошедшие остаются.
+     * Посчитать нельзя (сняли срок, цель стала кредитом) — сняты: взносы к прежнему сроку врали бы, а у кредита их нет.
+     */
+    private void applyContributions(TargetFund fund, CreditTerms before, Boolean wanted) {
+        boolean on = wanted != null ? wanted
+                : before.goalChangedIn(fund) && contributions.active(fund.getId());
+        if (wanted == null && !on) return;
+        if (on && contributions.canSchedule(fund)) {
+            contributions.schedule(fund);
+        } else {
+            contributions.unschedule(fund.getId());
+        }
     }
 
     /**
@@ -246,7 +276,7 @@ public class TargetFundService {
                 ? FundStatus.REACHED : FundStatus.FUNDING);
     }
 
-    private UUID validateAccountLink(UUID accountId, UUID selfId) {
+    private UUID validateAccountLink(UUID accountId, UUID selfId, boolean reserve) {
         if (accountId == null) return null;
         Account account = accountRepository.findById(accountId)
                 .filter(a -> !a.isDeleted())
@@ -262,6 +292,12 @@ public class TargetFundService {
         if (!account.isTrackBalance()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "A goal needs a tracked balance: turn balance tracking on for this account first");
+        }
+        // Срез 4, пп. 7, 19: свой счёт НЗ — накопительная. НЗ на счёте вычитает 0, а остаток основной и карты «на всё»
+        // и так в «Свободно»: привязанный к ним, НЗ стал бы тратимым (ревью Codex на #250). На основной НЗ — без счёта.
+        if (reserve && account.getKind() != AccountKind.DEPOSIT) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "The reserve lies on the main card without an account; its own account is a deposit or savings");
         }
         fundRepository.findAllByDeletedFalseOrderByPriorityAscCreatedAtAscIdAsc().stream()
                 .filter(f -> accountId.equals(f.getAccountId()))
@@ -304,10 +340,18 @@ public class TargetFundService {
      */
     @Transactional
     public void delete(UUID id, FundMoneyDisposal disposal) {
-        TargetFund fund = fundRepository.findById(id)
-                .orElseThrow(() -> new ResourceNotFoundException("TargetFund", id));
         // Р2-Б: удалённая копилка-кредит не держит будущих платежей; прошедшие — история.
         creditPayments.unschedule(id);
+        // Срез 6: и удалённая цель — взносов: перевод в удалённую цель держал бы «Свободно» и вёл в никуда.
+        // Оба снятия — до чтения цели: они очищают контекст, и прочитанная раньше цель, отсоединённая, при сохранении
+        // затёрла бы то, что ниже пишет возврат денег (ревью #270). НЗ ниже — отказ, и снятия откатятся.
+        contributions.unschedule(id);
+        TargetFund fund = fundRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("TargetFund", id));
+        // Срез 4, п. 7: НЗ не удаляется — «Свободно» держится по нему; убрать запас — «сколько держать» 0.
+        if (fund.isReserve()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "The reserve is not deleted: set its amount to 0");
+        }
 
         // У копилки СО СЧЁТОМ собственных денег нет: её баланс — это остаток счёта, и он
         // остаётся на месте. Удаляется только цель поверх чужих денег, спрашивать не о чем
@@ -339,7 +383,7 @@ public class TargetFundService {
                 // кармашек и остаток растут. confirm=true — подтверждать нечего, это возврат
                 // своих же.
                 if (recorded.signum() != 0) {
-                    doTransfer(id, UUID.randomUUID(), recorded.negate(), true, null, null);
+                    doTransfer(id, UUID.randomUUID(), recorded.negate(), true, null, null, null, true);
                 }
             } else {
                 // Деньги потрачены на цель. Р10-А (ANO-212, решение владельца 05.10 — А): деньги
@@ -413,7 +457,10 @@ public class TargetFundService {
         }
         // Р2-Б (ANO-40): платежи кредита держатся, пока он зафиксирован. «Вернуть в обсуждение» и
         // «Отложить» снимают будущие — иначе «Свободно» держало бы платежи кредита, от которого отказались.
-        if (status != WishlistStatus.FIXED) creditPayments.unschedule(id);
+        if (status != WishlistStatus.FIXED) {
+            creditPayments.unschedule(id);
+            contributions.unschedule(id); // срез 6: цель в обсуждении — вне плана, взносов не держит
+        }
         f.setWishlistStatus(status);
         fundRepository.save(f);
     }
@@ -444,6 +491,7 @@ public class TargetFundService {
         }
         fundRepository.save(fund);
         rescheduleIfTermsChanged(fund, before);
+        applyContributions(fund, before, null);
     }
 
     /**
@@ -495,10 +543,27 @@ public class TargetFundService {
     @Transactional
     public TargetFundDto transferToPocket(UUID fundId, UUID idempotencyKey, BigDecimal amount,
                                           boolean confirm, String scope, LocalDate date) {
+        return transferToPocket(fundId, idempotencyKey, amount, confirm, scope, date, null);
+    }
+
+    /**
+     * То же с необязательным комментарием к переводу: если задан непустой текст, он хранится
+     * в {@code description} факта {@code FUND_TRANSFER}, не подменяя имя копилки ({@code targetFundId}).
+     */
+    @Transactional
+    public TargetFundDto transferToPocket(UUID fundId, UUID idempotencyKey, BigDecimal amount,
+                                          boolean confirm, String scope, LocalDate date,
+                                          String description) {
         // Идемпотентность: повторный запрос с тем же ключом возвращает закэшированный результат
         return transactionRepository.findByIdempotencyKey(idempotencyKey)
-                .map(tx -> toDto(tx.getFund()))
-                .orElseGet(() -> doTransfer(fundId, idempotencyKey, amount, confirm, scope, date));
+                .map(tx -> toDto(tx.getFund(), eventRepository.findByIdempotencyKey(idempotencyKey)
+                        .map(FinancialEvent::getId).orElse(null)))
+                .orElseGet(() -> doTransfer(fundId, idempotencyKey, amount, confirm, scope, date, description, true));
+    }
+
+    @Transactional
+    public void recordDraftTransfer(UUID fundId, UUID key, BigDecimal amount, LocalDate date) {
+        doTransfer(fundId, key, amount, true, null, date, null, false);
     }
 
     /**
@@ -514,7 +579,8 @@ public class TargetFundService {
      * @throws ResourceNotFoundException если фонд не найден или удалён
      */
     private TargetFundDto doTransfer(UUID fundId, UUID idempotencyKey, BigDecimal amount,
-                                     boolean confirm, String scope, LocalDate date) {
+                                     boolean confirm, String scope, LocalDate date,
+                                     String description, boolean audit) {
         TargetFund fund = fundRepository.findById(fundId)
                 .filter(f -> !f.isDeleted())
                 .orElseThrow(() -> new ResourceNotFoundException("TargetFund", fundId));
@@ -523,6 +589,8 @@ public class TargetFundService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "Transfer amount must not be zero");
         }
+        // До любого движения денег проверяем длину комментария (V1: description VARCHAR(255)).
+        String comment = FinancialEventService.descriptionFor(EventType.FUND_TRANSFER, description);
         LocalDate today = LocalDate.now(clock);
         // ANO-169: факт перевода и движение копилки — одним днём, тем, что назвал человек.
         // Будущего перевода не бывает: деньги ещё не ушли, и в копилке их нет (ANO-155).
@@ -586,7 +654,7 @@ public class TargetFundService {
                 .date(day)
                 .category(category)
                 .targetFundId(fund.getId())
-                .description("В копилку: " + fund.getName())
+                .description(comment)
                 .idempotencyKey(idempotencyKey)
                 .build();
         eventRepository.save(transferEvent);
@@ -611,10 +679,12 @@ public class TargetFundService {
             }
         }
 
-        log.info("fund_transfer fund_id={} amount={} balance_before={} balance_after={} key={}",
-                fundId, amount, oldBalance, newBalance, idempotencyKey);
+        if (audit) {
+            log.info("fund_transfer fund_id={} amount={} balance_before={} balance_after={} key={}",
+                    fundId, amount, oldBalance, newBalance, idempotencyKey);
+        }
 
-        return toDto(fund);
+        return toDto(fund, transferEvent.getId());
     }
 
     /**
@@ -710,8 +780,6 @@ public class TargetFundService {
         settleEnvelope(fund);
         if (delta.signum() < 0) requireAccountKeepsMoney(fund, date, delta.negate());
 
-        log.info("fund_movement_sync fund_id={} key={} movement={} delta={} balance_after={}",
-                fund.getId(), key, desired, delta, fund.getCurrentBalance());
     }
 
     /**
@@ -746,13 +814,17 @@ public class TargetFundService {
      * @see #calcEstimatedCompletion(TargetFund, BigDecimal)
      */
     public TargetFundDto toDto(TargetFund f) {
+        return toDto(f, null);
+    }
+
+    private TargetFundDto toDto(TargetFund f, UUID transferEventId) {
         BigDecimal balance = accountBalanceService.fundBalanceAt(f, LocalDate.now(clock));
         return new TargetFundDto(
                 f.getId(), f.getName(), f.getTargetAmount(),
                 balance, f.getAccountId(), f.getStatus(), f.getPriority(),
                 f.getTargetDate(), calcEstimatedCompletion(f, balance),
                 f.getPurchaseType(), f.getCreditRate(), f.getCreditTermMonths(),
-                f.getWishlistStatus());
+                f.getWishlistStatus(), f.isReserve(), transferEventId);
     }
 
     /**
@@ -799,6 +871,12 @@ public class TargetFundService {
         // до среза 4.
         if (onDay != null && onDay.equals(links.defaultAccountId())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A goal on the main card takes no transfers");
+        }
+        // Срез 4, п. 7: НЗ без счёта — уровень, ниже которого не опускаться, а не отложенные деньги. Перевод вычелся бы
+        // дважды: строкой «Уже в копилках» и уровнем НЗ.
+        if (fund.isReserve() && onDay == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "The reserve on the main card takes no transfers: it is a level, not money set aside");
         }
         requireAccountUpdated(fund);
     }
@@ -874,11 +952,21 @@ public class TargetFundService {
      * Условия кредита, от которых зависит его график (ANO-225). Суммы — по значению: 12 и 12.00 — одна
      * ставка, иначе правка имени переставила бы график и стёрла поправленные вручную будущие платежи.
      */
-    private record CreditTerms(BigDecimal amount, LocalDate purchase, BigDecimal rate, Integer term) {
+    private record CreditTerms(BigDecimal amount, LocalDate purchase, BigDecimal rate, Integer term, UUID account,
+                               FundPurchaseType kind) {
 
         static CreditTerms of(TargetFund fund) {
             return new CreditTerms(fund.getTargetAmount(), fund.getTargetDate(),
-                    fund.getCreditRate(), fund.getCreditTermMonths());
+                    fund.getCreditRate(), fund.getCreditTermMonths(), fund.getAccountId(), fund.getPurchaseType());
+        }
+
+        /**
+         * Цель, срок, счёт или вид — то, из чего считаются взносы цели: на счёте накопленное своё (ревью Gemini #270),
+         * у кредита взносов нет. Прочая правка (имя) стоящие переводы не трогает (ревью #270, второй круг).
+         */
+        boolean goalChangedIn(TargetFund fund) {
+            return differ(amount, fund.getTargetAmount()) || !Objects.equals(purchase, fund.getTargetDate())
+                    || !Objects.equals(account, fund.getAccountId()) || kind != fund.getPurchaseType();
         }
 
         boolean changedIn(TargetFund fund) {

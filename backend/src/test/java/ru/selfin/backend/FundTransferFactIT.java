@@ -23,8 +23,10 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -270,6 +272,204 @@ class FundTransferFactIT {
 
         transfer(fundId, "-100", true, TODAY).andExpect(status().isOk());
         assertThat(fundBalance(fundId)).isEqualByComparingTo("0");
+    }
+
+    @Test
+    @DisplayName("комментарий перевода: сохраняется в факте, правится и очищается, отмена возвращает деньги, имя копилки не подменяется")
+    void transferComment_savedEditedClearedAndUndone_withoutReplacingFundName() throws Exception {
+        String fundId = createFund("Отпуск");
+        BigDecimal liquidBefore = liquid(TODAY);
+
+        mockMvc.perform(post("/api/v1/funds/{id}/transfer", fundId)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"amount\": 500, \"confirm\": true, \"date\": \"%s\", \"description\": \"  с премии  \"}"
+                                .formatted(TODAY)))
+                .andExpect(status().isOk());
+        String factId = transferFactOf(fundId);
+
+        mockMvc.perform(get("/api/v1/events").param("startDate", TODAY.toString()).param("endDate", TODAY.toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id").value(factId))
+                .andExpect(jsonPath("$[0].targetFundName").value("Отпуск"))
+                .andExpect(jsonPath("$[0].description").value("с премии"));
+
+        mockMvc.perform(patch("/api/v1/events/{id}/fact", factId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"factAmount\": 600, \"description\": \"  из аванса  \"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.targetFundName").value("Отпуск"))
+                .andExpect(jsonPath("$.description").value("из аванса"));
+        assertThat(fundBalance(fundId)).isEqualByComparingTo("600");
+        assertThat(liquid(TODAY)).isEqualByComparingTo(liquidBefore);
+
+        mockMvc.perform(patch("/api/v1/events/{id}/fact", factId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"factAmount\": 600, \"description\": \"   \"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.targetFundName").value("Отпуск"))
+                .andExpect(jsonPath("$.description").doesNotExist());
+
+        deleteEvent(factId).andExpect(status().isNoContent());
+        assertThat(fundBalance(fundId)).isEqualByComparingTo("0");
+        assertThat(liquid(TODAY)).isEqualByComparingTo(liquidBefore);
+    }
+
+    @Test
+    @DisplayName("ответ перевода несёт точный id факта: повтор ключа возвращает тот же, соседний одинаковый перевод — другой")
+    void transferResponse_returnsExactEventId_forFirstAndIdempotentRetry() throws Exception {
+        String fundId = createFund("Отпуск");
+        UUID firstKey = UUID.randomUUID();
+        String body = "{\"amount\": 500, \"confirm\": true, \"date\": \"%s\", \"description\": \"В копилку: подарок\"}"
+                .formatted(TODAY);
+
+        ResultActions first = mockMvc.perform(post("/api/v1/funds/{id}/transfer", fundId)
+                        .header("Idempotency-Key", firstKey)
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.transferEventId").isNotEmpty());
+        String firstId = objectMapper.readTree(first.andReturn().getResponse().getContentAsString())
+                .get("transferEventId").asText();
+
+        mockMvc.perform(post("/api/v1/funds/{id}/transfer", fundId)
+                        .header("Idempotency-Key", firstKey)
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.transferEventId").value(firstId));
+
+        ResultActions second = mockMvc.perform(post("/api/v1/funds/{id}/transfer", fundId)
+                        .header("Idempotency-Key", UUID.randomUUID())
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk());
+        String secondId = objectMapper.readTree(second.andReturn().getResponse().getContentAsString())
+                .get("transferEventId").asText();
+        assertThat(secondId).isNotEqualTo(firstId);
+        assertThat(jdbc.queryForObject("SELECT description FROM financial_events WHERE id = ?::uuid", String.class, firstId))
+                .isEqualTo("В копилку: подарок");
+        assertThat(movementsOf(fundId)).as("повтор ключа не создал третье движение").isEqualTo(2);
+
+        deleteEvent(firstId).andExpect(status().isNoContent());
+        assertThat(fundBalance(fundId)).isEqualByComparingTo("500");
+        assertThat(isDeleted(secondId)).isFalse();
+
+        ResultActions plain = mockMvc.perform(post("/api/v1/funds/{id}/transfer", fundId)
+                        .header("Idempotency-Key", UUID.randomUUID())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"amount\": 100, \"confirm\": true, \"date\": \"%s\"}".formatted(TODAY)))
+                .andExpect(status().isOk());
+        String plainId = objectMapper.readTree(plain.andReturn().getResponse().getContentAsString())
+                .get("transferEventId").asText();
+        assertThat(jdbc.queryForObject("SELECT description FROM financial_events WHERE id = ?::uuid", String.class, plainId))
+                .isNull();
+    }
+
+    @Test
+    @DisplayName("комментарий в плане перевода и факте к нему: сохраняется, правится и не подменяет имя копилки")
+    void transferPlanAndLinkedFact_preserveCommentAndMoney() throws Exception {
+        String fundId = createFund("Горнолыжка");
+        BigDecimal liquidBefore = liquid(TODAY);
+
+        String planId = idOf(mockMvc.perform(post("/api/v1/events")
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"date": "%s", "type": "FUND_TRANSFER", "plannedAmount": 1200,
+                                 "priority": "MEDIUM", "targetFundId": "%s", "description": "  на скипасс  "}
+                                """.formatted(TODAY, fundId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.targetFundName").value("Горнолыжка"))
+                .andExpect(jsonPath("$.description").value("на скипасс")));
+
+        mockMvc.perform(put("/api/v1/events/{id}", planId)
+                        .param("scope", "THIS")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"date": "%s", "type": "FUND_TRANSFER", "plannedAmount": 1200,
+                                 "priority": "MEDIUM", "targetFundId": "%s", "description": "на билеты"}
+                                """.formatted(TODAY, fundId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.targetFundName").value("Горнолыжка"))
+                .andExpect(jsonPath("$.description").value("на билеты"));
+
+        mockMvc.perform(post("/api/v1/events/{planId}/facts", planId)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"date\": \"%s\", \"factAmount\": 1200, \"description\": \"  купили заранее  \"}"
+                                .formatted(TODAY)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.targetFundName").value("Горнолыжка"))
+                .andExpect(jsonPath("$.description").value("купили заранее"));
+
+        assertThat(fundBalance(fundId)).isEqualByComparingTo("1200");
+        assertThat(liquid(TODAY)).isEqualByComparingTo(liquidBefore);
+    }
+
+    @Test
+    @DisplayName("комментарий перевода > 255 символов — 400 до изменения денег; 255 символов (с пробелами по краям) — 200")
+    void transferComment_over255RejectedBeforeMoneyChange_255Accepted() throws Exception {
+        String fundId = createFund("Отпуск");
+        BigDecimal liquid0 = liquid(TODAY);
+        String tooLong = "а".repeat(256);
+        String exact255 = "б".repeat(255);
+
+        // 1. Пополнение > 255: 400 до движения денег и создания событий.
+        mockMvc.perform(post("/api/v1/funds/{id}/transfer", fundId)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"amount\": 500, \"confirm\": true, \"date\": \"%s\", \"description\": \"%s\"}"
+                                .formatted(TODAY, tooLong)))
+                .andExpect(status().isBadRequest());
+        assertThat(fundBalance(fundId)).as("отказ до движения копилки").isEqualByComparingTo("0");
+        assertThat(movementsOf(fundId)).isZero();
+        assertThat(liquid(TODAY)).isEqualByComparingTo(liquid0);
+
+        // 2. План перевода > 255: 400, план не создан.
+        mockMvc.perform(post("/api/v1/events")
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"date": "%s", "type": "FUND_TRANSFER", "plannedAmount": 700,
+                                 "priority": "MEDIUM", "targetFundId": "%s", "description": "%s"}
+                                """.formatted(TODAY, fundId, tooLong)))
+                .andExpect(status().isBadRequest());
+        Integer plans = jdbc.queryForObject(
+                "SELECT count(*) FROM financial_events WHERE type = 'FUND_TRANSFER' AND is_deleted = false",
+                Integer.class);
+        assertThat(plans).isZero();
+
+        // 3. Факт к плану перевода > 255: 400 до движения денег.
+        String planId = createTransferPlan(fundId, "700", TODAY);
+        mockMvc.perform(post("/api/v1/events/{planId}/facts", planId)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"date\": \"%s\", \"factAmount\": 700, \"description\": \"%s\"}"
+                                .formatted(TODAY, tooLong)))
+                .andExpect(status().isBadRequest());
+        assertThat(fundBalance(fundId)).isEqualByComparingTo("0");
+        assertThat(movementsOf(fundId)).isZero();
+        assertThat(transferFactsOf(planId)).isZero();
+
+        // 4. Граница 255 символов (с внешними пробелами): успешно сохраняется обрезанной до 255.
+        mockMvc.perform(post("/api/v1/funds/{id}/transfer", fundId)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"amount\": 500, \"confirm\": true, \"date\": \"%s\", \"description\": \"  %s  \"}"
+                                .formatted(TODAY, exact255)))
+                .andExpect(status().isOk());
+        String factId = transferFactOf(fundId);
+        assertThat(fundBalance(fundId)).isEqualByComparingTo("500");
+        assertThat(jdbc.queryForObject("SELECT description FROM financial_events WHERE id = ?::uuid", String.class, factId))
+                .isEqualTo(exact255);
+
+        // 5. Правка факта > 255: 400 до изменения суммы, копилки и прежнего комментария.
+        mockMvc.perform(patch("/api/v1/events/{id}/fact", factId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"factAmount\": 900, \"description\": \"%s\"}".formatted(tooLong)))
+                .andExpect(status().isBadRequest());
+        assertThat(fundBalance(fundId)).as("отказ до сдвига копилки").isEqualByComparingTo("500");
+        assertThat(factAmountOf(factId)).isEqualByComparingTo("500");
+        assertThat(jdbc.queryForObject("SELECT description FROM financial_events WHERE id = ?::uuid", String.class, factId))
+                .isEqualTo(exact255);
     }
 
     // ── оснастка ────────────────────────────────────────────────────────────

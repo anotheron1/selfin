@@ -21,12 +21,13 @@ function span(src: string, from: string, to: string): string {
 }
 
 describe('цвет — не приговор (ANO-123)', () => {
-    it('таблица план-факт «Аналитики»: «Разница» без цвета и без «в пользу»', () => {
-        const src = read('../pages/Analytics.tsx');
+    it('«Итоги месяца»: разница — знаком, без цвета и без «в пользу»; метки вида и полос — что это, а не хорошо ли (ANO-172)', () => {
+        // С среза 5 таблица план-факт — строки и полосы (решение 66): разница — diffWord, тот же знак lib/planFact.
+        const src = read('../pages/Analytics.tsx') + read('../components/analytics/CategorySheet.tsx');
         expect(src).not.toMatch(VERDICT);
-        expect(src).not.toMatch(/deltaColor|favourable/);
-        expect(src).toContain('>Разница</th>');
-        expect(src).not.toContain('>Δ</th>');
+        expect(src).not.toMatch(/deltaColor|favourable|destructive|sf-error|#ef4444|#22c55e|green-|red-/);
+        expect(src).toMatch(/diffWord\(/);
+        expect(read('./monthTotals.ts')).toMatch(/differenceSign\(d\)/);
     });
 
     it('прирост капитала — без зелёного и красного, направление показывает знак (Р7; срез 4, «Деньги»)', () => {
@@ -41,9 +42,11 @@ describe('цвет — не приговор (ANO-123)', () => {
     it('таблица за месяцы: «Доходы минус расходы» — без красного фона и без красного и зелёного (Р4)', () => {
         // Карта C1, Р4: спека 26.09 сняла оценку с разницы, а эту строку не упомянула. Зелёный
         // плюс без красного минуса остался бы той же оценкой, только незаметнее.
-        const row = span(read('../pages/Analytics.tsx'), 'function AnalyticsRow', '// ─── Секция');
-        expect(row).not.toMatch(/destructive/);
-        expect(span(row, 'const actualColor', ';')).not.toMatch(/isBalance/);
+        // С среза 5 таблица — на «По месяцам» (решение 68).
+        const row = span(read('../pages/Months.tsx'), 'function MonthsRow', '/** Таблица под столбцами');
+        expect(row).not.toMatch(/destructive|sf-error/);
+        expect(row).not.toMatch(VERDICT);
+        expect(span(row, 'const actualColor', ';')).not.toMatch(/BALANCE|total/);
     });
 
     it('журнал: «факт» под строкой плана — без цвета «в пользу» и «против»', () => {

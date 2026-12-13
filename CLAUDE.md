@@ -15,7 +15,7 @@
 
 ## Где работа
 
-Работа идёт спринтами. Точка входа в сессию — раздел 9 плана текущего спринта, `docs/superpowers/specs/<дата>-sprint-N-plan.md` с наибольшим N (сейчас `2026-11-10-sprint-8-plan.md`). Что иначе в облачной сессии — `2026-09-26-sprint-plan.md`, раздел 9.2.
+Работа идёт спринтами. Точка входа в сессию — раздел 9 плана текущего спринта, `docs/superpowers/specs/<дата>-sprint-N-plan.md` с наибольшим N (сейчас `2026-12-07-sprint-9-plan.md`). Что иначе в облачной сессии — `2026-09-26-sprint-plan.md`, раздел 9.2.
 
 ## Сборка
 
@@ -23,7 +23,7 @@
 
 ```bash
 cd backend
-JAVA_HOME="/c/Users/Kirill/.jdks/jbr-21.0.8" ./mvnw verify   # Windows: юниты + 14 IT на Testcontainers
+JAVA_HOME="/c/Users/Kirill/.jdks/jbr-21.0.8" ./mvnw verify   # Windows: юниты и интеграционные на Testcontainers
 ./mvnw verify                                                # Linux и облачная сессия: JDK 21 уже стоит
 ```
 

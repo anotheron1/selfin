@@ -6,13 +6,14 @@ export type EventStatus = 'PLANNED' | 'EXECUTED' | 'CANCELLED';
 export type FundStatus = 'FUNDING' | 'REACHED';
 export type Priority = 'HIGH' | 'MEDIUM' | 'LOW';
 
-export type RecurringFrequency = 'MONTHLY' | 'YEARLY';
+export type RecurringFrequency = 'WEEKLY' | 'MONTHLY' | 'YEARLY';
 export type ScopeEnum = 'THIS' | 'FOLLOWING' | 'ALL';
 
 export interface RecurringConfig {
     frequency: RecurringFrequency;
     dayOfMonth: number;
     monthOfYear?: number | null;
+    dayOfWeek?: number | null; // ISO 1=Пн..7=Вс, только для WEEKLY
     startDate?: string;       // YYYY-MM-DD; на edit игнорируется
     endDate?: string | null;  // null = бессрочно
 }
@@ -85,11 +86,14 @@ export interface FinancialEvent {
     recurringFrequency?: RecurringFrequency | null;
     recurringDayOfMonth?: number | null;
     recurringMonthOfYear?: number | null;
+    recurringDayOfWeek?: number | null;
     /** Серия целиком в карточке плана (п. 18): с какой даты и до какой; null — без конца. */
     recurringStartDate?: string | null;
     recurringEndDate?: string | null;
     /** Статус хотелки у строки с экрана «Хотелки», null у обычной (ANO-183). */
     wishlistStatus?: WishlistStatus | null;
+    /** «В кредит» (срез 4, п. 1): расход без плана, «Свободно» не уменьшает. */
+    onCredit?: boolean;
 }
 
 export interface WishlistCreateDto {
@@ -133,6 +137,8 @@ export interface StandaloneFactCreateDto {
     priority?: Priority;
     /** Исходный текст суммы, если её ввели выражением («450+1230+890», ANO-33). */
     rawInput?: string;
+    /** «В кредит» (срез 4, п. 1) — только у расхода. */
+    onCredit?: boolean;
 }
 
 export interface DailyForecastPoint {
@@ -185,6 +191,13 @@ export interface TargetFund {
     creditTermMonths: number | null;
     /** Статус хотелки; null — копилка не из «Хотелок». OPEN и DISMISSED — вне плана (Р8, ANO-218). */
     wishlistStatus: WishlistStatus | null;
+    /**
+     * НЗ (срез 4, п. 7): одна у человека, первой в «Целях», не удаляется. Без счёта — на основной карте: «Свободно»
+     * держит `targetAmount` («сколько держать»), переводов НЗ не принимает. На своём счёте — остаток счёта.
+     */
+    reserve: boolean;
+    /** Точный факт перевода; присутствует только в ответе POST /funds/{id}/transfer. */
+    transferEventId?: string | null;
 }
 
 export interface FundsOverview {
@@ -217,18 +230,10 @@ export interface UpcomingItem {
     description: string | null;
     overdue: boolean;
     wishlist: boolean;
-    /** Характер строки (ANO-100): режим нехватки предлагает сдвинуть ожидания и хотелки, но не брони. */
+    /** Характер строки (ANO-100): режим нехватки предлагает сдвинуть ожидания и хотелки, брони — последними (решение 73, п. 5). */
     priority: Priority;
     /** Тип строки: переводу в копилку форма ставит «Ожидание» принудительно (ревью Codex #65). */
     type: EventType;
-}
-
-/**
- * НЗ кармашка (ANO-92) — сумма, которую кармашек не тратит. На экране «НЗ», в API `bufferAmount`;
- * 0 — НЗ нет. Подушка одна — он же: жёлтые месяцы «Что с капиталом» — остаток ниже НЗ (Р5, ANO-93).
- */
-export interface PocketSettings {
-    bufferAmount: number;
 }
 
 /** Подсказки первого дня (срез 2, п. 12): `off` — выключатель и «Скрыть все», `closed` — закрытые крестиком. */
@@ -351,10 +356,21 @@ export interface SandboxResponse {
 
 export interface CategoryPlanFact {
     categoryName: string;
-    type: 'INCOME' | 'EXPENSE';
+    /** Тип записей строки: перевод в копилку — своей строкой, в итоги расходов не входит (Р4). */
+    type: EventType;
     planned: number;
     fact: number;
     delta: number;
+    /** Вид категории — бронь, ожидание, хотелка (срез 5, п. 3): из категории, а не из записей. */
+    priority: Priority;
+}
+
+/** Покупка «в кредит» месяца (срез 5, п. 2; решение 67): в «Ушло» не входит, видна строкой «Куплено в кредит». */
+export interface CreditPurchase {
+    description: string | null;
+    categoryName: string;
+    amount: number;
+    date: string;
 }
 
 export interface PlanFactReport {
@@ -379,6 +395,10 @@ export interface PriorityBreakdown {
 export interface AnalyticsReport {
     planFact: PlanFactReport;
     priorityBreakdown: PriorityBreakdown;
+    /** Покупки «в кредит» месяца по дате (срез 5, п. 2). */
+    creditPurchases: CreditPurchase[];
+    /** Дата самой ранней живой строки человека — плана или записи; `null` — строк нет (срез 5, п. 4). */
+    firstRowDate: string | null;
 }
 
 // --- Multi-month Analytics ---
@@ -387,6 +407,8 @@ export type MultiMonthRowType =
     | 'TOTAL_INCOME'
     | 'TOTAL_EXPENSE'
     | 'TOTAL_FUND_TRANSFER'
+    /** «Куплено в кредит» (срез 5, п. 2): в «Расходы» не входит; на «По месяцам» — строкой итога без плана. */
+    | 'TOTAL_CREDIT'
     | 'CATEGORY'
     | 'BALANCE';
 
@@ -548,6 +570,17 @@ export interface CapitalItem {
     currentValue: number;
     lastValuedAt: string | null;  // ISO date
     isArchived: boolean;
+    /** Годовая ставка долга, %; null — не задана. С привязанной бронью долг тает на тело платежей (V45). */
+    rate: number | null;
+    /** Бронь с повтором, которая гасит долг; null — не привязана. */
+    paymentRuleId: string | null;
+}
+
+/** Бронь с повтором, которой можно гасить долг: имя — как в журнале, сумма платежа. */
+export interface DebtPaymentOption {
+    ruleId: string;
+    name: string;
+    amount: number;
 }
 
 export interface CapitalItemCreateDto {
@@ -660,13 +693,6 @@ export interface EventWishlistParams {
     date?: string;
 }
 
-/** Параметры примерки копилки или кредита — `PATCH /funds/{id}/wishlist-params` (ANO-162). Не присланное не меняется. */
-export interface FundWishlistParams {
-    targetAmount: number;
-    targetDate?: string;
-    creditRate?: number;
-    creditTermMonths?: number;
-}
 export type WishlistKind = 'WISHLIST' | 'SAVINGS' | 'CREDIT';
 
 export interface MonthDelta {

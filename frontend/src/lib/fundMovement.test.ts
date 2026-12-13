@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { FUND_CLOSED, FUND_HOLDS_LESS, FUND_ON_ACCOUNT, fundMovementMessage } from './fundMovement';
+import { FUND_CLOSED, FUND_HOLDS_LESS, fundMovementMessage } from './fundMovement';
 import { fmtRub } from './format';
 
 const refused = (...details: string[]) => ({ status: 409, details });
@@ -21,11 +21,6 @@ describe('fundMovementMessage', () => {
         expect(msg).toContain('«Отпуск»');
         expect(msg).not.toContain('сейчас');
         expect(msg).not.toContain(fmtRub(0));
-    });
-
-    it('копилка на счёте — деньги двигаются на самом счёте', () => {
-        expect(fundMovementMessage(refused(FUND_ON_ACCOUNT, 'fund:Первый взнос')))
-            .toBe('Копилка «Первый взнос» лежит на счёте: деньги в ней двигаются на самом счёте, переводы в неё не записываются.');
     });
 
     it('копилка удалена — переводы остаются историей', () => {
@@ -64,8 +59,8 @@ describe('формы журнала показывают отказ (ANO-169, AN
         expect(read('../components/Fab.tsx')).toMatch(/const save = async[\s\S]*?setError\(writeFailure\(err\)\)/);
         // Корзина карточки и формы, «Пропустить» — отказ сервера словами, иначе «Не удалилось».
         const card = read('../components/journal/EventCard.tsx');
-        expect(card).toContain('onError(fundMovementMessage(err) ?? DELETE_FAILED)');
-        expect(card).toContain('removes ? fundMovementMessage(err) ?? DELETE_FAILED : writeFailure(err)');
+        expect(card).toContain('onError(fundMovementMessage(err) ?? planDeleteConflict(err, event) ?? DELETE_FAILED)');
+        expect(card).toContain('removes ? fundMovementMessage(err) ?? planDeleteConflict(err, e) ?? DELETE_FAILED : writeFailure(err)');
         expect(card).toContain("act(() => deleteEvent(e.id, 'THIS'), onClose, true)");
         expect(card).toContain('{error && <p');
     });

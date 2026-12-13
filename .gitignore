@@ -16,3 +16,7 @@ AGENTS.md
 .env
 # Коммит, который не встал на сервере (deploy/release.sh, ANO-246): живёт только на сервере.
 deploy/.release-failed
+
+# Настройки IDE — у каждого свои, в историю им не нужно.
+.idea/
+.vscode/

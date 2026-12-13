@@ -28,21 +28,26 @@ function Row({ r, wide }: { r: DayRow; wide: boolean }) {
  * Лист дня (S2-D3, S2-D-1440): до 1024 px — снизу, высота постоянная; от 1024 — карточка у выбранного дня.
  * Список листается внутри, «Открыть день в журнале» прижата к низу; ‹ › — соседние дни графика; Esc закрывает.
  */
-export function DaySheet({ data, date, size, xPct = 50, onDate, onClose }: {
+export function DaySheet({ data, date, size, xPct = 50, floating = false, onDate, onClose }: {
     data: PocketResponse;
     date: string;
     size: 'narrow' | 'wide';
     /** Где день на пейзаже, в процентах ширины, — карточка 1440 встаёт рядом. */
     xPct?: number;
+    /** На 1440 из списка месяцев — открывать в видимой области без прыжка прокрутки к верхнему графику. */
+    floating?: boolean;
     onDate: (date: string) => void;
     onClose: () => void;
 }) {
     const ref = useRef<HTMLDivElement>(null);
-    useEffect(() => { ref.current?.focus(); }, []);
+    useEffect(() => {
+        const el = ref.current;
+        if (el && getComputedStyle(el).display !== 'none') el.focus({ preventScroll: true });
+    }, []);
     const v = buildDaySheet(data, date);
     if (!v) return null;
     const wide = size === 'wide';
-    const place = !wide ? undefined
+    const place = !wide || floating ? undefined
         : xPct > 60 ? { right: `calc(${100 - xPct}% + 14px)` } : { left: `calc(${xPct}% + 14px)` };
 
     const nav = (label: string, to: string | null, Icon: typeof ChevronLeft, edge: string) => (
@@ -57,7 +62,10 @@ export function DaySheet({ data, date, size, xPct = 50, onDate, onClose }: {
             onKeyDown={e => { if (e.key === 'Escape') onClose(); }}
             style={place}
             className={cn('flex flex-col bg-sf-page font-sf text-sf-ink outline-none',
-                wide ? 'absolute top-2.5 z-10 h-[326px] w-[340px] rounded-[18px] px-4 pb-2 pt-1.5 shadow-sf-raised'
+                wide
+                    ? floating
+                        ? 'fixed bottom-6 right-6 z-40 hidden h-[326px] w-[340px] rounded-[18px] border border-sf-rule px-4 pb-2 pt-1.5 shadow-sf-capsule lg:flex'
+                        : 'absolute top-2.5 z-10 h-[326px] w-[340px] rounded-[18px] px-4 pb-2 pt-1.5 shadow-sf-raised'
                     : 'fixed inset-x-0 bottom-0 z-50 h-[392px] rounded-t-[28px] px-5 pb-3 pt-1.5 shadow-sf-raised lg:hidden')}>
             {!wide && (
                 <button type="button" aria-label="Свернуть" onClick={onClose} className="mt-0.5 flex h-6 w-16 items-center justify-center self-center">

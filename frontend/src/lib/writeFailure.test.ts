@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
-import { FUND_ON_ACCOUNT } from './fundMovement';
+import { FUND_CLOSED } from './fundMovement';
 import {
     DELETE_FAILED, FUND_HOLDS_MONEY, WRITE_FAILED,
     asksWhereMoney, attempt, deleteFailure, deleteTogether, dismissFailure, writeFailure,
@@ -33,14 +33,14 @@ describe('фраза отказа записи', () => {
     });
 
     it('отказ копилки с кодом — её словами, как везде (ANO-169)', () => {
-        expect(writeFailure(refused(409, FUND_ON_ACCOUNT, 'fund:Отпуск'))).toContain('«Отпуск» лежит на счёте');
+        expect(writeFailure(refused(409, FUND_CLOSED, 'fund:Отпуск'))).toContain('«Отпуск» удалена');
     });
 
     it('те же слова, что в «Записать факт» и листе правки: одна фраза на один случай', () => {
         expect(read('../components/PlanFactSheet.tsx')).toContain(`'${WRITE_FAILED}'`);
         // Правка и корзина (срез 3 п. 16) — те же фразы из этого файла, а не свои копии.
         expect(read('../components/Fab.tsx')).toContain('setError(writeFailure(err))');
-        expect(read('../components/journal/EventCard.tsx')).toMatch(/import \{ DELETE_FAILED, writeFailure \} from '..\/..\/lib\/writeFailure'/);
+        expect(read('../components/journal/EventCard.tsx')).toMatch(/import \{ DELETE_FAILED, LOAD_FAILED, writeFailure \} from '..\/..\/lib\/writeFailure'/);
         expect(DELETE_FAILED).toBe('Не удалилось — попробуйте ещё раз');
     });
 });
@@ -142,9 +142,20 @@ describe('фраза отказа «Отложить» с удалением с�
             + 'удалить на «Целях»: там спросят, что с ними.');
     });
 
+    it('«Частями», 409 — слова про покупку частями, не про копилку (П1 спринта 9; правила 12, 13)', () => {
+        // Копилка-кредит деньги принимает: «Отложить» на её карточке «Целей» и перевод из «+» вид цели не проверяют.
+        expect(dismissFailure(refused(409), 'FUND', 'DISMISSED', 'CREDIT')).toBe(
+            'Не отложилось: у созданной покупки частями лежат деньги. Без галочки — отложится, а покупку можно '
+            + 'удалить на «Целях»: там спросят, что с ними.');
+        expect(dismissFailure(refused(409), 'FUND', 'DISMISSED', 'CREDIT')).not.toMatch(/копилк/);
+        // Копить — прежние слова
+        expect(dismissFailure(refused(409), 'FUND', 'DISMISSED', 'SAVINGS')).toMatch(/в созданной копилке лежат деньги/);
+    });
+
     it('обрыв связи — «Не записалось — попробуйте ещё раз»', () => {
         expect(dismissFailure(lost(), 'EVENT')).toBe(WRITE_FAILED);
         expect(dismissFailure(lost(), 'FUND')).toBe(WRITE_FAILED);
+        expect(dismissFailure(lost(), 'FUND', 'DISMISSED', 'CREDIT')).toBe(WRITE_FAILED);
     });
 
     it('текст сервера на экран не идёт', () => {
@@ -167,89 +178,71 @@ describe('фраза отказа «Вернуть в обсуждение» с 
             + 'удалить на «Целях»: там спросят, что с ними.');
     });
 
+    it('«Частями», 409 — про покупку частями', () => {
+        expect(dismissFailure(refused(409), 'FUND', 'OPEN', 'CREDIT')).toBe(
+            'Не вернулось: у созданной покупки частями лежат деньги. Без галочки — вернётся, а покупку можно '
+            + 'удалить на «Целях»: там спросят, что с ними.');
+    });
+
     it('обрыв связи — «Не записалось — попробуйте ещё раз»', () => {
         expect(dismissFailure(lost(), 'EVENT', 'OPEN')).toBe(WRITE_FAILED);
     });
 });
 
-describe('«Что с капиталом» не глотает отказ (ANO-141, сторож по исходнику)', () => {
-    // Компонентных тестов во фронте нет, а вернуть `.catch(refetch)` — правка в одну строку.
-    const BLOCK = '../components/sandbox/CapitalWhatIf.tsx';
-    const FIX = '../components/wishlist/FixWishlistDialog.tsx';
+describe('«Примерить покупку» не глотает отказ (ANO-141, сторож по исходнику)', () => {
+    // Компонентных тестов во фронте нет, а вернуть `.catch(changed)` — правка в одну строку. С среза 6 записи — на
+    // странице и в листе «Решить», «Что с капиталом» ушло (п. 18).
+    const PAGE = '../pages/Wishlist.tsx';
+    const DECIDE = '../components/tryon/DecideSheet.tsx';
     const DELETE = '../components/wishlist/DeleteWishlistDialog.tsx';
     const DISMISS = '../components/wishlist/DismissWishlistDialog.tsx';
 
     it.each([
-        ['handleStatusChange', /attempt\(/, /setStatusErrors\(/],
-        ['handleFixConfirm', /attempt\(/, /setFixError\(failure\)/],
-        ['handleFixWithoutConversion', /attempt\(/, /setFixError\(failure\)/],
-        ['handleDeleteConfirm', /deleteTogether\(/, /setDeleteError\(failure\)/],
-        ['handleDismissConfirm', /attempt\(/, /setDismissError\(failure\)/],
-    ])('%s передаёт отказ на экран', (name, write, shown) => {
-        const body = handlerBody(BLOCK, name);
+        ['status', /attempt\(/, /setStatusErrors\(e => \(\{ \.\.\.e, \[w\.id\]: failure \}\)\)/],
+        ['confirmRemove', /deleteTogether\(/, /setRemoveError\(failure\)/],
+        ['confirmDismiss', /attempt\(/, /setDismissError\(failure\)/],
+    ])('%s передаёт отказ на экран и на отказе не перечитывает', (name, write, shown) => {
+        const body = handlerBody(PAGE, name);
         expect(body).toMatch(write);
         expect(body).toMatch(shown);
+        expect(body.match(/afterWrite\(/g)).toHaveLength(1);
+        expect(body).toMatch(/if \(failure\) \{[\s\S]*?return;\s*\}[\s\S]*afterWrite\(/);
     });
 
-    it.each(['handleStatusChange', 'handleFixConfirm', 'handleFixWithoutConversion', 'handleDeleteConfirm',
-        'handleDismissConfirm'])(
-        '%s: на отказе список не перечитывается',
-        (name) => {
-            // Перечитывание сбрасывает подкрученное (overrideMap): диалог держит снимок хотелки с
-            // записанными числами, и повтор ушёл бы с ними — найдено перечиткой диффа. И уводит блок
-            // в загрузку, а без связи — в ошибку загрузки: карточка со строкой отказа пропадает
-            // (ревью Codex, #108). Перечитывание — через страницу, `changed()`: она перечитывает и
-            // примерку выше (ANO-209).
-            const body = handlerBody(BLOCK, name);
-            expect(body.match(/changed\(\)/g)).toHaveLength(1);
-            expect(body).toMatch(/if \(failure\) \{[\s\S]*?return;\s*\}[\s\S]*changed\(\);/);
-        });
+    it('«В план» в «Решить»: отказ — строкой в листе, лист не закрывается', () => {
+        const body = handlerBody(DECIDE, 'fix');
+        expect(body).toMatch(/catch \(e\) \{\s*setError\(writeFailure\(e\)\);\s*\}/);
+        expect(body.indexOf('onFixed()')).toBeLessThan(body.indexOf('catch'));
+        expect(read(DECIDE)).toMatch(/\{error && <p className="text-sf-label text-sf-error">\{error\}<\/p>\}/);
+    });
 
-    it.each([['closeFix', 'fixError'], ['closeDismiss', 'dismissError']])(
-        '%s перечитывает список только после отказа',
-        (name, error) => {
-            // После отказа часть записи могла пройти: примерка до отказа конверсии, одна из двух
-            // частей удаления. Без попытки перечитывание сбросило бы подкрученное простым «Отмена».
-            expect(handlerBody(BLOCK, name)).toMatch(new RegExp(`if\\s*\\(${error}\\)\\s*changed\\(\\)`));
-        });
-
-    it('closeDelete перечитывает список после отказа и после вопроса «что с деньгами» (ANO-198)', () => {
-        // Вопрос — тоже след попытки: хотелка могла удалиться, а копилка с деньгами — нет. «Не
-        // удалять» оставил бы на экране хотелку, которой уже нет.
-        expect(handlerBody(BLOCK, 'closeDelete')).toMatch(/if\s*\(deleteError \|\| deleteAsksMoney\)\s*changed\(\)/);
+    it('закрыть без записи перечитывает только после отказа или вопроса «что с деньгами» (ANO-198)', () => {
+        expect(handlerBody(PAGE, 'closeDismiss')).toMatch(/if \(dismissError\) changed\(\)/);
+        expect(handlerBody(PAGE, 'closeRemove')).toMatch(/if \(removeError \|\| removeAsksMoney\) changed\(\)/);
     });
 
     it('ни один обработчик не прячет отказ за перечитыванием', () => {
-        const src = read(BLOCK);
-        expect(src).not.toMatch(/\.catch\(\s*(refetch|changed)\s*\)/);
+        const src = read(PAGE) + read(DECIDE);
+        expect(src).not.toMatch(/\.catch\(\s*changed\s*\)/);
         expect(src).not.toMatch(/allSettled/);
     });
 
-    it('отказ и занятость доходят до диалогов и карточек', () => {
-        const src = read(BLOCK);
-        expect(src).toMatch(/busy=\{fixBusy\}/);
-        expect(src).toMatch(/error=\{fixError\}/);
-        expect(src).toMatch(/busy=\{deleteBusy\}/);
-        expect(src).toMatch(/error=\{deleteError\}/);
-        expect(src).toMatch(/busy=\{dismissBusy\}/);
-        expect(src).toMatch(/error=\{dismissError\}/);
-        expect(src).toMatch(/statusErrors=\{statusErrors\}/);
-        expect(read('../components/wishlist/WishlistItemList.tsx'))
-            .toMatch(/statusError=\{p\.statusErrors\[item\.id\]\}/);
+    it('отказ и занятость доходят до диалогов; отказ смены статуса — у строки', () => {
+        const src = read(PAGE);
+        expect(src).toMatch(/busy=\{removeBusy\} error=\{removeError\}/);
+        expect(src).toMatch(/busy=\{dismissBusy\} error=\{dismissError\}/);
+        expect(src.match(/\{statusErrors\[w\.id\] && <p className="text-sf-label text-sf-error">\{statusErrors\[w\.id\]\}<\/p>\}/g)).toHaveLength(3);
     });
 
     it('«Отложить» и «Вернуть в обсуждение» у хотелки с созданным сначала спрашивают, а не пишут (ANO-210, ANO-226)', () => {
-        // «Вернуть в обсуждение» с созданным бывает только у отложенной: примерка сконвертированных не
-        // показывает, у карточки зафиксированной кнопки возврата нет (спека ANO-226).
-        const body = handlerBody(BLOCK, 'handleStatusChange');
-        const ask = body.search(/\(status === 'DISMISSED' \|\| status === 'OPEN'\) && dismissQuestion\(item\)\) \{\s*setDismissError\(null\);\s*setDismissTo\(status\);\s*setDismissItem\(item\);\s*return;/);
+        const body = handlerBody(PAGE, 'status');
+        const ask = body.search(/if \(dismissQuestion\(w\)\) \{ setDismissError\(null\); setDismiss\(\{ item: w, to \}\); return; \}/);
         expect(ask, 'вопрос до записи').toBeGreaterThanOrEqual(0);
         expect(ask, 'вопрос раньше записи статуса').toBeLessThan(body.search(/attempt\(/));
-        // С галочкой статус уходит вместе с удалением созданного — одной записью на сервере.
-        const confirm = handlerBody(BLOCK, 'handleDismissConfirm');
-        expect(confirm).toMatch(/changeStatus\(item, dismissTo, alsoArtifact\)/);
-        expect(confirm).toMatch(/dismissFailure\(err, kind, dismissTo\)/);
-        expect(read(BLOCK)).toMatch(/to=\{dismissTo\}/);
+        const confirm = handlerBody(PAGE, 'confirmDismiss');
+        expect(confirm).toMatch(/changeStatus\(item, to, alsoArtifact\)/);
+        expect(confirm).toMatch(/dismissFailure\(err, item\.convertedTo!\.kind, to, fundOf\(item\)\?\.purchaseType\)/);
+        expect(read(PAGE)).toMatch(/to=\{dismiss\.to\}/);
     });
 
     it('диалог: вопрос по действию, строка и галочка — выключенная при каждом открытии (ANO-210, ANO-226)', () => {
@@ -264,33 +257,11 @@ describe('«Что с капиталом» не глотает отказ (ANO-1
     });
 
     it('диалоги показывают отказ и не отпускают, пока идёт запись: обе кнопки заняты', () => {
-        for (const path of [FIX, DELETE, DISMISS]) {
+        for (const path of [DELETE, DISMISS]) {
             const src = read(path);
             expect(src, path).toMatch(/\{error\s*&&/);
             expect(src.match(/disabled=\{busy/g), path).toHaveLength(2);
             expect(src, path).toMatch(/!busy\s*&&\s*onClose\(\)/);
         }
-    });
-
-    it('карточка показывает отказ смены статуса', () => {
-        expect(read('../components/wishlist/WishlistItemCard.tsx')).toMatch(/\{statusError\s*&&/);
-    });
-
-    it('диалог фиксации строит пункты правилом, а не одним списком на всех', () => {
-        const src = read(FIX);
-        expect(src).toMatch(/conversionChoice\(/);
-        expect(src).not.toMatch(/'FUND_WITH_CREDIT'\s*\]/);
-    });
-
-    it('обе кнопки фиксации заперты, когда примерку не записать (ревью Codex, #108)', () => {
-        // Запись примерки идёт до любой фиксации: вне границ откажет и «без конверсии».
-        expect(read(FIX).match(/!choice\.savable/g)).toHaveLength(2);
-    });
-
-    it('в диалог уходят ставка и срок, которые запишет persistTrial, — подкрученные (fixPatch)', () => {
-        const src = read(BLOCK);
-        expect(src).toMatch(/rate:\s*fixView\.rate/);
-        expect(src).toMatch(/termMonths:\s*fixView\.termMonths/);
-        expect(src).toMatch(/fixView\s*=\s*fixItem\s*&&\s*fixPatch\(/);
     });
 });

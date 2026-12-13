@@ -2,7 +2,21 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fmtRub as fmtC } from './format';
 import { ENVELOPE_ROW, buildBreakdownView } from './breakdownRows';
+import { noExpectationsNote } from './noExpectationsNote';
 import type { PocketResponse, UpcomingItem } from '../types/api';
+
+// The MCP tests run these same /pocket replies through tools/call.
+const mcpFixtures: {
+    name: string;
+    response: PocketResponse;
+    view: ReturnType<typeof buildBreakdownView>;
+    noExpectationsNote: string | null;
+}[] = JSON.parse(readFileSync(new URL('../../../mcp/src/test/resources/pocket-views.json', import.meta.url), 'utf8'));
+
+it.each(mcpFixtures)('matches the shared MCP fixture: $name', (fixture) => {
+    expect(buildBreakdownView(fixture.response)).toEqual(fixture.view);
+    expect(noExpectationsNote(fixture.response)).toEqual(fixture.noExpectationsNote);
+});
 
 type Line = PocketResponse['breakdown'][number];
 const line = (type: string, amount: number, details: string[] = [], label = 'подпись бэка'): Line =>
@@ -99,7 +113,8 @@ describe('buildBreakdownView (ANO-77): число и пояснение', () => 
             ],
             result: { kind: 'result', label: 'Не хватает', amount: fmtC(1600), note: 'самый низкий остаток — сегодня, 25 сентября' },
             caveats: [
-                { kind: 'caveat', label: 'Сверка сняла с брони', amount: fmtC(13000), note: '29 августа: Страховка и ещё 1 платёж' },
+                { kind: 'caveat', label: 'Не держим: были до 29 авг.', amount: fmtC(13000),
+                    note: 'Страховка и ещё 1 платёж — оплата не отмечена, но остаток от 29 авг. их уже учёл' },
                 { kind: 'caveat', label: 'Погасить кредитки', amount: fmtC(-70680), note: 'столько внести на кредитки, чтобы доступное дошло до «возвращаю до» в карте на «Деньгах»' },
                 { kind: 'caveat', label: 'Хотелки', amount: fmtC(594048), note: 'не входят, пока не зафиксированы с датой' },
             ],
@@ -169,7 +184,15 @@ describe('buildBreakdownView (ANO-77): число и пояснение', () => 
     it('сверка без единого имени — просто сколько платежей', () => {
         const p = stand();
         p.breakdown[4] = line('OVERDUE_RELEASED', 13000, ['', '']);
-        expect(buildBreakdownView(p).caveats[0].note).toBe('29 августа: 2 платежа');
+        expect(buildBreakdownView(p).caveats[0].note).toBe('2 платежа — оплата не отмечена, но остаток от 29 авг. их уже учёл');
+    });
+
+    it('одна бронь — «её уже учёл» (решение 73, п. 7)', () => {
+        const p = stand();
+        p.breakdown[4] = line('OVERDUE_RELEASED', 4000, ['Страховка']);
+        expect(buildBreakdownView(p).caveats[0]).toMatchObject({
+            label: 'Не держим: были до 29 авг.', note: 'Страховка — оплата не отмечена, но остаток от 29 авг. её уже учёл',
+        });
     });
 
     // Р10-А (ANO-212): деньги копилок без счёта лежат на карте — «на счёте» их держит, свободные — нет.
@@ -200,7 +223,7 @@ describe('buildBreakdownView (ANO-77): число и пояснение', () => 
 
 describe('слова карты (правило 13)', () => {
     it('«планки» нет: в листе карты и в «Добавить карту» она — «возвращаю до» (срез 4, опись 23)', () => {
-        for (const f of ['./breakdownRows.ts', './help.ts', '../components/PocketCard.tsx']) {
+        for (const f of ['./breakdownRows.ts', './help.ts', '../pages/Funds.tsx']) {
             expect(readFileSync(new URL(f, import.meta.url), 'utf8'), f).not.toMatch(/планк/i);
         }
     });

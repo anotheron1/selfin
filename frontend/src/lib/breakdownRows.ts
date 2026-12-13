@@ -1,5 +1,5 @@
 import type { PocketResponse, UpcomingItem } from '../types/api';
-import { fmtDayMonth, fmtRub as fmtC } from './format';
+import { fmtDayMonth, fmtDayShort, fmtRub as fmtC } from './format';
 import { pocketResult, pocketState } from './gapMode';
 import { ruPlural } from './plural';
 
@@ -154,8 +154,11 @@ export function buildBreakdownView(p: PocketResponse): BreakdownView {
                 const unnamed = l.details.length - named.length;
                 const list = named.length === 0 ? payments(unnamed)
                     : unnamed > 0 ? `${listNames(named)} и ещё ${payments(unnamed)}` : listNames(named);
-                caveats.push(row('caveat', 'Сверка сняла с брони', fmtC(l.amount),
-                    checkpointDate ? `${fmtDayMonth(checkpointDate)}: ${list}` : list));
+                // Решение 73, п. 7: «сняла» читалось как «вычла»; бронь не держим, потому что остаток сверки её уже учёл.
+                const from = checkpointDate ? fmtDayShort(checkpointDate) : null;
+                const it = l.details.length > 1 ? 'их' : 'её';
+                caveats.push(row('caveat', from ? `Не держим: были до ${from}` : 'Не держим: были до сверки', fmtC(l.amount),
+                    `${list} — оплата не отмечена, но остаток ${from ? `от ${from}` : 'сверки'} ${it} уже учёл`));
                 break;
             }
             case 'CREDIT_RESTORE':

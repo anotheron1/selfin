@@ -1,22 +1,9 @@
 import type { SandboxItem, SandboxRef, SandboxTryOn } from '../types/api';
-import { fmtDayMonth } from './format';
 
 /**
  * Производные для ползунка растяжки и скоуп-чипа. НИКАКИХ правил движка —
  * только арифметика UI (сам расчёт кармашка всегда на сервере, ANO-16 §5).
  */
-
-/** Взнос в месяц при растяжке на n месяцев (0/меньше → вся сумма разом). */
-export function monthlyFor(amount: number, months: number): number {
-    if (months <= 1) return amount;
-    return Math.round((amount / months) * 100) / 100;
-}
-
-/** Обратное: сколько месяцев при заданном взносе (минимум 1). */
-export function monthsFor(amount: number, monthly: number): number {
-    if (monthly <= 0) return 1;
-    return Math.max(1, Math.round(amount / monthly));
-}
 
 /** Ключ ref для сравнения/Map (совпадает с бэковым type:id). */
 export function refKey(ref: SandboxRef): string {
@@ -59,12 +46,6 @@ function firstOfNextMonth(iso: string): string {
  */
 export function tryOnDate(date: string, today: string): string {
     return date > today ? date : firstOfNextMonth(today);
-}
-
-/** Пометка у строки, если дату подставили: о дате, а не о человеке (правило 12). */
-export function movedTryOnNote(date: string, today: string): string | null {
-    if (date > today) return null;
-    return `${date === today ? 'Дата сегодня' : 'Дата прошла'} — примеряю на ${fmtDayMonth(tryOnDate(date, today))}`;
 }
 
 /** Дефолтный tryOn для item (из серверных дефолтов §4). */

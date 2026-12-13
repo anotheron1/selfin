@@ -14,7 +14,6 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.LocalDate;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -25,13 +24,17 @@ final class SelfinClient {
 
     private static final Set<String> LOOPBACK = Set.of("localhost", "127.0.0.1", "[::1]");
     private static final McpJsonMapper JSON = McpJsonDefaults.getMapper();
-    private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
 
+    private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
     private final URI baseUrl;
     private final AccessToken accessToken;
 
     SelfinClient(URI baseUrl, String accessToken) {
-        this(baseUrl, fixedToken(accessToken), false);
+        this(baseUrl, fixedToken(accessToken));
+    }
+
+    SelfinClient(URI baseUrl, AccessToken accessToken) {
+        this(baseUrl, accessToken, false);
     }
 
     SelfinClient(URI baseUrl, AccessToken accessToken, boolean compose) {
@@ -44,7 +47,6 @@ final class SelfinClient {
                 && (LOOPBACK.contains(host) || (compose && "backend".equals(host)))))) {
             throw new IllegalArgumentException("Invalid Selfin API origin");
         }
-
         this.baseUrl = baseUrl;
         this.accessToken = accessToken;
     }
@@ -62,24 +64,7 @@ final class SelfinClient {
             throw new IOException("Empty forecast");
         }
 
-        Map<String, Object> summary = new LinkedHashMap<>();
-        summary.put("available", pocket.pocket().toPlainString());
-        summary.put("currency", "RUB");
-        var horizon = pocket.horizon();
-        summary.put("horizon", Map.of(
-                "endDate", horizon.endDate().toString(),
-                "label", horizon.label(),
-                "fallback", horizon.fallback()));
-        if (pocket.checkpointDate() != null) {
-            summary.put("checkpointDate", pocket.checkpointDate().toString());
-        }
-        summary.put("planHasExpectations", pocket.planHasExpectations());
-        summary.put("breakdown", pocket.breakdown().stream()
-                .takeWhile(line -> !line.type().equals("POCKET"))
-                .map(line -> Map.of("type", line.type(), "label", line.label(),
-                        "amount", line.amount().toPlainString()))
-                .toList());
-        return summary;
+        return PocketView.of(pocket);
     }
 
     LocalDate today() throws IOException, InterruptedException {
@@ -133,28 +118,31 @@ final class SelfinClient {
         return post("/events", attemptKey, plan, 200, PlanEvent.class);
     }
 
-    FactPreview factPreview(FactInput input) throws IOException, InterruptedException {
-        var response = exchange(request("/events/fact-preview?categoryId=" + input.categoryId()
-                + "&date=" + input.date() + "&type=" + input.type() + "&priority=" + input.priority()).GET().build(),
-                200, 204);
-        if (response.statusCode() == 204) {
-            return null;
+    Map<String, Object> entryDraft(String path, boolean post, UUID attempt, Object input)
+            throws IOException, InterruptedException {
+        var builder = request("/entry-drafts" + path);
+        if (attempt != null) {
+            builder.header("Idempotency-Key", attempt.toString());
         }
-        var preview = JSON.readValue(response.body(), FactPreview.class);
-        if (preview == null || preview.id() == null || preview.date() == null
-                || preview.name() == null || preview.plannedAmount() == null || preview.recorded() == null) {
-            throw new IOException("Missing Selfin fact preview");
+        if (post) {
+            builder.POST(input == null ? HttpRequest.BodyPublishers.noBody()
+                    : HttpRequest.BodyPublishers.ofByteArray(JSON.writeValueAsBytes(input)));
+            if (input != null) builder.header("Content-Type", "application/json");
         }
-        return preview;
-    }
-
-    FactEvent createFact(UUID attemptKey, FactInput fact, UUID planId) throws IOException, InterruptedException {
-        if (planId == null) {
-            return post("/events/facts", attemptKey, fact, 201, FactEvent.class);
+        var response = exchange(builder.build(), 200, 201, 400, 404, 409, 410, 422);
+        Map<String, Object> result;
+        try {
+            result = JSON.readValue(response.body(), new TypeRef<Map<String, Object>>() {});
+        } catch (IOException | RuntimeException invalid) {
+            if (response.statusCode() < 400) throw new IOException("Invalid entry draft response", invalid);
+            result = null;
         }
-        return post("/events/" + planId + "/facts", attemptKey,
-                new LinkedFactInput(fact.date(), fact.factAmount(), fact.priority(), fact.description()),
-                200, FactEvent.class);
+        if (response.statusCode() < 400 && result != null) return result;
+        if (response.statusCode() < 400) throw new IOException("Empty entry draft response");
+        if (result != null && result.get("status") instanceof String && result.get("reason") instanceof String) {
+            return result;
+        }
+        return Map.of("status", "rejected");
     }
 
     SandboxForecast previewExpense(String scope, BigDecimal amount, LocalDate date)
@@ -178,11 +166,20 @@ final class SelfinClient {
         return send(request(path).GET().build());
     }
 
-    private HttpRequest.Builder request(String path) throws IOException, InterruptedException {
+    private HttpRequest.Builder request(String path) throws LoginException {
+        String token;
+        try {
+            token = accessToken.get();
+        } catch (IOException error) {
+            throw new LoginException(error);
+        } catch (InterruptedException error) {
+            Thread.currentThread().interrupt();
+            throw new LoginException(error);
+        }
         return HttpRequest.newBuilder(baseUrl.resolve("/api/v1" + path))
                 .timeout(Duration.ofSeconds(10))
                 .header("Accept", "application/json")
-                .header("Authorization", "Bearer " + accessToken.get());
+                .header("Authorization", "Bearer " + token);
     }
 
     private String send(HttpRequest request) throws IOException, InterruptedException {
@@ -196,27 +193,38 @@ final class SelfinClient {
                 return response;
             }
         }
-        throw new ApiException(response.statusCode(),
-                response.statusCode() == 403 && response.body().contains("\"CONSENT_REQUIRED\""));
-    }
-
-    @FunctionalInterface
-    interface AccessToken {
-        String get() throws IOException, InterruptedException;
+        if (response.statusCode() == 401) {
+            throw new LoginException(null);
+        }
+        throw new ApiException(response.statusCode(), response.statusCode() == 403
+                && response.body().contains("\"CONSENT_REQUIRED\""));
     }
 
     record Category(UUID id, String name, String type, String priority, String systemKind) {}
 
     record IndefinitePlanRule(UUID id, UUID categoryId, String type, BigDecimal plannedAmount, String priority,
-                              String description, String frequency, int dayOfMonth, Integer monthOfYear,
-                              LocalDate startDate, LocalDate lastPlannedDate) {}
+                              String description, String frequency, Integer dayOfMonth, Integer monthOfYear,
+                              Integer dayOfWeek, LocalDate startDate, LocalDate lastPlannedDate) {}
 
     record PlanEvent(UUID id, LocalDate date, UUID categoryId, String categoryName, String type,
                      BigDecimal plannedAmount, BigDecimal factAmount, String status, String priority,
                      String description, String eventKind, UUID recurringRuleId, String wishlistStatus,
                      String recurringFrequency, Integer recurringDayOfMonth, Integer recurringMonthOfYear,
+                     Integer recurringDayOfWeek,
                      LocalDate recurringStartDate, LocalDate recurringEndDate,
-                     int linkedFactsCount, BigDecimal linkedFactsAmount, boolean onCredit) {}
+                     int linkedFactsCount, BigDecimal linkedFactsAmount, boolean onCredit) {
+        PlanEvent(UUID id, LocalDate date, UUID categoryId, String categoryName, String type,
+                  BigDecimal plannedAmount, BigDecimal factAmount, String status, String priority,
+                  String description, String eventKind, UUID recurringRuleId, String wishlistStatus,
+                  String recurringFrequency, Integer recurringDayOfMonth, Integer recurringMonthOfYear,
+                  LocalDate recurringStartDate, LocalDate recurringEndDate,
+                  int linkedFactsCount, BigDecimal linkedFactsAmount, boolean onCredit) {
+            this(id, date, categoryId, categoryName, type, plannedAmount, factAmount, status, priority,
+                    description, eventKind, recurringRuleId, wishlistStatus, recurringFrequency,
+                    recurringDayOfMonth, recurringMonthOfYear, null, recurringStartDate, recurringEndDate,
+                    linkedFactsCount, linkedFactsAmount, onCredit);
+        }
+    }
 
     private record AnalyticsReport(PlanFactReport planFact) {}
 
@@ -232,24 +240,13 @@ final class SelfinClient {
 
     record Recurring(String frequency, int dayOfMonth, LocalDate startDate, LocalDate endDate) {}
 
-    record FactInput(LocalDate date, UUID categoryId, String type, BigDecimal factAmount,
-                     String priority, String description) {}
-
-    private record LinkedFactInput(LocalDate date, BigDecimal factAmount, String priority, String description) {}
-
-    record FactPreview(UUID id, String name, LocalDate date, BigDecimal plannedAmount, BigDecimal recorded) {}
-
-    record FactEvent(UUID id, LocalDate date, UUID categoryId, String type, BigDecimal factAmount,
-                     String priority, String description, String eventKind, boolean onCredit,
-                     UUID parentEventId, String parentPlanDescription) {}
-
     private record SandboxInput(String scope, List<TrialExpense> tryOn, List<?> exclude) {}
 
     private record TrialExpense(BigDecimal amount, LocalDate date) {}
 
     record SandboxForecast(SandboxPocket baseline, SandboxPocket fitted) {}
 
-    record SandboxPocket(BigDecimal pocket, Horizon horizon, LocalDate checkpointDate,
+    record SandboxPocket(BigDecimal pocket, BigDecimal buffer, Horizon horizon, LocalDate checkpointDate,
                          Boolean planHasExpectations, Minimum minPoint, List<SandboxDay> trajectory) {}
 
     record Minimum(LocalDate date, BigDecimal balance) {}
@@ -258,15 +255,24 @@ final class SelfinClient {
 
     private record PocketCalendar(List<TrajectoryDate> trajectory) {}
 
-    private record TrajectoryDate(LocalDate date) {}
+    record TrajectoryDate(LocalDate date) {}
 
-    private record Pocket(BigDecimal pocket, LocalDate checkpointDate, Horizon horizon,
-                          Boolean planHasExpectations, List<BreakdownLine> breakdown) {
-        private Pocket {
+    record Pocket(BigDecimal pocket, BigDecimal buffer, LocalDate checkpointDate, Horizon horizon,
+                  Boolean planHasExpectations, Minimum minPoint, Minimum minPointWithForecast,
+                  BigDecimal pocketWithForecast, BigDecimal pocketWithDeposits,
+                  List<BreakdownLine> breakdown, List<TrajectoryDate> trajectory,
+                  List<Upcoming> upcoming) {
+        Pocket {
             Objects.requireNonNull(pocket);
+            Objects.requireNonNull(buffer);
             Objects.requireNonNull(horizon);
             Objects.requireNonNull(planHasExpectations);
+            Objects.requireNonNull(minPoint);
+            Objects.requireNonNull(minPoint.date());
+            Objects.requireNonNull(minPoint.balance());
             breakdown = List.copyOf(breakdown);
+            trajectory = List.copyOf(trajectory);
+            upcoming = List.copyOf(upcoming);
         }
     }
 
@@ -278,11 +284,24 @@ final class SelfinClient {
         }
     }
 
-    private record BreakdownLine(String type, String label, BigDecimal amount) {
-        private BreakdownLine {
+    record Upcoming(UUID id, LocalDate date, boolean overdue, String description, String categoryName) {}
+
+    record BreakdownLine(String type, BigDecimal amount, List<String> details) {
+        BreakdownLine {
             Objects.requireNonNull(type);
-            Objects.requireNonNull(label);
             Objects.requireNonNull(amount);
+            details = List.copyOf(details);
+        }
+    }
+
+    @FunctionalInterface
+    interface AccessToken {
+        String get() throws IOException, InterruptedException;
+    }
+
+    static final class LoginException extends IOException {
+        LoginException(Throwable cause) {
+            super("Selfin login failed", cause);
         }
     }
 
@@ -300,16 +319,19 @@ final class SelfinClient {
             this.consentRequired = consentRequired;
         }
 
-        int status() {
-            return status;
+        boolean consentRequired() {
+            return consentRequired;
         }
 
         boolean accessDenied() {
-            return status == 401 || status == 403;
+            return status == 403;
         }
 
-        boolean consentRequired() {
-            return consentRequired;
+        boolean rejectedWrite() {
+            return switch (status) {
+                case 400, 403, 404, 422 -> true;
+                default -> false;
+            };
         }
     }
 }

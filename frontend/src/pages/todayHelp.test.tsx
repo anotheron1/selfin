@@ -47,10 +47,9 @@ function fresh(over: Partial<PocketResponse> = {}): PocketResponse {
 }
 
 const why = (p: PocketResponse, size: 'narrow' | 'wide' = 'narrow') => renderToStaticMarkup(
-    <WhyPlate data={p} size={size} initialOpen onNz={() => {}} onReanchor={() => {}} overdue={{ busy: () => false, onMark: () => {} }} />,
+    <WhyPlate data={p} size={size} initialOpen onNz={() => {}} onReanchor={() => {}} overdue={{ busy: () => false, onMark: () => {}, onSkip: () => {} }} />,
 ).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
 const short = (balance: number) => fresh({ pocket: balance, minPoint: { date: '2026-11-24', balance, drivenBy: null } });
-const pocketCard = src('../components/PocketCard.tsx');
 
 /** Ключ — «раздел справки, номер абзаца»; проверка — что абзац на своём месте. */
 const PLACES: Record<string, () => void> = {
@@ -62,10 +61,16 @@ const PLACES: Record<string, () => void> = {
         expect(why(fresh())).toMatch(/На картах .*Ещё уйдёт до 24 ноября .*Свободно .* самый низкий остаток — 24 ноября/);
     },
     'Что это за число 3': () => {
-        expect(why(fresh())).toContain('по плану: Аренда, Связь; бронь без оплаты держится');
-        expect(why(fresh({ upcoming: [item('Аренда', '2026-11-18')] }))).not.toContain('держится');
-        // Хотелки с датой — «Цели», срез 6: там справка пока целиком.
-        expect(pocketCard).toContain('<HelpDialog topic="pocket"');
+        // Решение 73, п. 4: приписка — у строки броней с прошедшей датой; п. 6 — «Не было» у каждой такой брони.
+        expect(why(fresh())).toContain('1 строка, 1 окт. — оплата не отмечена; бронь без оплаты держится');
+        expect(why(fresh())).not.toContain('Связь; бронь без оплаты');
+        const noOverdue = fresh({ upcoming: [item('Аренда', '2026-11-18')] });
+        noOverdue.breakdown = noOverdue.breakdown.filter(l => l.type !== 'OVERDUE_RESERVE');
+        expect(why(noOverdue)).not.toContain('держится');
+        expect(HELP.pocket.sections[0].paragraphs[2]).toContain('не отметишь «Не было»');
+        expect(src('../components/today/WhyPlate.tsx')).toContain('Не было');
+        // Хотелки с датой (срез 6): «Цели» говорят это у цели из «Примерить покупку», которую не решили.
+        expect(src('../lib/fundPlan.ts')).toContain('пока обсуждается, вне плана');
     },
     'Сначала взнос, остальное твоё 1': () => expect(why(fresh())).toContain('Взносы в копилки -5 000 ₽ Отпуск; сначала взнос, остальное твоё'),
     'Сначала взнос, остальное твоё 2': () => expect(why(fresh())).toContain('сначала взнос, остальное твоё'),
@@ -80,16 +85,23 @@ const PLACES: Record<string, () => void> = {
     },
     'НЗ 1': () => {
         expect(why(fresh())).toContain('НЗ не задан');
-        expect(src('../components/pocket/NzForm.tsx')).toContain('{NZ_MEANING}');
+        expect(src('../components/pocket/NzSheet.tsx')).toContain('{NZ_MEANING}');
     },
-    'НЗ 2': () => expect(pocketCard).toContain('<HelpDialog topic="pocket"'),
+    // НЗ по месяцам говорит «На годы вперёд»: фраза о самом низком остатке и лист месяца, ниже НЗ — песком (срез 6, П15,
+    // П16: «Что с капиталом» ушло с примерки).
+    'НЗ 2': () => {
+        expect(src('../lib/years.ts')).toContain("low.balance < nz ? ': ниже НЗ.'");
+        expect(src('../lib/years.ts')).toContain('ниже НЗ — ${fmtNum(round(nz))}.');
+    },
     'Когда денег не хватает 1': () => {
         const gap = buildGapMode(short(-5_000))!;
         expect([gap.lead, gap.shortfall]).toEqual(['24 ноября по плану не хватит', 5_000]);
     },
     'Когда денег не хватает 2': () => {
         const html = renderToStaticMarkup(<MovePlate gap={buildGapMode(short(-5_000))!} horizonEnd="2026-11-25" onReanchor={() => {}} />);
-        expect(html).toContain('Брони не двигаются — их дата известна заранее.');
+        expect(html).toContain('Брони — последними: их дата обычно известна заранее.');
+        expect(HELP.pocket.sections.find(s => s.heading === 'Когда денег не хватает')!.paragraphs[1])
+            .toContain('брони — последними');
     },
     'Когда денег не хватает 3': () => expect(buildGapMode(fresh({ buffer: 30_000 }))!.lead).toBe('24 ноября по плану придётся взять из НЗ'),
     'Срок, оговорки и остаток 1': () => {

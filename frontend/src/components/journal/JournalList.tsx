@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { JournalOpen } from '../../lib/screenSync';
 import {
     ArrowDownToLine, Briefcase, CalendarDays, Car, ChevronDown, ChevronUp, Coffee, Gift, GraduationCap, HeartPulse,
@@ -11,6 +11,7 @@ import type { JournalDay, JournalRow, JournalView, JournalWeek } from '../../lib
 import { quickClose, type QuickClose } from '../../lib/quickClose';
 import { characterLocked } from '../../lib/priority';
 import { ruPlural } from '../../lib/plural';
+import { isoDayOfWeek, WEEKDAYS_PLURAL } from '../../lib/quickAdd';
 import { signedFact } from '../../lib/factSign';
 
 /**
@@ -33,6 +34,10 @@ const MONTHS_GEN = ['января', 'февраля', 'марта', 'апрел�
 
 /** Подсказка у значка повтора. */
 function recurringTitle(e: FinancialEvent): string {
+    if (e.recurringFrequency === 'WEEKLY') {
+        const dow = e.recurringDayOfWeek ?? (e.recurringStartDate ? isoDayOfWeek(e.recurringStartDate) : e.date ? isoDayOfWeek(e.date) : null);
+        if (dow != null) return `Повторяется каждую неделю ${WEEKDAYS_PLURAL[dow - 1]}`;
+    }
     if (e.recurringFrequency === 'MONTHLY' && e.recurringDayOfMonth != null) return `Повторяется ежемесячно ${e.recurringDayOfMonth}-го числа`;
     if (e.recurringFrequency === 'YEARLY' && e.recurringDayOfMonth != null && e.recurringMonthOfYear != null) {
         return `Повторяется ${e.recurringDayOfMonth} ${MONTHS_GEN[e.recurringMonthOfYear - 1]} каждого года`;
@@ -92,9 +97,26 @@ interface Props {
 export default function JournalList({
     view, allowedToday, anchorDate, opened: initial, onOpened, openDate, busy, failed, stale, handlers, highlight, paidHint,
 }: Props) {
-    const [ahead, setAhead] = useState(initial?.ahead ?? false);
+    const a = view.ahead;
+    const initialDate = openDate && a?.days.some((d) => d.iso === openDate)
+        ? openDate : initial?.date && a?.days.some((d) => d.iso === initial.date) ? initial.date : a?.initialDate;
+    const [ahead, setAhead] = useState(initial?.ahead ?? true);
+    const [selectedDate, setSelectedDate] = useState(initialDate);
     const [toggled, setToggled] = useState<Record<string, boolean>>(initial?.weeks ?? {});
-    useEffect(() => { onOpened?.({ ahead, weeks: toggled }); }, [ahead, toggled, onOpened]);
+    const rail = useRef<HTMLDivElement>(null);
+    const restoredRail = useRef(false);
+    useEffect(() => { onOpened?.({ ahead, weeks: toggled, date: selectedDate, railScroll: rail.current?.scrollLeft ?? 0 }); },
+        [ahead, toggled, selectedDate, onOpened]);
+    useEffect(() => {
+        const chip = selectedDate ? rail.current?.querySelector<HTMLElement>(`[data-chip-date="${selectedDate}"]`) : null;
+        if (!restoredRail.current && initial?.railScroll != null && !openDate) {
+            rail.current?.scrollTo({ left: initial.railScroll });
+            restoredRail.current = true;
+        } else {
+            chip?.scrollIntoView({ block: 'nearest', inline: 'center' });
+            restoredRail.current = true;
+        }
+    }, [initial?.railScroll, openDate, selectedDate]);
 
     const row = (r: JournalRow) => {
         const Icon = iconOf(r.event);
@@ -107,15 +129,17 @@ export default function JournalList({
                 <KindMark kind={r.kind} fact={r.fact} icon={<Icon strokeWidth={1.7} />}
                     onClick={cycle ? (e) => { e.stopPropagation(); handlers.onCycle(r.event); } : undefined} />
                 <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
-                        <span className="truncate text-sf-body">{r.name}</span>
-                        {r.event.recurringRuleId && (
-                            <span title={recurringTitle(r.event)} className="shrink-0 text-sf-muted"><Repeat size={13} /></span>
-                        )}
+                    <div className="flex items-center gap-2">
+                        <span className="flex min-w-0 flex-1 items-center gap-1.5">
+                            <span className="truncate text-sf-body">{r.name}</span>
+                            {r.event.recurringRuleId && (
+                                <span title={recurringTitle(r.event)} className="shrink-0 text-sf-muted"><Repeat size={13} /></span>
+                            )}
+                        </span>
+                        <span className={cn('shrink-0 text-sf-body tabular-nums', r.fact && 'font-medium')}>{money(r)}</span>
                     </div>
                     {r.sub && <div className="truncate text-sf-label text-sf-muted">{r.sub}</div>}
                 </div>
-                <span className={cn('shrink-0 text-sf-body tabular-nums', r.fact && 'font-medium')}>{money(r)}</span>
             </div>
         );
     };
@@ -192,11 +216,23 @@ export default function JournalList({
         );
     };
 
-    const a = view.ahead;
+    const selectDate = (date: string) => { setSelectedDate(date); setAhead(true); };
+    const moveDate = (step: number) => {
+        if (!a || !selectedDate) return;
+        const index = a.days.findIndex((d) => d.iso === selectedDate);
+        const next = a.days[index + step];
+        if (next) selectDate(next.iso);
+    };
+    const onRailKey = (e: KeyboardEvent<HTMLDivElement>) => {
+        if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+        e.preventDefault();
+        moveDate(e.key === 'ArrowLeft' ? -1 : 1);
+    };
+    const selected = a?.days.find((d) => d.iso === selectedDate);
     return (
         <div className="font-sf text-sf-ink">
             {a && (
-                <section data-ahead className="mb-1 rounded-sf-plate border border-dashed border-sf-rule">
+                <section data-ahead className="mb-1 min-w-0 overflow-hidden rounded-sf-plate border border-dashed border-sf-rule">
                     <button type="button" aria-expanded={ahead} onClick={() => setAhead((o) => !o)}
                         className="flex w-full items-center gap-3 px-4 py-3 text-left">
                         <CalendarDays size={20} strokeWidth={1.6} className="shrink-0 text-sf-muted" />
@@ -206,12 +242,35 @@ export default function JournalList({
                         </span>
                         {ahead ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
                     </button>
-                    {ahead && a.groups.map((g) => (
-                        <div key={g.label} className="px-1.5 pb-1">
-                            <div className="px-2 pb-1 pt-2 text-sf-label font-semibold text-sf-muted">{g.label}</div>
-                            {g.rows.map((r) => <div key={r.event.id} data-date={r.event.date}>{planRow(r)}</div>)}
+                    <div ref={rail} role="listbox" aria-label="Даты месяца" tabIndex={0} onKeyDown={onRailKey}
+                        onScroll={() => onOpened?.({ ahead, weeks: toggled, date: selectedDate, railScroll: rail.current?.scrollLeft ?? 0 })}
+                        className="flex snap-x gap-2 overflow-x-auto px-3 pb-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                        {a.days.map((d) => {
+                            const active = d.iso === selectedDate;
+                            return (
+                                <button key={d.iso} type="button" role="option" aria-selected={active} data-chip-date={d.iso}
+                                    onClick={() => selectDate(d.iso)}
+                                    className={cn('min-w-[84px] snap-center rounded-sf-field border px-3 py-2 text-left',
+                                        active ? 'border-sf-accent bg-sf-accent-soft' : 'border-sf-rule bg-sf-chip hover:bg-sf-chip-hover')}>
+                                    <span className="block text-sf-label font-semibold">{d.iso === a.todayDate ? 'Сегодня' : d.label}</span>
+                                    <span className="block text-sf-caption text-sf-muted">
+                                        {d.iso === a.todayDate ? `${d.label} · ${d.rows.length || '—'}` : d.rows.length || '—'}
+                                    </span>
+                                </button>
+                            );
+                        })}
+                    </div>
+                    {ahead && selected && (
+                        <div id={`timeline-day-${selected.iso}`} data-date={selected.iso} data-timeline-rows={selected.rows.length}
+                            className="border-t border-sf-rule px-1.5 pb-1 pt-1">
+                            <div className="px-2 pb-1 pt-2 text-sf-label font-semibold text-sf-muted">
+                                {selected.iso === a.todayDate ? `${selected.label} · Сегодня` : selected.label}
+                            </div>
+                            {selected.rows.length > 0
+                                ? selected.rows.map((r) => <div key={r.event.id}>{r.fact ? row(r) : planRow(r)}</div>)
+                                : <p className="px-2 py-3 text-sf-note text-sf-muted">На эту дату броней и планов нет.</p>}
                         </div>
-                    ))}
+                    )}
                 </section>
             )}
             {view.weeks.map(week)}

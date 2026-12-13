@@ -147,6 +147,30 @@ class MoneyPathIT {
         assertThat(fact.get("parentEventId").isNull()).isTrue();
     }
 
+    @Test
+    @DisplayName("замечание 9: строка недели выбрана — трата встаёт к ней, лишнее сразу уменьшает «Свободно»; строка впереди держит своё")
+    void settledOwnWeek_takesOverspend_freeDropsNow() throws Exception {
+        // Обе строки в одном месяце и не раньше сегодня-1: в последний день месяца неделя — вчера, строка впереди — сегодня.
+        LocalDate week = today.plusDays(1).getMonth() == today.getMonth() ? today : today.minusDays(1);
+        anchor(today.minusDays(2), "60000");
+        String category = expenseCategory(0);
+        String own = createPlan(week, "6000", "MEDIUM", category);
+        String ahead = createPlan(week.plusDays(1), "6000", "MEDIUM", category);
+        standaloneFact(category, week, "6000", "MEDIUM").andExpect(status().isCreated());
+        BigDecimal before = pocket();
+
+        JsonNode line = json(preview(category, week, "MEDIUM").andExpect(status().isOk()));
+        assertThat(line.get("id").asText()).as("форма «+» называет строку своей недели").isEqualTo(own);
+        assertThat(new BigDecimal(line.get("recorded").asText())).isEqualByComparingTo("6000");
+
+        JsonNode fact = json(standaloneFact(category, week, "1000", "MEDIUM").andExpect(status().isCreated()));
+
+        assertThat(fact.get("parentEventId").asText()).isEqualTo(own);
+        assertThat(before.subtract(pocket())).as("перерасход недели — в «Свободно» сразу").isEqualByComparingTo("1000");
+        assertThat(jdbc.queryForObject("SELECT status FROM financial_events WHERE id = ?::uuid", String.class, ahead))
+                .isEqualTo("PLANNED");
+    }
+
     // ── п. 2: дата, категория и вид у записи ─────────────────────────────────
 
     @Test

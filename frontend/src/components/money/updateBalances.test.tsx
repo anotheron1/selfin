@@ -47,12 +47,12 @@ describe('лист «Обновить остатки» (S4-U1)', () => {
         ]);
     });
 
-    it('«в кредит записано» — один раз, под последней кредиткой', () => {
+    it('«частями записано» — один раз, под последней кредиткой', () => {
         const html = form();
-        const line = 'с 12 нояб. в кредит записано 4 500 ₽';
+        const line = 'с 12 нояб. частями записано 4 500 ₽';
         expect(html.split(line)).toHaveLength(2);
         expect(html.indexOf(line)).toBeGreaterThan(html.indexOf('Альфа, доступно'));
-        expect(form({}, { ...SHEET, onCredit: null })).not.toContain('в кредит записано');
+        expect(form({}, { ...SHEET, onCredit: null })).not.toContain('частями записано');
     });
 
     it('ничего не введено — «Сохранить» закрыт', () => {
@@ -157,8 +157,8 @@ describe('входы — все открывают этот лист (п. 16)', 
     it('шапка, «Деньги» и карточка «Целей»', () => {
         expect(read('../frame/AppFrame.tsx')).toContain('onReanchor={() => setBalances(true)}');
         expect(read('../../pages/Capital.tsx')).toContain('onUpdate={openUpdateBalances}');
-        const pocket = read('../PocketCard.tsx');
-        expect(pocket.match(/onClick=\{openUpdateBalances\}/g)).toHaveLength(2);
-        expect(pocket).not.toContain('ReanchorSheet');
+        const goals = read('../../pages/Funds.tsx');
+        expect(goals.match(/onClick=\{openUpdateBalances\}/g)).toHaveLength(2);
+        expect(goals).not.toContain('ReanchorSheet');
     });
 });

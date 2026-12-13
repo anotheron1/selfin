@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { readFileSync } from 'node:fs';
 import { fmtRub as fmtC } from './format';
 import { balanceWord, buildPocketPhrase } from './pocketPhrase';
 import type { PocketResponse } from '../types/api';
@@ -10,10 +9,6 @@ describe('balanceWord (Р6, карточка без сверки)', () => {
     });
     it('сверки нет — ядро сложило факты с нуля: «по записанным фактам», как лист «Обновить остаток»', () => {
         expect(balanceWord(false)).toBe('по записанным фактам');
-    });
-    it('карточка берёт слово отсюда (сторож по исходнику)', () => {
-        const card = readFileSync(new URL('../components/PocketCard.tsx', import.meta.url), 'utf8');
-        expect(card).toContain('balanceWord(data.checkpointDate != null)');
     });
 });
 

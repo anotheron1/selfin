@@ -31,14 +31,6 @@ public class WishlistController {
         return simulationService.recomputeItemDelta(req);
     }
 
-    @WritesData
-    @PostMapping("/items/{itemId}/convert")
-    public ConvertWishlistResponseDto convert(
-            @PathVariable UUID itemId,
-            @Valid @RequestBody ConvertWishlistRequestDto req) {
-        return conversionService.convertItem(itemId, req);
-    }
-
     /**
      * «Зафиксировать» из окна примерки: переносит подкрученные параметры в план
      * и переводит источник в FIXED одной транзакцией (ANO-34 §1).

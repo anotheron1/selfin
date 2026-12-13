@@ -167,6 +167,10 @@ class TwoPeopleIsolationIT {
 
         softly.assertThat(first.owner).as("людей различает сервер").isNotEqualTo(second.owner)
                 .isNotEqualTo(OwnerService.SYNTHETIC_OWNER);
+        softly.assertThat(JsonPath.<String>read(firstAlone.get("GET /api/v1/analytics/report"), "$.firstRowDate"))
+                .as("первый месяц у каждого свой").isEqualTo(TODAY.minusMonths(1).toString());
+        softly.assertThat(JsonPath.<String>read(secondBefore.get("GET /api/v1/analytics/report"), "$.firstRowDate"))
+                .isEqualTo(TODAY.minusMonths(2).toString());
         unchanged(first, firstAlone);
         unchanged(second, secondBefore);
         noForeignIds(first, foreignToFirst);
@@ -213,15 +217,20 @@ class TwoPeopleIsolationIT {
                 {"date":"%s","categoryId":"%s","type":"INCOME","plannedAmount":%d}"""
                 .formatted(TODAY.plusDays(10), p.id("income"), 100_000 * k), key("income"));
         LocalDate monthly = TODAY.plusMonths(1).withDayOfMonth(15);
-        ok(p, POST, "/api/v1/events", """
-                {"date":"%s","categoryId":"%s","type":"EXPENSE","plannedAmount":%d,
+        // Бронь с повтором — ею гасится долг (V45): её правило — чужая ссылка в ударе по «Чем гасишь».
+        p.ids.put("rule", JsonPath.read(ok(p, POST, "/api/v1/events", """
+                {"date":"%s","categoryId":"%s","type":"EXPENSE","plannedAmount":%d,"priority":"HIGH",
                  "recurring":{"frequency":"MONTHLY","dayOfMonth":15,"startDate":"%s"}}"""
-                .formatted(monthly, p.id("category"), 2_000 * k, monthly), key("recurring"));
+                .formatted(monthly, p.id("category"), 2_000 * k, monthly), key("recurring")), "$.recurringRuleId"));
         ok(p, POST, "/api/v1/events/" + p.id("plan") + "/facts", """
                 {"date":"%s","factAmount":%d}""".formatted(TODAY, 3_000 * k), key("fact"));
         p.save("standaloneFact", ok(p, POST, "/api/v1/events/facts", """
                 {"date":"%s","categoryId":"%s","type":"EXPENSE","factAmount":%d}"""
                 .formatted(TODAY, p.id("category"), 1_500 * k), key("standalone")));
+        // Первая строка — k месяцев назад (срез 5, п. 4): у второго раньше, чем у первого, — чужая сдвинула бы первый месяц.
+        ok(p, POST, "/api/v1/events/facts", """
+                {"date":"%s","categoryId":"%s","type":"EXPENSE","factAmount":%d}"""
+                .formatted(TODAY.minusMonths(k), p.id("category"), 500 * k), key("first"));
         // Строка ожидания — после записи: запись встала бы к ней (срез 3 п. 1). По ней отвечает fact-preview.
         ok(p, POST, "/api/v1/events", """
                 {"date":"%s","categoryId":"%s","type":"EXPENSE","plannedAmount":%d,"priority":"MEDIUM"}"""
@@ -251,13 +260,22 @@ class TwoPeopleIsolationIT {
         ok(p, DELETE, "/api/v1/funds/" + p.id("repair") + "?money=SPENT", null, null);
         ok(p, PUT, "/api/v1/settings/wishlist", """
                 {"capitalThresholdRub":%d}""".formatted(50_000 * k), null);
-        ok(p, PUT, "/api/v1/settings/pocket", """
-                {"bufferAmount":%d}""".formatted(10_000 * k), null);
+        // НЗ — копилка (срез 4, п. 7): у каждого свой, заведён при регистрации; правится ручкой цели.
+        String nz = JsonPath.<List<String>>read(ok(p, GET, "/api/v1/funds", null, null), "$.funds[?(@.reserve == true)].id")
+                .get(0);
+        ok(p, PUT, "/api/v1/funds/" + nz, """
+                {"name":"НЗ","targetAmount":%d}""".formatted(10_000 * k), null);
         ok(p, PUT, "/api/v1/settings/hints", """
                 {"off":false,"closed":["%s"]}""".formatted(k == 1 ? "number" : "plus"), null);
         // Системные категории ищутся по признаку вида — у каждого свои (ANO-150): чужую выдало бы правило 1.
         assertThat(JsonPath.<List<String>>read(ok(p, GET, "/api/v1/categories", null, null), "$[*].name"))
                 .contains("Хотелки", "Накопление", "Кредит", "Цели");
+        String draft = ok(p, POST, "/api/v1/entry-drafts", """
+                {"source":"text","rows":[{"kind":"expense","categoryId":"%s","amount":"1.01"}]}
+                """.formatted(p.id("category")), key("draft"));
+        p.ids.put("draft", JsonPath.read(draft, "$.draftId"));
+        String receipt = ok(p, POST, "/api/v1/entry-drafts/" + p.id("draft") + "/commit", null, null);
+        p.ids.put("draftRef", JsonPath.read(receipt, "$.items[0].ref"));
         return p;
     }
 
@@ -279,13 +297,17 @@ class TwoPeopleIsolationIT {
                 "/api/v1/capital/items", item, item + "/revaluations", "/api/v1/capital/summary",
                 "/api/v1/capital/trajectory", "/api/v1/categories", "/api/v1/events?" + period,
                 "/api/v1/events?priority=LOW", "/api/v1/events/months?year=" + TODAY.getYear(), "/api/v1/funds", "/api/v1/funds/planner", "/api/v1/hello",
-                "/api/v1/me", "/api/v1/pocket", "/api/v1/settings/wishlist", "/api/v1/settings/pocket",
+                "/api/v1/me", "/api/v1/pocket", "/api/v1/settings/wishlist",
                 "/api/v1/settings/hints", "/api/v1/strategy/timeline", "/api/v1/version", "/api/v1/wishlist/simulation",
                 // Поиск по журналу без слов — все строки человека (срез 3 п. 9): чужие не находятся.
                 "/api/v1/events/search",
                 "/api/v1/events/indefinite-plan-rules",
+                // Брони, которыми гасить долг (V45): чужих в списке нет.
+                "/api/v1/capital/payment-options",
                 // Лист «Обновить остатки» (срез 4, п. 3): чужих карт в нём нет.
-                "/api/v1/balance-checkpoints/sheet",
+                "/api/v1/balance-checkpoints/sheet", "/api/v1/entry-drafts/context",
+                // Строка листа новой цели (срез 6, п. 1): по своим доходам.
+                "/api/v1/funds/contributions/preview?amount=64000&targetDate=" + TODAY.plusMonths(6),
                 "/api/v1/events/fact-preview?categoryId=" + p.id("category") + "&date=" + TODAY + "&type=EXPENSE&priority=MEDIUM")) {
             answers.put("GET " + uri, readOk(p, GET, uri, null));
         }
@@ -366,6 +388,13 @@ class TwoPeopleIsolationIT {
     private void attack(Person who, Person victim) throws Exception {
         String yesterday = TODAY.minusDays(1).toString();
         List<Hit> hits = List.of(
+                new Hit(GET, "/api/v1/entry-drafts/%s", "draft", null),
+                new Hit(GET, "/api/v1/entry-drafts/by-ref/%s", "draftRef", null),
+                new Hit(POST, "/api/v1/entry-drafts/%s/commit", "draft", null),
+                new Hit(POST, "/api/v1/entry-drafts/%s/decline", "draft", null),
+                new Hit(POST, "/api/v1/entry-drafts/%s/undo-preview", "draft", null),
+                new Hit(POST, "/api/v1/entry-drafts/%s/undo", "draft", """
+                        {"previewToken":"0000000000000000000000000000000000000000000000000000000000000000"}"""),
                 new Hit(GET, "/api/v1/accounts/%s", "account", null),
                 new Hit(PUT, "/api/v1/accounts/%s", "account", """
                         {"name":"Чужая","kind":"DEBIT"}"""),
@@ -377,6 +406,11 @@ class TwoPeopleIsolationIT {
                 new Hit(GET, "/api/v1/capital/items/%s/revaluations", "item", null, "200 []"),
                 new Hit(PUT, "/api/v1/capital/items/%s", "item", """
                         {"name":"Чужое"}"""),
+                // V45: «Чем гасишь» у чужого предмета и своему предмету — чужая бронь.
+                new Hit(PUT, "/api/v1/capital/items/%s/payment", "item", """
+                        {"ruleId":null,"rate":6}"""),
+                new Hit(PUT, "/api/v1/capital/items/" + who.id("item") + "/payment", "rule", """
+                        {"ruleId":"%s","rate":6}"""),
                 new Hit(POST, "/api/v1/capital/items/%s/revaluations", "item", """
                         {"value":1,"valuedAt":"%s"}""".formatted(yesterday)),
                 new Hit(PUT, "/api/v1/capital/revaluations/%s", "revaluation", """
@@ -396,16 +430,12 @@ class TwoPeopleIsolationIT {
                         {"plannedAmount":1}"""),
                 new Hit(PATCH, "/api/v1/events/%s/wishlist-status", "wish", """
                         {"status":"DISMISSED"}"""),
-                new Hit(POST, "/api/v1/wishlist/items/%s/convert", "wish", """
-                        {"sourceKind":"WISHLIST","target":"PLAN_EVENT"}"""),
                 new Hit(POST, "/api/v1/wishlist/items/%s/fix", "wish", """
                         {"sourceKind":"WISHLIST","amount":1}"""),
-                // У fix и convert вторая ветка — от копилки: другой репозиторий, свой удар.
+                // У fix вторая ветка — от копилки: другой репозиторий, свой удар.
                 new Hit(POST, "/api/v1/wishlist/items/%s/fix", "credit", """
                         {"sourceKind":"CREDIT","amount":1,"date":"%s","stretchMonths":0,"creditRate":12,"creditTermMonths":12}"""
                         .formatted(TODAY.plusMonths(6))),
-                new Hit(POST, "/api/v1/wishlist/items/%s/convert", "credit", """
-                        {"sourceKind":"CREDIT","target":"PLAN_EVENT"}"""),
                 new Hit(PUT, "/api/v1/funds/%s", "fund", """
                         {"name":"Чужая","targetAmount":1}"""),
                 new Hit(POST, "/api/v1/funds/%s/transfer", "fund", """
@@ -414,6 +444,10 @@ class TwoPeopleIsolationIT {
                         {"targetAmount":1}"""),
                 new Hit(PATCH, "/api/v1/funds/%s/wishlist-status", "credit", """
                         {"status":"DISMISSED"}"""),
+                // Срез 6, п. 2: взносы и строка листа чужой цели — как неизвестной.
+                new Hit(POST, "/api/v1/funds/%s/contributions", "fund", null),
+                new Hit(GET, "/api/v1/funds/contributions/preview?amount=1&targetDate=" + TODAY.plusMonths(6) + "&fundId=%s",
+                        "fund", null),
                 // Своя запись со ссылкой на чужую строку (ANO-147). Пять ссылок сервис ищет через findById — 404;
                 // targetFundId он не ищет, его держит составной ключ схемы — 409.
                 new Hit(POST, "/api/v1/events", "category", """

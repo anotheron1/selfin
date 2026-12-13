@@ -24,9 +24,9 @@ public interface RecurringRuleRepository extends JpaRepository<RecurringRule, UU
     @Query("""
             SELECT new ru.selfin.backend.dto.IndefinitePlanRuleDto(
                 r.id, r.category.id, r.eventType, r.plannedAmount, r.priority, r.description, r.frequency,
-                r.dayOfMonth, r.monthOfYear, r.startDate,
+                r.dayOfMonth, r.monthOfYear, r.dayOfWeek, r.startDate,
                 (SELECT max(e.date) FROM FinancialEvent e
-                 WHERE e.recurringRule.id = r.id AND e.deleted = false AND e.status = 'PLANNED')
+                 WHERE e.recurringRule.id = r.id AND e.deleted = false AND e.status IN ('PLANNED', 'EXECUTED'))
             )
             FROM RecurringRule r
             WHERE r.deleted = false AND r.endDate IS NULL AND r.eventType IN ('EXPENSE', 'INCOME')
@@ -41,4 +41,18 @@ public interface RecurringRuleRepository extends JpaRepository<RecurringRule, UU
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT r FROM RecurringRule r WHERE r.id = :id")
     Optional<RecurringRule> findForUpdate(@Param("id") UUID id);
+
+    /**
+     * Живые серии-брони расходов, не закончившиеся до {@code today}, — чем можно гасить долг (V45). Ожидание не годится:
+     * к нему встаёт любая трата его категории, и комиссия по карте ушла бы в тело долга (ревью субагентом).
+     */
+    @Query("""
+            SELECT r FROM RecurringRule r LEFT JOIN FETCH r.category
+            WHERE r.deleted = false
+              AND r.eventType = ru.selfin.backend.model.enums.EventType.EXPENSE
+              AND r.priority = ru.selfin.backend.model.enums.Priority.HIGH
+              AND (r.endDate IS NULL OR r.endDate >= :today)
+            ORDER BY r.plannedAmount DESC
+            """)
+    List<RecurringRule> findLiveExpenseRules(@Param("today") java.time.LocalDate today);
 }

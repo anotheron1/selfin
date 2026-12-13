@@ -62,9 +62,9 @@ class ConvertedPurchaseBookingIT {
         checkpoint(today.minusDays(10), 100_000);
         UUID wish = wishlist("Ноутбук IT", 30_000, today.plusDays(1));
         setWishlistStatus(wish, "FIXED");
-        UUID plan = convertToPlan(wish);
+        String plan = ConvertedState.toPlan(jdbc, wish, null);
         // Прошли два дня, покупка не записана.
-        jdbc.update("UPDATE financial_events SET date = ? WHERE id = ?::uuid", today.minusDays(2), plan.toString());
+        jdbc.update("UPDATE financial_events SET date = ? WHERE id = ?::uuid", today.minusDays(2), plan);
 
         JsonNode pocket = getJson("/api/v1/pocket");
 
@@ -72,7 +72,7 @@ class ConvertedPurchaseBookingIT {
                 .isEqualByComparingTo("70000");
         JsonNode held = null;
         for (JsonNode u : pocket.get("upcoming")) {
-            if (plan.toString().equals(u.get("id").asText())) held = u;
+            if (plan.equals(u.get("id").asText())) held = u;
         }
         assertThat(held).as("в «раньше по плану»").isNotNull();
         assertThat(held.get("overdue").asBoolean()).isTrue();
@@ -110,16 +110,5 @@ class ConvertedPurchaseBookingIT {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(Map.of("status", status))))
                 .andExpect(status().is2xxSuccessful());
-    }
-
-    /** Конверсия в плановое событие; возвращает id созданного плана. */
-    private UUID convertToPlan(UUID id) throws Exception {
-        String json = mockMvc.perform(post("/api/v1/wishlist/items/{id}/convert", id)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(Map.of(
-                                "sourceKind", "WISHLIST", "target", "PLAN_EVENT"))))
-                .andExpect(status().isOk())
-                .andReturn().getResponse().getContentAsString();
-        return UUID.fromString(objectMapper.readTree(json).get("convertedTo").get("id").asText());
     }
 }

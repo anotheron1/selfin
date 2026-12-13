@@ -80,6 +80,27 @@ describe('записи денег держат ключ попытки (ANO-192)
         expect(calls[2].key, 'после успеха — новый перевод').not.toBe(calls[1].key);
     });
 
+    it('перевод в копилку с комментарием: комментарий обрезается и участвует в ключе; пустой не шлётся', async () => {
+        const attempts = new AttemptKeys();
+        const bodies: unknown[] = [];
+        const keys: string[] = [];
+        let first = true;
+        vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+            bodies.push(JSON.parse(init.body as string));
+            keys.push((init.headers as Record<string, string>)['Idempotency-Key']);
+            if (first) { first = false; throw new TypeError('Failed to fetch'); }
+            return new Response(JSON.stringify({ id: 'fund-1' }), { status: 200 });
+        }));
+
+        await expect(transferToFund(attempts, 'f1', 500, true, undefined, '2026-11-12', '  с премии  ')).rejects.toThrow();
+        await transferToFund(attempts, 'f1', 500, true, undefined, '2026-11-12', 'с премии');
+        await transferToFund(attempts, 'f1', 500, true, undefined, '2026-11-12', '   ');
+
+        expect(keys[1]).toBe(keys[0]);
+        expect(bodies[1]).toEqual({ amount: 500, date: '2026-11-12', description: 'с премии', confirm: true });
+        expect(bodies[2]).toEqual({ amount: 500, date: '2026-11-12', confirm: true });
+    });
+
     it('перевод с подтверждением: подтверждение — та же попытка, повтор не переводит второй раз', async () => {
         const attempts = new AttemptKeys();
         // «Пополнить» при нехватке — два запроса: без подтверждения (сервер переспрашивает, 409,

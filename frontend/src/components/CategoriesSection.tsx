@@ -6,14 +6,17 @@ import { createCategory, cycleCategoryPriority, deleteCategory, updateCategory }
 import { ApiError } from '../api/client';
 import type { Category, CategoryType, ForecastReadiness } from '../types/api';
 import FormSheet from './FormSheet';
-import { CATEGORY_RULE, CATEGORY_SPLIT, CATEGORY_SPLIT_LEAD, CATEGORY_SPLIT_TAIL, CATEGORY_SPLIT_TITLE } from '../lib/categoryRule';
+import {
+    CATEGORY_CREDIT, CATEGORY_RULE, CATEGORY_SPLIT, CATEGORY_SPLIT_LEAD, CATEGORY_SPLIT_TAIL, CATEGORY_SPLIT_TITLE, CATEGORY_STARTER,
+    CATEGORY_STARTER_TITLE,
+} from '../lib/categoryRule';
 import { PRIORITY_DOT_CONFIG, priorityTitle } from '../lib/priority';
 import { DELETE_FAILED, WRITE_FAILED } from '../lib/writeFailure';
 
 /**
  * «Категории» в «Настройках» (срез 3, п. 15, ANO-180; доска S3-F5 без перетаскивания и черты «на виду»):
- * «Расходы | Доходы», список в порядке сервера (п. 14), кружок вида — сменить вид, галочка «прогноз», правка и
- * удаление. Над «Новая категория» — правило категории и лист «Как делить категории» (lib/categoryRule).
+ * «Расходы | Доходы», над списком — правило категории, лист «Как делить категории» (lib/categoryRule) и «Новая
+ * категория», ниже — список в порядке сервера (п. 14), кружок вида, галочка «прогноз», правка и удаление.
  */
 
 const MONTHS_GENITIVE = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня',
@@ -141,15 +144,17 @@ export function CategorySheet({ start, onClose, onSaved }: { start: Draft; onClo
     );
 }
 
-export default function CategoriesSection({ categories, readiness, onChanged, showToast }: {
+export default function CategoriesSection({ categories, readiness, onChanged, showToast, initialType = 'EXPENSE' }: {
     /** Порядок сервера (п. 14): частые первыми. */
     categories: Category[];
     /** ANO-80: когда прогноз станет доступен — чтобы «включил, а пусто» не читалось как поломка. */
     readiness: ForecastReadiness | null;
     onChanged: () => unknown;
     showToast: (text: string) => void;
+    /** Открытый список по умолчанию — расходы; параметр нужен для проверки обоих списков. */
+    initialType?: CategoryType;
 }) {
-    const [type, setType] = useState<CategoryType>('EXPENSE');
+    const [type, setType] = useState<CategoryType>(initialType);
     const [sheet, setSheet] = useState<Draft | null>(null);
     const [howTo, setHowTo] = useState(false);
     const [failed, setFailed] = useState<string | null>(null);
@@ -172,6 +177,18 @@ export default function CategoriesSection({ categories, readiness, onChanged, sh
             <h2 className="text-sf-button font-semibold">Категории</h2>
             <Choices name="categories-type" label="Расходы или доходы" options={TYPES} value={type}
                 onChange={v => setType(v as CategoryType)} />
+            <div className="flex flex-col gap-2 rounded-sf-plate bg-sf-plate px-3.5 py-3">
+                <p className="text-sf-note leading-snug">{CATEGORY_RULE}</p>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                    <button type="button" onClick={() => setHowTo(true)} className="text-sf-note font-semibold text-sf-accent">
+                        {CATEGORY_SPLIT_TITLE}
+                    </button>
+                    <Button size="s" className="h-10 px-4" onClick={() => setSheet({ id: null, name: '', type, priority: 'MEDIUM', forecast: false, primary: false })}>
+                        <Plus size={15} strokeWidth={2.4} />Новая категория
+                    </Button>
+                </div>
+            </div>
+            {failed && <p className="text-sf-label text-sf-error">{failed}</p>}
             {list.length === 0
                 ? <p className="py-2 text-sf-note text-sf-muted">Нет категорий</p>
                 : (
@@ -186,18 +203,6 @@ export default function CategoriesSection({ categories, readiness, onChanged, sh
                         ))}
                     </ul>
                 )}
-            {failed && <p className="text-sf-label text-sf-error">{failed}</p>}
-            <div className="mt-1 flex flex-col gap-2 rounded-sf-plate bg-sf-plate px-3.5 py-3">
-                <p className="text-sf-note leading-snug">{CATEGORY_RULE}</p>
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                    <button type="button" onClick={() => setHowTo(true)} className="text-sf-note font-semibold text-sf-accent">
-                        {CATEGORY_SPLIT_TITLE}
-                    </button>
-                    <Button size="s" className="h-10 px-4" onClick={() => setSheet({ id: null, name: '', type, priority: 'MEDIUM', forecast: false, primary: false })}>
-                        <Plus size={15} strokeWidth={2.4} />Новая категория
-                    </Button>
-                </div>
-            </div>
             {sheet && (
                 <CategorySheet start={sheet} onClose={() => setSheet(null)}
                     onSaved={created => { setSheet(null); onChanged(); showToast(created ? 'Категория добавлена' : 'Категория обновлена'); }} />
@@ -215,6 +220,19 @@ export default function CategoriesSection({ categories, readiness, onChanged, sh
                         ))}
                     </dl>
                     <p className="text-sf-note">{CATEGORY_SPLIT_TAIL}</p>
+                    <h3 className="mt-1 text-sf-body font-semibold">{CATEGORY_STARTER_TITLE}</h3>
+                    <table className="w-full border-collapse text-left">
+                        <thead className="sr-only"><tr><th>Категория</th><th>Что сюда</th></tr></thead>
+                        <tbody>
+                            {CATEGORY_STARTER.map(c => (
+                                <tr key={c.name} className="border-b border-sf-rule align-top">
+                                    <th scope="row" className="w-[42%] py-2 pr-3 text-sf-note font-semibold">{c.name}</th>
+                                    <td className="py-2 text-sf-note text-sf-muted">{c.what}</td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                    {CATEGORY_CREDIT.map(t => <p key={t} className="text-sf-note">{t}</p>)}
                 </FormSheet>
             )}
         </section>

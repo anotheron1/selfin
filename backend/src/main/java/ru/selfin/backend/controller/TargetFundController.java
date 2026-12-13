@@ -14,6 +14,8 @@ import ru.selfin.backend.dto.FundsOverviewDto;
 import ru.selfin.backend.dto.TargetFundCreateDto;
 import ru.selfin.backend.dto.TargetFundDto;
 import ru.selfin.backend.service.FundPlannerService;
+import ru.selfin.backend.service.GoalContributionService;
+import ru.selfin.backend.service.SandboxLayout;
 import ru.selfin.backend.service.TargetFundService;
 
 import java.math.BigDecimal;
@@ -34,6 +36,7 @@ public class TargetFundController {
 
     private final TargetFundService fundService;
     private final FundPlannerService fundPlannerService;
+    private final GoalContributionService contributions;
 
     @Operation(summary = "Обзор всех фондов", description = "Возвращает баланс кармашка и список всех активных целевых фондов с прогрессом")
     @GetMapping
@@ -63,6 +66,27 @@ public class TargetFundController {
         return fundService.update(id, dto);
     }
 
+    @Operation(summary = "Поставить взносы цели (срез 6, п. 2)",
+            description = "Плановый перевод в цель с повтором до срока по нынешнему остатку: сумма — остаток на число "
+                    + "взносов, день — день основного дохода. Стоявшие вперёд заменяются. Без срока или суммы — 400.")
+    @WritesData
+    @PostMapping("/{id}/contributions")
+    public SandboxLayout.GoalContributions scheduleContributions(@Parameter(description = "ID цели") @PathVariable UUID id) {
+        return contributions.schedule(fundService.goal(id));
+    }
+
+    @Operation(summary = "Строка взносов для листа цели (срез 6, п. 1)",
+            description = "«По N в месяц, D-го, K взносов до …» — те же числа, что запишут взносы. Новая цель — сумма, "
+                    + "срок и счёт, где будут лежать; существующая — fundId: накопленное и внесённые взносы — её.")
+    @GetMapping("/contributions/preview")
+    public SandboxLayout.GoalContributions previewContributions(
+            @RequestParam @NotNull BigDecimal amount,
+            @RequestParam @NotNull java.time.LocalDate targetDate,
+            @RequestParam(required = false) UUID accountId,
+            @RequestParam(required = false) UUID fundId) {
+        return contributions.preview(amount, targetDate, accountId, fundId != null ? fundService.goal(fundId) : null);
+    }
+
     @Operation(summary = "Удалить целевой фонд",
             description = "Soft delete. Если на копилке лежат деньги, обязателен параметр money: "
                     + "RETURN — вернуть их в свободные деньги, SPENT — признать потраченными "
@@ -87,7 +111,7 @@ public class TargetFundController {
             @Parameter(description = "UUID для идемпотентности", required = true) @RequestHeader("Idempotency-Key") UUID idempotencyKey,
             @Valid @RequestBody TransferRequest request) {
         return fundService.transferToPocket(id, idempotencyKey, request.amount(),
-                request.confirmed(), request.scope(), request.date());
+                request.confirmed(), request.scope(), request.date(), request.description());
     }
 
     @Operation(summary = "Записать параметры примерки копилки/кредита: цель, срок, ставку и срок кредита (ANO-162)",
@@ -124,12 +148,18 @@ public class TargetFundController {
      *        {@code null} трактуется как «не подтверждено» (спека §4.2).
      * @param scope   горизонт, выбранный на карточке кармашка (ANO-88): вопрос задаётся по тому
      *        же числу, что человек видит. {@code null} — «до дохода», как по умолчанию.
-     * @param date    день перевода (ANO-169): быстрый ввод записывает перевод, который человек
-     *        уже сделал, — возможно, вчера. {@code null} — сегодня, как у кнопки «Пополнить».
-     *        Будущий день — 400: перевода, которого ещё не было, нет и в копилке.
+     * @param date        день перевода (ANO-169): быстрый ввод записывает перевод, который человек
+     *                    уже сделал, — возможно, вчера. {@code null} — сегодня, как у кнопки «Пополнить».
+     *                    Будущий день — 400: перевода, которого ещё не было, нет и в копилке.
+     * @param description необязательный комментарий к переводу; пустой или {@code null} — прежняя
+     *                    заглушка {@code "В копилку: <имя копилки>"}
      */
     record TransferRequest(@NotNull BigDecimal amount, Boolean confirm, String scope,
-                           java.time.LocalDate date) {
+                           java.time.LocalDate date, String description) {
+
+        TransferRequest(BigDecimal amount, Boolean confirm, String scope, java.time.LocalDate date) {
+            this(amount, confirm, scope, date, null);
+        }
 
         boolean confirmed() {
             return Boolean.TRUE.equals(confirm);

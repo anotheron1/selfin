@@ -8,14 +8,6 @@ export function fmtYearMonthLabel(ym: string): string {
     return `${shortMonth} ${String(year).slice(2)}`;
 }
 
-/** Месячное имя + год для tooltip ("Сентябрь 2026") */
-export function fmtYearMonthFull(ym: string): string {
-    const [year, month] = ym.split('-');
-    const d = new Date(Number(year), Number(month) - 1, 1);
-    const fullMonth = d.toLocaleDateString('ru-RU', { month: 'long' });
-    return `${fullMonth.charAt(0).toUpperCase()}${fullMonth.slice(1)} ${year}`;
-}
-
 /** N месяцев между from и to (>=0). Для подписи "через N мес" в tooltip */
 export function monthsBetween(fromYm: string, toYm: string): number {
     const [fy, fm] = fromYm.split('-').map(Number);

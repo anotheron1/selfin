@@ -24,8 +24,8 @@ const CATS = [
     cat({ id: 'salary', name: 'Зарплата', type: 'INCOME', primaryIncome: true }),
 ];
 const text = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').replace(/ /g, ' ');
-const render = () => renderToStaticMarkup(
-    <CategoriesSection categories={CATS} readiness={{ readyFrom: '2026-12' } as never} onChanged={() => {}} showToast={() => {}} />);
+const render = (initialType?: Category['type']) => renderToStaticMarkup(
+    <CategoriesSection categories={CATS} readiness={{ readyFrom: '2026-12' } as never} onChanged={() => {}} showToast={() => {}} initialType={initialType} />);
 
 describe('«Категории» в «Настройках»', () => {
     it('расходы — в порядке сервера, доходов не видно; «Расходы | Доходы» сверху', () => {
@@ -50,10 +50,18 @@ describe('«Категории» в «Настройках»', () => {
         expect(html).not.toContain('Удалить «Хотелки»');
     });
 
-    it('правило над «Новая категория» и «Как делить категории»; перетаскивания и черты «на виду» нет', () => {
-        const t = text(render());
-        expect(t).toContain('Категория отвечает на один вопрос: на что ушли деньги. Новую заводи, только если из-за неё ты станешь тратить по-другому. Как делить категории Новая категория');
-        expect(t).not.toMatch(/Перетащ|на виду/);
+    it('правило, «Как делить категории» и «Новая категория» стоят перед списком — в обоих типах списка', () => {
+        const exp = text(render('EXPENSE'));
+        expect(exp).toContain('Категория отвечает на один вопрос: на что ушли деньги. Новую заводи, только если из-за неё ты станешь тратить по-другому. Как делить категории Новая категория');
+        expect(exp.indexOf('Как делить категории')).toBeLessThan(exp.indexOf('Кафе и доставка'));
+        expect(exp.indexOf('Новая категория')).toBeLessThan(exp.indexOf('Кафе и доставка'));
+        expect(exp).not.toMatch(/Перетащ|на виду/);
+
+        const inc = text(render('INCOME'));
+        expect(inc).toContain('Как делить категории Новая категория');
+        expect(inc.indexOf('Как делить категории')).toBeLessThan(inc.indexOf('Зарплата'));
+        expect(inc.indexOf('Новая категория')).toBeLessThan(inc.indexOf('Зарплата'));
+        expect(inc).not.toContain('Кафе и доставка');
     });
 
     it('удаление — с вопросом, как раньше; новая категория — того типа, что открыт; отказ — словами', () => {
@@ -64,9 +72,12 @@ describe('«Категории» в «Настройках»', () => {
         expect(src).toMatch(/forecastEnabled: d\.type === 'EXPENSE' \? d\.forecast : false,\s*primaryIncome: d\.type === 'INCOME' \? d\.primary : false/);
     });
 
-    it('нет категорий этого типа — «Нет категорий»', () => {
+    it('нет категорий этого типа — «Нет категорий» после блока справки и «Новая категория»', () => {
         const html = renderToStaticMarkup(<CategoriesSection categories={[CATS[4]]} readiness={null} onChanged={() => {}} showToast={() => {}} />);
-        expect(text(html)).toContain('Нет категорий');
+        const t = text(html);
+        expect(t).toContain('Нет категорий');
+        expect(t.indexOf('Как делить категории')).toBeLessThan(t.indexOf('Нет категорий'));
+        expect(t.indexOf('Новая категория')).toBeLessThan(t.indexOf('Нет категорий'));
     });
 
     it('строка дохода: «основной доход», без галочки «прогноз»', () => {

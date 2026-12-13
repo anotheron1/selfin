@@ -21,6 +21,10 @@ export function stepMonth(year: number, month: number, step: -1 | 1): { year: nu
     return m < 0 ? { year: year - 1, month: 11 } : m > 11 ? { year: year + 1, month: 0 } : { year, month: m };
 }
 
+/** Стрелка строки: соседний месяц, а у «Года» на «По месяцам» — тот же месяц соседнего года (срез 5, п. 15). */
+export const stepArrow = (year: number, month: number, step: -1 | 1, byYear: boolean): { year: number; month: number } =>
+    byYear ? { year: year + step, month } : stepMonth(year, month, step);
+
 /** Выбранный месяц отмечается только в сетке своего года. */
 export const selectedIn = (gridYear: number, year: number, month: number): number | null =>
     gridYear === year ? month : null;
@@ -62,12 +66,16 @@ export function MonthGrid({ year, selected, dots, onYear, onPick }: {
     );
 }
 
-export default function MonthPicker({ year, month, onChange, loadMonths }: {
+export default function MonthPicker({ year, month, onChange, loadMonths, title, byYear = false }: {
     year: number;
     month: number;
     onChange: (year: number, month: number) => void;
     /** Месяцы года со строками — GET /events/months. */
     loadMonths: (year: number) => Promise<number[]>;
+    /** Надпись вместо «Ноябрь 2026» — окно «По месяцам»: «май – октябрь 2026», «2026». */
+    title?: string;
+    /** Стрелки — на год («Год» на «По месяцам»). */
+    byYear?: boolean;
 }) {
     const [open, setOpen] = useState(false);
     const [gridYear, setGridYear] = useState(year);
@@ -88,17 +96,17 @@ export default function MonthPicker({ year, month, onChange, loadMonths }: {
         return () => document.removeEventListener('keydown', esc);
     }, [open]);
 
-    const step = (s: -1 | 1) => { const n = stepMonth(year, month, s); onChange(n.year, n.month); };
+    const step = (s: -1 | 1) => { const n = stepArrow(year, month, s, byYear); onChange(n.year, n.month); };
     const Chevron = open ? ChevronUp : ChevronDown;
     return (
         <div className="relative flex items-center gap-1">
-            <button type="button" aria-label="Предыдущий месяц" className={arrow} onClick={() => step(-1)}><ChevronLeft /></button>
+            <button type="button" aria-label={byYear ? 'На год раньше' : 'Предыдущий месяц'} className={arrow} onClick={() => step(-1)}><ChevronLeft /></button>
             <button type="button" aria-expanded={open} aria-haspopup="dialog"
                 onClick={() => { setGridYear(year); setOpen((o) => !o); }}
                 className={cn(chipVariants({ size: 'm' }), 'font-semibold [&_svg]:size-4', open && 'shadow-[inset_0_0_0_1.5px_var(--sf-accent)]')}>
-                {monthTitle(year, month)}<Chevron />
+                {title ?? monthTitle(year, month)}<Chevron />
             </button>
-            <button type="button" aria-label="Следующий месяц" className={arrow} onClick={() => step(1)}><ChevronRight /></button>
+            <button type="button" aria-label={byYear ? 'На год позже' : 'Следующий месяц'} className={arrow} onClick={() => step(1)}><ChevronRight /></button>
             {open && <>
                 {/* Нажатие мимо сетки закрывает её; на телефоне страница под ней притушена (S3-M1). */}
                 <div aria-hidden="true" className="fixed inset-0 z-40 bg-[color-mix(in_srgb,var(--sf-ink)_12%,transparent)] lg:bg-transparent" onClick={() => setOpen(false)} />

@@ -88,7 +88,7 @@ describe('transferFreeLine — строка диалога теми же сло�
     });
 });
 
-describe('диалог «Пополнить фонд» (ANO-88)', () => {
+describe('лист «Отложить» (ANO-88; срез 6, Ц16)', () => {
     // Сторож по исходнику: компонентных тестов нет, а вернуть число нулевого дня — правка
     // в одну строку, и три числа на экране «Цели» снова разойдутся.
     const src = readFileSync(new URL('../pages/Funds.tsx', import.meta.url), 'utf8');
@@ -99,9 +99,9 @@ describe('диалог «Пополнить фонд» (ANO-88)', () => {
         expect(src).not.toContain('доступно {');
     });
 
-    it('спрашивает с датой и шлёт горизонт карточки', () => {
+    it('спрашивает с датой; горизонт — как в шапке: выбора срока на «Целях» больше нет (срез 6)', () => {
         expect(src).toContain('confirmQuestion(err, pocket)');
-        expect(src).toContain('transferToFund(attempts, fund.id, num, undefined, scope)');
-        expect(src).toContain('transferToFund(attempts, fund.id, num, true, scope)');
+        expect(src).toContain('transferToFund(attempts, fund.id, num);');
+        expect(src).toContain('transferToFund(attempts, fund.id, num, true);');
     });
 });

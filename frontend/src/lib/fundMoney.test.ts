@@ -30,7 +30,7 @@ function handlerBody(path: string, name: string): string {
 
 describe('вопрос «что с деньгами» (ANO-198)', () => {
     it('два ответа: вернуть в свободные — RETURN, потрачены на цель — SPENT', () => {
-        expect(FUND_MONEY_QUESTION).toBe('В копилке лежат деньги. Что с ними?');
+        expect(FUND_MONEY_QUESTION).toBe('На цели лежат деньги. Что с ними?');
         expect(FUND_MONEY_ANSWERS.map(a => [a.money, a.label])).toEqual([
             ['RETURN', 'Вернуть в свободные'],
             ['SPENT', 'Потрачены на цель'],
@@ -69,11 +69,12 @@ describe('«Цели» спрашивают, что с деньгами (ANO-198
         expect(body, 'иной отказ — строкой листа, а не молча').toMatch(/if \(failure\) \{\s*setDeleteError\(failure\);\s*return;\s*\}/);
     });
 
-    it('после листа правки карточка свободных денег перечитывается — «вырастут» видно сразу', () => {
+    it('после листа правки «Свободно» перечитывается — «вырастут» видно сразу', () => {
         // Найдено на стенде 29.09: «Вернуть в свободные» прошло, а карточка наверху «Целей» осталась
         // на «не хватит 193 412 ₽» — лист перечитывал только копилки. Так же после «Пополнить».
-        expect(read(PAGE)).toMatch(
-            /<EditFundModal[\s\S]*?onSuccess=\{\(\) => \{ setEditFund\(null\); load\(\); setPocketBump\(b => b \+ 1\); \}\}/);
+        // Срез 6: карточки «Свободно» на «Целях» нет — load() перечитывает и /pocket страницы (строка «Отложить»).
+        expect(read(PAGE)).toMatch(/<EditFundModal[\s\S]*?onSuccess=\{\(\) => \{ setEdit\(null\); load\(\); \}\}/);
+        expect(read(PAGE)).toMatch(/const load = useCallback\(\(\) => \{\s*setLoadFailed\(false\);\s*fetchPocket\(\)\.then\(setPocket\)/);
     });
 
     it('лист показывает вопрос и отказ; кнопка удаления не передаёт событие клика как ответ', () => {
@@ -85,20 +86,20 @@ describe('«Цели» спрашивают, что с деньгами (ANO-198
     });
 });
 
-describe('«Что с капиталом» спрашивает, что с деньгами (ANO-198, сторож по исходнику)', () => {
-    const BLOCK = '../components/sandbox/CapitalWhatIf.tsx';
+describe('«Примерить покупку» спрашивает, что с деньгами (ANO-198, сторож по исходнику)', () => {
+    const BLOCK = '../pages/Wishlist.tsx';
     const DIALOG = '../components/wishlist/DeleteWishlistDialog.tsx';
 
     it('ответ уходит каждой удаляемой копилке; 409 копилки без ответа — вопрос', () => {
-        const body = handlerBody(BLOCK, 'handleDeleteConfirm');
+        const body = handlerBody(BLOCK, 'confirmRemove');
         expect(body).toMatch(/\(alsoArtifact: boolean, money\?: FundMoney\)/);
         expect(body).toMatch(/deleteFund\(id, money\)/);
-        expect(body).toMatch(/if \(!money && asksWhereMoney\(failure\)\) \{\s*setDeleteAsksMoney\(true\);\s*return;\s*\}/);
+        expect(body).toMatch(/if \(!money && asksWhereMoney\(failure\)\) \{ setRemoveAsksMoney\(true\); return; \}/);
     });
 
     it('вопрос сбрасывается при каждом открытии и доходит до диалога', () => {
-        expect(handlerBody(BLOCK, 'openDelete')).toMatch(/setDeleteAsksMoney\(false\)/);
-        expect(read(BLOCK)).toMatch(/asksMoney=\{deleteAsksMoney\}/);
+        expect(handlerBody(BLOCK, 'openRemove')).toMatch(/setRemoveAsksMoney\(false\)/);
+        expect(read(BLOCK)).toMatch(/asksMoney=\{removeAsksMoney\}/);
     });
 
     it('диалог показывает вопрос и повторяет удаление с ответом и той же галочкой', () => {

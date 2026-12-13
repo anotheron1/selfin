@@ -281,6 +281,7 @@ export function CardBody({ account: a, history, funds, categories, today, onReco
                 </ul>
             )}
             {view === 'credit' && open !== 'edit' && <p className="px-1 text-sf-label text-sf-muted">{WORDS.floorNote}</p>}
+            {view === 'credit' && open !== 'edit' && <p className="px-1 text-sf-label text-sf-muted">{WORDS.creditRule}</p>}
 
             {view === 'main' ? <p className="px-1 text-sf-label text-sf-muted">{WORDS.mainNoDelete}</p>
                 : open === 'delete' ? (

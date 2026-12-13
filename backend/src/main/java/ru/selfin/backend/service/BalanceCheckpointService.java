@@ -117,21 +117,30 @@ public class BalanceCheckpointService {
     private BalanceSheetDto.Result write(BalanceSheetDto.Batch dto) {
         LocalDate today = LocalDate.now(clock);
         BigDecimal freeBefore = free(today);
+        List<BalanceSheetDto.Change> cards = append(dto, today).stream().map(Written::change).toList();
+        return new BalanceSheetDto.Result(freeBefore, free(today), cards);
+    }
+
+    @Transactional
+    public List<Written> append(BalanceSheetDto.Batch dto, LocalDate today) {
         java.util.Set<UUID> seen = new java.util.HashSet<>();
-        List<BalanceSheetDto.Change> cards = new java.util.ArrayList<>();
+        List<Written> cards = new java.util.ArrayList<>();
         for (BalanceSheetDto.Entry e : dto.entries()) {
             if (!seen.add(e.accountId())) throw badRequest("A card appears twice in the batch");
             if (e.amount() == null) continue; // пустое поле — карта не обновляется
             Account account = resolveAccount(e.accountId());
             if (!account.isTrackBalance()) throw badRequest("This card has no balance to update");
             BigDecimal records = byRecords(account, today, balances.anchorAt(account, today).orElse(null));
-            repository.save(BalanceCheckpoint.builder().date(today).amount(e.amount()).account(account).build());
-            cards.add(new BalanceSheetDto.Change(account.getId(),
-                    records != null ? e.amount().subtract(records) : null));
+            BalanceCheckpoint checkpoint = repository.save(
+                    BalanceCheckpoint.builder().date(today).amount(e.amount()).account(account).build());
+            cards.add(new Written(checkpoint.getId(), new BalanceSheetDto.Change(account.getId(),
+                    records != null ? e.amount().subtract(records) : null)));
         }
         repository.flush();
-        return new BalanceSheetDto.Result(freeBefore, free(today), cards);
+        return cards;
     }
+
+    public record Written(UUID id, BalanceSheetDto.Change change) {}
 
     private BigDecimal free(LocalDate today) {
         return pocketService.getPocket(null, today).pocket();

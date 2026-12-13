@@ -1,12 +1,12 @@
 import { get, post, postRead, put, patch, del } from './client';
 import type { AttemptKeys } from '../lib/attemptKey';
+import type { GoalContributions } from '../lib/fundPlan';
 import type {
     EventWishlistParams,
     EventType,
     FactPreview,
     SearchResult,
     Priority,
-    FundWishlistParams,
     Account,
     AccountCreateDto,
     AccountUpdateDto,
@@ -22,6 +22,7 @@ import type {
     CapitalItemCreateDto,
     CapitalItemKind,
     CapitalItemUpdateDto,
+    DebtPaymentOption,
     CapitalRevaluation,
     CapitalRevaluationCreateDto,
     CapitalRevaluationUpdateDto,
@@ -47,7 +48,6 @@ import type {
     WishlistCreateDto,
     WishlistSimulationDto,
     WishlistThresholds,
-    PocketSettings,
     HintsSettings,
     WishlistKind,
     WishlistStatus,
@@ -138,6 +138,8 @@ export const updateEvent = (id: string, dto: FinancialEventCreateDto, scope: Sco
  */
 export const patchEventFact = (id: string, body: {
     factAmount?: number; description?: string; rawInput?: string; date?: string; categoryId?: string; priority?: Priority;
+    /** «В кредит» (срез 4, п. 1): только у расхода без плана; правка отметки — запись встаёт к ожиданию заново. */
+    onCredit?: boolean;
 }) => patch<FinancialEvent>(`/events/${id}/fact`, body);
 
 /** Циклически меняет приоритет события (HIGH → MEDIUM → LOW → HIGH). */
@@ -201,13 +203,6 @@ export const fetchPocket = (scope?: string) =>
 export const postPocketSandbox = (body: SandboxRequest) =>
     postRead<SandboxResponse>('/pocket/sandbox', body);
 
-/** НЗ кармашка (ANO-92): сумма, которую кармашек не тратит. */
-export const fetchPocketSettings = () => get<PocketSettings>('/settings/pocket');
-
-/** Сохранить НЗ; 0 — НЗ нет (пустого значения сервер не принимает). */
-export const updatePocketSettings = (body: PocketSettings) =>
-    put<PocketSettings>('/settings/pocket', body);
-
 /** Подсказки первого дня (срез 2, п. 12): на сервере — телефон и компьютер видят одно. */
 export const fetchHintsSettings = () => get<HintsSettings>('/settings/hints');
 
@@ -219,12 +214,26 @@ export const updateHintsSettings = (body: HintsSettings) => put<HintsSettings>('
 export const fetchFunds = () => get<FundsOverview>('/funds');
 
 /** Создаёт новый целевой фонд (копилку). */
-export const createFund = (body: { name: string; targetAmount?: number; priority?: number; targetDate?: string; purchaseType?: PurchaseType; creditRate?: number; creditTermMonths?: number; accountId?: string | null }) =>
+export const createFund = (body: { name: string; targetAmount?: number; priority?: number; targetDate?: string; purchaseType?: PurchaseType; creditRate?: number; creditTermMonths?: number; accountId?: string | null; contributions?: boolean }) =>
     post<TargetFund>('/funds', body);
 
 /** Обновляет целевой фонд (название, целевую сумму, срок достижения). */
-export const updateFund = (id: string, body: { name: string; targetAmount?: number; priority?: number; targetDate?: string; purchaseType?: PurchaseType; creditRate?: number; creditTermMonths?: number; accountId?: string | null }) =>
+export const updateFund = (id: string, body: { name: string; targetAmount?: number; priority?: number; targetDate?: string; purchaseType?: PurchaseType; creditRate?: number; creditTermMonths?: number; accountId?: string | null; contributions?: boolean | null }) =>
     put<TargetFund>(`/funds/${id}`, body);
+
+/**
+ * Строка взносов листа цели (срез 6, п. 1): те же числа, что запишут взносы. Новая цель — сумма, срок и счёт;
+ * существующая — fundId: накопленное и внесённые взносы — её.
+ */
+export const previewContributions = (q: { amount: number; targetDate: string; accountId?: string | null; fundId?: string }) => {
+    const p = new URLSearchParams({ amount: String(q.amount), targetDate: q.targetDate });
+    if (q.accountId) p.set('accountId', q.accountId);
+    if (q.fundId) p.set('fundId', q.fundId);
+    return get<GoalContributions>(`/funds/contributions/preview?${p}`);
+};
+
+/** «Поставить взносы» у цели без них (срез 6, п. 2): по нынешнему остатку и сроку. Без срока — 400. */
+export const scheduleContributions = (id: string) => post<GoalContributions>(`/funds/${id}/contributions`, {});
 
 /** Загружает данные планировщика копилок: доходы и расходы по месяцам. */
 export const fetchPlannerData = (): Promise<FundPlannerData> =>
@@ -253,11 +262,13 @@ export const deleteFund = (id: string, money?: FundMoney) =>
  * @param date  день перевода, YYYY-MM-DD (ANO-169): быстрый ввод записывает перевод, который
  *              уже сделан; не задан — сегодня, как у кнопки «Пополнить»
  */
-export const transferToFund = (attempts: AttemptKeys, fundId: string, amount: number, confirm?: boolean, scope?: string, date?: string) => {
+export const transferToFund = (attempts: AttemptKeys, fundId: string, amount: number, confirm?: boolean, scope?: string, date?: string, description?: string) => {
+    const trimmed = description?.trim() || undefined;
     const transfer = {
         amount,
         ...(scope === undefined ? {} : { scope }),
         ...(date === undefined ? {} : { date }),
+        ...(trimmed === undefined ? {} : { description: trimmed }),
     };
     // Подтверждение — разрешение, а не другая запись: ключ попытки берётся без него. Иначе
     // повтор после потерянного ответа на подтверждённый перевод начинался бы запросом без
@@ -326,6 +337,13 @@ export const createCapitalItem = (dto: CapitalItemCreateDto) =>
 export const updateCapitalItem = (id: string, dto: CapitalItemUpdateDto) =>
     put<CapitalItem>(`/capital/items/${id}`, dto);
 
+/** Чем гасится долг: бронь и ставка ставятся целиком, null снимает (V45). */
+export const setDebtPayment = (id: string, dto: { ruleId: string | null; rate: number | null }) =>
+    put<CapitalItem>(`/capital/items/${id}/payment`, dto);
+
+export const fetchDebtPaymentOptions = () =>
+    get<DebtPaymentOption[]>('/capital/payment-options');
+
 export const deleteCapitalItem = (id: string) =>
     del(`/capital/items/${id}`);
 
@@ -374,16 +392,6 @@ export const recomputeWishlistItem = (body: {
     kind: WishlistKind; amount: number; targetDate: string; rate?: number; termMonths?: number;
 }) => post<RecomputeResponse>('/wishlist/simulation/recompute', body);
 
-export const convertWishlistItem = (itemId: string, body: {
-    sourceKind: WishlistKind; target: 'PLAN_EVENT' | 'FUND' | 'FUND_WITH_CREDIT';
-    /** ANO-104: только для FUND_WITH_CREDIT — у остальных целей сервер отвечает 400. */
-    createRecurringPayments?: boolean;
-    /** ANO-16 §8: дата цели создаваемой копилки (фиксация растянутой примерки). */
-    fundTargetDate?: string;
-    /** ANO-138: срок создаваемого плана; без него бэкенд отвечает 400, а не молчит. */
-    planDate?: string;
-}) => post<ConvertResponse>(`/wishlist/items/${itemId}/convert`, body);
-
 /**
  * ANO-34 §1: «Зафиксировать» из окна примерки — переносит подкрученные параметры
  * в реальный план и ставит FIXED одной транзакцией.
@@ -399,6 +407,8 @@ export const fixSandboxItem = (itemId: string, body: {
     stretchMonths?: number;
     creditRate?: number | null;
     creditTermMonths?: number | null;
+    /** Способ «Решить» (срез 6, п. 4): разом — трата на дату, копить — цель с взносами, частями — график бронью. */
+    method: 'ONCE' | 'SAVE' | 'PARTS';
 }) => post<ConvertResponse>(`/wishlist/items/${itemId}/fix`, body);
 
 /**
@@ -420,9 +430,6 @@ export const setFundWishlistStatus = (id: string, status: WishlistStatus, delete
  */
 export const setEventWishlistParams = (id: string, body: EventWishlistParams) =>
     patch<void>(`/events/${id}/wishlist-params`, body);
-
-export const setFundWishlistParams = (id: string, body: FundWishlistParams) =>
-    patch<void>(`/funds/${id}/wishlist-params`, body);
 
 export const updateWishlistSettings = (body: WishlistThresholds) =>
     put<WishlistThresholds>('/settings/wishlist', body);

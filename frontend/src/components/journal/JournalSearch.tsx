@@ -7,7 +7,7 @@ import { CHANGED } from '../../api/client';
 import type { Category, Priority, SearchResult } from '../../types/api';
 import type { FinancialEvent } from '../../types/api';
 import {
-    foundByMonth, foundHeader, PERIODS, searchKey, searchReady, type Period, type SearchCriteria,
+    foundByMonth, foundHeader, PERIODS, periodWords, searchKey, searchReady, type Period, type SearchCriteria,
 } from '../../lib/journalSearch';
 import { PRIORITY_DOT_CONFIG, PRIORITY_ORDER } from '../../lib/priority';
 import { iconOf } from './JournalList';
@@ -115,9 +115,11 @@ export function SearchChips({ criteria: c, categories, onChange }: {
     );
     return (
         <div className="-mx-4 flex gap-1.5 overflow-x-auto px-4 [scrollbar-width:none] lg:mx-0 lg:px-0">
-            <SelectChip name="Период" label={PERIODS[c.period].label} on={c.period !== 'all'} value={c.period}
+            <SelectChip name="Период" label={periodWords(c.period).label} on={c.period !== 'all'} value={c.period}
                 onChange={v => onChange({ ...c, period: v as Period })}>
-                {(Object.keys(PERIODS) as Period[]).map(p => <option key={p} value={p}>{PERIODS[p].label}</option>)}
+                {(Object.keys(PERIODS) as (keyof typeof PERIODS)[]).map(p => <option key={p} value={p}>{PERIODS[p].label}</option>)}
+                {/* Месяц из «Итогов месяца» (срез 5, п. 14) — свой пункт, пока выбран. */}
+                {!(c.period in PERIODS) && <option value={c.period}>{periodWords(c.period).label}</option>}
             </SelectChip>
             <SelectChip name="Категория" label={category?.name ?? 'Категория'} on={category != null} value={c.categoryId ?? ''}
                 onChange={v => onChange({ ...c, categoryId: v || null })}>
@@ -180,7 +182,8 @@ export function SearchResults({ criteria, result, fresh, failed, onRetry, onRow 
                                         <KindMark kind={KIND[r.event.priority]} fact={fact} icon={<Icon strokeWidth={1.7} />} />
                                         <span className="min-w-0 flex-1">
                                             <span className="block truncate text-sf-body">{r.name}</span>
-                                            <span className="block truncate text-sf-label text-sf-muted">{r.sub}</span>
+                                            {/* «… · бронь · оплачено 23 600» на 390 в строку не встаёт — переносится (решение 73, п. 12). */}
+                                            <span className="line-clamp-2 text-sf-label text-sf-muted">{r.sub}</span>
                                         </span>
                                         <span className={cn('shrink-0 text-sf-body tabular-nums', fact && 'font-medium')}>{r.amount}</span>
                                     </button>

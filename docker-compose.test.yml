@@ -27,14 +27,18 @@
 #
 # !override обязателен: без него compose СКЛЕИВАЕТ списки портов с базовым файлом,
 # и контейнер пытается занять и 8080, и 8081 одновременно.
+#
+# restart: unless-stopped — стенд сам поднимается после перезапуска Docker: на нём живые данные владельца.
 services:
   db:
     container_name: selfin-test-db
+    restart: unless-stopped
     ports: !override
       - "5433:5432"
 
   backend:
     container_name: selfin-test-backend
+    restart: unless-stopped
     ports: !override
       - "8081:8080"
     # Вход (ANO-195): браузер видит Keycloak по адресу на машине — от него и издатель токенов,
@@ -47,6 +51,7 @@ services:
 
   frontend:
     container_name: selfin-test-frontend
+    restart: unless-stopped
     ports: !override
       - "5174:80"
 
@@ -55,6 +60,7 @@ services:
   keycloak-db:
     image: postgres:15-alpine
     container_name: selfin-test-keycloak-db
+    restart: unless-stopped
     environment:
       POSTGRES_DB: keycloak
       POSTGRES_USER: keycloak
@@ -65,6 +71,7 @@ services:
   keycloak:
     image: quay.io/keycloak/keycloak:26.8.0
     container_name: selfin-test-keycloak
+    restart: unless-stopped
     command: start-dev --import-realm
     environment:
       KC_DB: postgres

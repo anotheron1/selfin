@@ -31,7 +31,7 @@ export function WatchdogPlate({ view, onShowSecond }: {
 }
 
 /**
- * «Можно сдвинуть на после …» (Zh2-G7b): ожидания и хотелки до узкого дня, крупные первыми, у каждой — «Сдвинуть»
+ * «Можно сдвинуть на после …» (Zh2-G7b): ожидания и хотелки до узкого дня, крупные первыми, брони последними, у каждой — «Сдвинуть»
  * на следующий день после конца срока (`moveLater`). Внизу — обновить остаток. Экран перечитывается сам: удачная
  * запись шлёт `selfin:changed`.
  */
@@ -47,7 +47,7 @@ export function MovePlate({ gap, horizonEnd, onReanchor }: { gap: GapMode; horiz
     return (
         <Plate className="flex flex-col pb-1.5 pt-3" data-plate="move">
             <span className="text-sf-body font-semibold">Можно сдвинуть на после {fmtDayShort(horizonEnd)}</span>
-            <span className="pb-2 text-sf-label text-sf-muted">Брони не двигаются — их дата известна заранее.</span>
+            <span className="pb-2 text-sf-label text-sf-muted">Брони — последними: их дата обычно известна заранее.</span>
             {gap.movable.map(r => {
                 const id = r.item.id!;
                 return (

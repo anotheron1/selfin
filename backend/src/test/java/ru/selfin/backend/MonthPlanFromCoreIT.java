@@ -19,12 +19,15 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.YearMonth;
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -81,7 +84,7 @@ class MonthPlanFromCoreIT {
         String fixed = wishlist("Зафиксирована", 7_000);
         setStatus(fixed, "FIXED");
         String twin = wishlist("Сконвертирована", 20_000);
-        String artifact = convertToPlan(twin);
+        String artifact = ConvertedState.toPlan(jdbc, twin, null);
         return new Seeded(regular, open, dismissed, fixed, twin, artifact);
     }
 
@@ -182,6 +185,51 @@ class MonthPlanFromCoreIT {
         assertThat(planFact.get("totalFactExpense").decimalValue()).isEqualByComparingTo("0");
     }
 
+    @Test
+    @DisplayName("первый месяц (срез 5, п. 4): удалённая строка и хотелка вне плана не считаются, хотелка со старым "
+            + "фактом и зафиксированная — считаются; по месяцам — с первого месяца")
+    void firstMonth_liveRowsOfMonthPlan() throws Exception {
+        cleanDb();
+        assertThat(json("/api/v1/analytics/report").hasNonNull("firstRowDate")).as("строк нет").isFalse();
+        LocalDate later = today.plusMonths(2).withDayOfMonth(5);
+        plan(later, "EXPENSE", 1_000);
+        String deleted = plan(today, "EXPENSE", 2_000);
+        mockMvc.perform(delete("/api/v1/events/{id}", deleted)).andExpect(status().is2xxSuccessful());
+        String wish = wishlist("Обсуждается", 50_000, day);
+        String toFund = wishlist("В копилку", 40_000, day);
+        ConvertedState.toFund(jdbc, toFund);
+        // План из конверсии — позже хотелки: её деньги несёт он, своей датой (ревью PR 1 без контекста).
+        String toPlan = wishlist("В план", 30_000, day);
+        ConvertedState.toPlan(jdbc, toPlan, later);
+
+        assertThat(firstRowDate()).as("удалённая, обсуждаемая и сконвертированные — не строки месяца")
+                .isEqualTo(later);
+        assertThat(monthsOfWindow()).containsExactly(YearMonth.from(later).toString());
+
+        // Старый путь: факт записан прямо в строку хотелки — это деньги, которые были (ANO-106).
+        jdbc.update("UPDATE financial_events SET fact_amount = 500 WHERE id = ?::uuid", wish);
+
+        assertThat(firstRowDate()).isEqualTo(day);
+        assertThat(monthsOfWindow()).containsExactly(month.toString(), YearMonth.from(later).toString());
+
+        setStatus(wishlist("Зафиксирована", 7_000, today.plusDays(1)), "FIXED");
+
+        assertThat(firstRowDate()).as("зафиксированная — строка плана").isEqualTo(today.plusDays(1));
+    }
+
+    private LocalDate firstRowDate() throws Exception {
+        return LocalDate.parse(json("/api/v1/analytics/report").get("firstRowDate").asText());
+    }
+
+    /** Месяцы окна «с текущего по месяц {@code later}» — до первой строки их нет. */
+    private List<String> monthsOfWindow() throws Exception {
+        JsonNode months = json("/api/v1/analytics/multi-month?startDate=" + today.withDayOfMonth(1)
+                + "&endDate=" + today.plusMonths(2).withDayOfMonth(28)).get("months");
+        List<String> result = new ArrayList<>();
+        months.forEach(m -> result.add(m.asText()));
+        return result;
+    }
+
     // ── API, как им пользуется фронт ────────────────────────────────────────
 
     private JsonNode json(String url) throws Exception {
@@ -242,10 +290,14 @@ class MonthPlanFromCoreIT {
     }
 
     private String wishlist(String description, long amount) throws Exception {
+        return wishlist(description, amount, day);
+    }
+
+    private String wishlist(String description, long amount, LocalDate date) throws Exception {
         String json = mockMvc.perform(post("/api/v1/events/wishlist")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(Map.of(
-                                "description", description, "plannedAmount", amount, "date", day.toString()))))
+                                "description", description, "plannedAmount", amount, "date", date.toString()))))
                 .andExpect(status().isCreated())
                 .andReturn().getResponse().getContentAsString();
         return objectMapper.readTree(json).get("id").asText();
@@ -256,16 +308,6 @@ class MonthPlanFromCoreIT {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(Map.of("status", status))))
                 .andExpect(status().is2xxSuccessful());
-    }
-
-    /** Конверсия хотелки в план; возвращает id плана. */
-    private String convertToPlan(String id) throws Exception {
-        String json = mockMvc.perform(post("/api/v1/wishlist/items/{id}/convert", id)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(Map.of("sourceKind", "WISHLIST", "target", "PLAN_EVENT"))))
-                .andExpect(status().isOk())
-                .andReturn().getResponse().getContentAsString();
-        return objectMapper.readTree(json).get("convertedTo").get("id").asText();
     }
 
     private String fund(String name) {

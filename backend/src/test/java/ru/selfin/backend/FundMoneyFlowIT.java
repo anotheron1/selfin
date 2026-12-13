@@ -454,8 +454,8 @@ class FundMoneyFlowIT {
         assertThat(jdbc.queryForObject(
                 "SELECT description FROM financial_events WHERE target_fund_id = ?::uuid",
                 String.class, fundId))
-                .as("перевод откладывал деньги — тратит запись выше, «Отпуск» дважды журнал не покажет")
-                .isEqualTo("В копилку: Отпуск");
+                .as("имя копилки приходит отдельным полем, технический текст в комментарий не записываем")
+                .isNull();
 
         JsonNode after = pocket();
         assertThat(after.get("currentBalance").decimalValue())
@@ -600,8 +600,8 @@ class FundMoneyFlowIT {
                 String.class, fundId);
 
         assertThat(description)
-                .as("переписывать прошлое без нужды нельзя: деньги вернулись, перевод состоялся")
-                .isEqualTo("В копилку: Отпуск");
+                .as("возврат денег не создаёт технический комментарий к переводу")
+                .isNull();
     }
 
     // ── закон сохранения ─────────────────────────────────────────────────────

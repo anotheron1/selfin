@@ -13,7 +13,7 @@ import { noExpectationsNote } from './noExpectationsNote';
  * Тексты — абзацы справки «Как считаются свободные деньги», вставшие на место (спека среза 2, «Справка → подача»).
  */
 
-export type HintId = 'number' | 'slope' | 'plus' | 'journal-circle' | 'journal-paid' | 'journal-plus';
+export type HintId = 'number' | 'slope' | 'plus' | 'journal-circle' | 'journal-paid' | 'journal-plus' | 'totals' | 'totals-row' | 'goals' | 'tryon';
 
 /** Сверху вниз по экрану: «Скрыть все подсказки» стоит у первой видимой. */
 const ORDER: HintId[] = ['number', 'slope', 'plus'];
@@ -38,7 +38,7 @@ export function numberHint(p: PocketResponse): string {
  * число. У склона — только на пейзаже. Плашка «Обычных трат в плане нет» от настроек не зависит (ANO-252): это ответ
  * о числе, а не помощь. Настройки не пришли — подсказок нет.
  */
-export function firstDay(p: PocketResponse, s: HintsSettings | null, view: 'land' | 'cells'): { hints: HintId[]; noUsual: boolean } {
+export function firstDay(p: PocketResponse, s: HintsSettings | null, view: 'land' | 'cells' | 'months'): { hints: HintId[]; noUsual: boolean } {
     const offered = ORDER.filter(id => id === 'number' ? pocketState(p) === 'ok' : id === 'slope' ? view === 'land' : true);
     return {
         hints: s == null || s.off ? [] : offered.filter(id => !s.closed.includes(id)),
@@ -75,7 +75,45 @@ export function firstJournal(
         .filter(id => !s.closed.includes(id));
 }
 
-export const closeHint = (s: HintsSettings, id: HintId): HintsSettings =>
+// ── Первые итоги месяца (срез 5, п. 9; ANO-269; доска S5-W3) ─────────────────────────────────────────
+
+export const TOTALS_HINT = 'Числа — как было на самом деле. Рядом — сколько стояло в плане.';
+export const TOTALS_ROW_HINT = 'Нажми на категорию — что в ней и по дням.';
+
+/**
+ * Пузыри «Итогов месяца»: у итога и у первой строки — когда в месяце есть записи и подсказки не выключены. Ключ `hints`
+ * и выключатель — те же, что у «Сегодня» и «Журнала»: «Скрыть все» здесь прячет и там.
+ */
+export function firstTotals(recorded: boolean, s: HintsSettings | null): HintId[] {
+    if (s == null || s.off || !recorded) return [];
+    return (['totals', 'totals-row'] as HintId[]).filter(id => !s.closed.includes(id));
+}
+
+// ── Первые «Цели» (срез 6, п. 9; ANO-269; доска S6-G3) ─────────────────────────────────────────────────
+
+export const GOALS_HINT = 'Часть можно откладывать на цель — selfin сам поставит взносы в план, в день зарплаты.';
+
+/**
+ * Подсказка «После плана до … остаётся …» на «Целях» — только пока целей нет (спека среза 6, «Решения, которых нет на
+ * досках»). Ключ `hints` и выключатель — те же, что у «Сегодня»: «Не сейчас» закрывает её одну, «Скрыть все» — все.
+ */
+export function firstGoals(noGoals: boolean, s: HintsSettings | null): boolean {
+    return noGoals && s != null && !s.off && !s.closed.includes('goals');
+}
+
+// ── Первая «Примерить покупку» (срез 6, п. 17; ANO-269; доска S6-PE) ──────────────────────────────────
+
+export const TRYON_HINT = {
+    title: 'Примерь покупку, пока не купил',
+    text: 'Впиши сумму и когда — увидишь, что станет со «Свободно». Ничего не сохраняется, пока не нажмёшь «В план».',
+};
+
+/** Подсказка первого раза на «Примерить покупку»: пока её не закрыли. Ключ `hints` и выключатель — те же, что у «Сегодня». */
+export function firstTryOn(s: HintsSettings | null): boolean {
+    return s != null && !s.off && !s.closed.includes('tryon');
+}
+
+export const closeHint =(s: HintsSettings, id: HintId): HintsSettings =>
     s.closed.includes(id) ? s : { ...s, closed: [...s.closed, id] };
 
 export const hideAllHints = (s: HintsSettings): HintsSettings => ({ ...s, off: true });

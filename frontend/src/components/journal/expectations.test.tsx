@@ -145,6 +145,43 @@ describe('несколько строк в неделе — каждую мож�
         expect(html).not.toContain('aria-pressed');
     });
 
+    it('два названия в одной категории: видны в чипах строк, подзаголовке, свёрнутой неделе и подсказке «куда пойдёт запись»', () => {
+        const named = expectationGroups([
+            ev({ id: 'd', date: '2026-11-16', categoryId: 'med', categoryName: 'Здоровье', plannedAmount: 15000, description: 'Стоматолог', linkedFactsCount: 1, linkedFactsAmount: 5000 }),
+            ev({ id: 'a', date: '2026-11-18', categoryId: 'med', categoryName: 'Здоровье', plannedAmount: 3000, description: 'Аптека' }),
+            ev({ id: 'o', date: '2026-11-25', categoryId: 'med', categoryName: 'Здоровье', plannedAmount: 4000, description: 'Окулист' }),
+        ], 2026, 10, TODAY);
+        const sheetHtml = renderToStaticMarkup(<ExpectationSheet group={named[0]} month="2026-11" onClose={() => {}} onEdit={() => {}} onRecord={() => {}} />);
+        const t = text(sheetHtml);
+        expect(t).toContain('Стоматолог, Аптека, Окулист');
+        expect(t).toContain('Стоматолог · пн 16 · 15 000 ₽');
+        expect(t).toContain('Аптека · ср 18 · 3 000 ₽');
+        expect(t).toContain('Запись пойдёт к «Стоматолог» · пн 16 · записано 5 000 ₽');
+        expect(t).toContain('Окулист');
+        expect(sheetHtml).not.toMatch(VERDICT);
+
+        const blockSecond = renderToStaticMarkup(
+            <WeekBlock title="Здоровье · 16–22 нояб." week={named[0].weeks[0]} income={false} line={1} onLine={() => {}} groupTitle="Здоровье" month="2026-11" />);
+        expect(text(blockSecond)).toContain('Запись пойдёт к «Аптека» · ср 18');
+        expect(blockSecond).not.toMatch(VERDICT);
+    });
+
+    it('граница месяца в декабре (390 и 1440): план 30.11 с фактом 02.12 показан в листе и сетке', () => {
+        const plan30 = ev({ id: 'p30', date: '2026-11-30', plannedAmount: 8000, linkedFactsCount: 1, linkedFactsAmount: 1200 });
+        const dec7 = ev({ id: 'd7', date: '2026-12-07', plannedAmount: 8000 });
+        const decFact = ev({ id: 'f02', eventKind: 'FACT', date: '2026-12-02', parentEventId: 'p30', plannedAmount: null, factAmount: 1200, description: 'Пятёрочка' });
+        const decGroups = expectationGroups([dec7, decFact], 2026, 11, '2026-12-02', [], [plan30]);
+        const sheetHtml = text(renderToStaticMarkup(<ExpectationSheet group={decGroups[0]} month="2026-12" onClose={() => {}} onEdit={() => {}} onRecord={() => {}} />));
+        expect(sheetHtml).toContain('Эта неделя, 30 нояб. – 6 дек.');
+        expect(sheetHtml).toContain('с 30 нояб.');
+        expect(sheetHtml).toContain('Пятёрочка · сегодня 1 200 ₽');
+        const decGrid = weekGrid(decGroups, 2026, 11, '2026-12-02');
+        const gridHtml = text(renderToStaticMarkup(<WeekGrid grid={decGrid} selected={decGrid.selected} month="2026-12" onSelect={() => {}} onRecord={() => {}} onEdit={() => {}} />));
+        expect(gridHtml).toContain('эта 30–6');
+        expect(gridHtml).toContain('Продукты · 30 нояб. – 6 дек.');
+        expect(gridHtml).toContain('1 200');
+    });
+
     it('«Изменить ожидание» и «Записать» берут выбранную строку', () => {
         const src = (f: string) => readFileSync(resolve(__dirname, f), 'utf8');
         for (const f of ['./ExpectationSheet.tsx', './WeekGrid.tsx']) {
@@ -157,15 +194,24 @@ describe('несколько строк в неделе — каждую мож�
 describe('журнал: старые карточки ожиданий ушли, их место заняли кружки и сетка', () => {
     const page = readFileSync(resolve(__dirname, '../../pages/Budget.tsx'), 'utf8');
 
-    it('«Записать» идёт через recordTo: перевод в копилку — лист записи к строке (ревью Codex на #233)', () => {
+    it('«Записать» идёт через recordTo: явная строка или копилка/архив — PlanFactSheet с UndoToast, кружок — форма «+» со сменой ключа', () => {
         expect(page).toMatch(/const record = \(g: ExpectationGroup, line\?: FinancialEvent\) => \{\s*const to = recordTo\(g, line, viaForm \?\? undefined\);/);
         // Форма «+» пишет ожиданием только живые категории не «брони» (ревью Codex на #233, круги 3 и 4).
         expect(page).toMatch(/fetchCategories\(\)\.then\(c => \{[^}]*setViaForm\(new Set\(c\.filter\(x => x\.priority !== 'HIGH'\)\.map\(x => x\.id\)\)\)/);
-        expect(page).toMatch(/'planId' in to \? setFactSheet\(\{ planId: to\.planId \}\) : setAdding\(to\.preset\)/);
+        expect(page).toMatch(/'planId' in to \? openFactSheet\(\{ planId: to\.planId, fromExpectation: true \}\) : openAdding\(to\.preset\)/);
         expect(page).not.toMatch(/setAdding\(g\.preset\)|setAdding\(sheetGroup\.preset\)/);
         // Лист и сетка отдают выбранную строку.
         expect(page).toMatch(/onRecord=\{line => \{ setSheetKey\(null\); record\(sheetGroup, line\); \}\}/);
         expect(page).toMatch(/<WeekGrid[^/]*onRecord=\{record\}/);
+    });
+
+    it('повторный ввод из ожиданий во время UndoToast (дефект 3): формы и всплывашка с монотонным key и безопасным закрытием', () => {
+        expect(page).toContain('<QuickAddModal key={adding.id} preset={adding.preset}');
+        expect(page).toContain('onClose={() => setAdding(cur => (cur?.id === adding.id ? null : cur))}');
+        expect(page).toContain('<UndoToast key={written.id} text={written.text}');
+        expect(page).toContain('onDone={() => setWritten(cur => (cur?.id === written.id ? null : cur))}');
+        expect(page).toContain('<PlanFactSheet key={factSheet.id} plan={plan}');
+        expect(page).toContain('if (w && factSheet.fromExpectation) showWritten(w);');
     });
 
     it('страница рисует кружки, лист и сетку, а не ExpectationCards', () => {
@@ -175,8 +221,8 @@ describe('журнал: старые карточки ожиданий ушли,
         expect(page).toMatch(/<WeekGrid/);
     });
 
-    it('записи шести дней после месяца дочитываются и идут в ожидания (ревью Codex на #233)', () => {
-        expect(page).toMatch(/const tail = afterMonth\(year, month\);[\s\S]*fetchEvents\(tail\.start, tail\.end\)/);
-        expect(page).toMatch(/expectationGroups\(events, year, month, today, after\)/);
+    it('записи шести дней после месяца и планы шести дней до месяца дочитываются и идут в ожидания', () => {
+        expect(page).toMatch(/const tail = afterMonth\(year, month\);[\s\S]*const prev = beforeMonth\(year, month\);[\s\S]*fetchEvents\(tail\.start, tail\.end\)[\s\S]*fetchEvents\(prev\.start, prev\.end\)/);
+        expect(page).toMatch(/expectationGroups\(events, year, month, today, after, before\)/);
     });
 });

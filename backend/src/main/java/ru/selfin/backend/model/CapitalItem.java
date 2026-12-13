@@ -5,6 +5,7 @@ import lombok.*;
 import org.hibernate.annotations.TenantId;
 import ru.selfin.backend.model.enums.CapitalItemKind;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.UUID;
 
@@ -43,6 +44,17 @@ public class CapitalItem {
 
     @Column(columnDefinition = "TEXT")
     private String description;
+
+    /**
+     * Годовая ставка долга, % (V45). С {@link #paymentRuleId} долг тает на тело платежей ({@code DebtPaydown});
+     * без неё — стоит до переоценки. У имущества — null.
+     */
+    @Column(precision = 5, scale = 2)
+    private BigDecimal rate;
+
+    /** Бронь с повтором, которая гасит этот долг (V45). Привязывает человек; null — не привязан. */
+    @Column(name = "payment_rule_id")
+    private UUID paymentRuleId;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     @Builder.Default

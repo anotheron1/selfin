@@ -3,9 +3,11 @@ package ru.selfin.mcp;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.Month;
 import java.time.YearMonth;
+import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -25,13 +27,14 @@ import static ru.selfin.mcp.SelfinClient.PlanEvent;
 import static ru.selfin.mcp.SelfinClient.PlanInput;
 import static ru.selfin.mcp.SelfinClient.Recurring;
 
+import static ru.selfin.mcp.McpText.*;
+import ru.selfin.mcp.SelfinMcp.Decision;
+
 final class PlanTools {
 
     private static final Set<String> TYPES = Set.of("EXPENSE", "INCOME");
     // Last date in the API's YYYY-MM-DD format.
     private static final LocalDate LAST_JOURNAL_DATE = LocalDate.of(9999, 12, 31);
-    static final Map<String, String> CHARACTERS = Map.of(
-            "HIGH", "бронь", "MEDIUM", "ожидание", "LOW", "хотелка");
 
     private final SelfinClient selfin;
     private final Map<UUID, PlanSource> sources;
@@ -59,17 +62,17 @@ final class PlanTools {
         String name = nameOf(query.name());
         String type = query.type();
         if (type != null && !TYPES.contains(type)) {
-            throw new IllegalArgumentException("Выбери расход или доход.");
+            throw new IllegalArgumentException(PLAN_DIRECTION);
         }
         if (query.month() == null) {
-            throw new IllegalArgumentException("Укажи месяц плана.");
+            throw new IllegalArgumentException(PLAN_MONTH);
         }
 
         LocalDate today = selfin.today();
         var categories = selfin.categories().stream()
                 .filter(PlanTools::planCategory)
                 .filter(c -> type == null || type.equals(c.type()))
-                .map(c -> Map.of("id", c.id(), "name", c.name(), "type", c.type(), "character", c.priority()))
+                .map(PlanTools::categoryView)
                 .toList();
         var existing = selfin.events(query.month().atDay(1), query.month().atEndOfMonth()).stream()
                 .filter(e -> currentPlan(e, type) && hasName(e, name))
@@ -89,21 +92,36 @@ final class PlanTools {
             end = today;
         }
         LocalDate start = YearMonth.from(end).minusMonths(2).atDay(1);
-        var priorPlans = selfin.events(start, end).stream()
+        var history = selfin.events(start, end);
+        var priorPlans = history.stream()
                 .filter(e -> currentPlan(e, type) && e.plannedAmount() != null && hasName(e, name))
                 .toList();
-        var facts = selfin.facts(start, end, name, null);
-        var priorFacts = facts.rows().stream()
+        var priorFacts = history.reversed().stream()
                 .filter(e -> "FACT".equals(e.eventKind()) && e.factAmount() != null
                         && TYPES.contains(e.type()) && (type == null || type.equals(e.type())))
+                .filter(e -> hasName(e, name))
                 .toList();
         priorPlans.forEach(event -> sources.putIfAbsent(event.id(), new PlanSource(event, false)));
         priorFacts.forEach(event -> sources.put(event.id(), new PlanSource(event, true)));
         context.put("history", Map.of("from", start, "to", end,
                 "plans", priorPlans.stream().map(PlanTools::eventView).toList(),
                 "facts", priorFacts.stream().map(PlanTools::eventView).toList(),
-                "factsTruncated", facts.total() > facts.rows().size()));
+                "factsTruncated", false));
         return context;
+    }
+
+    private static Map<String, Object> categoryView(Category category) {
+        var view = new LinkedHashMap<>(Map.<String, Object>of(
+                "id", category.id(), "name", category.name(), "type", category.type()));
+        addCharacter(view, category.priority());
+        return view;
+    }
+
+    static void addCharacter(Map<String, Object> view, String priority) {
+        String label = priority == null ? null : CHARACTERS.get(priority);
+        if (label != null) {
+            view.put("character", label);
+        }
     }
 
     Map<String, Object> monthContext(MonthPlanContext.Query query) throws IOException, InterruptedException {
@@ -113,7 +131,7 @@ final class PlanTools {
 
     Map<String, Object> prepare(List<RowInput> inputs) throws IOException, InterruptedException {
         if (inputs == null || inputs.isEmpty()) {
-            throw new IllegalArgumentException("Добавь хотя бы одну строку плана.");
+            throw new IllegalArgumentException(PLAN_ROWS);
         }
         LocalDate today = selfin.today();
         var categories = categoriesById();
@@ -123,23 +141,23 @@ final class PlanTools {
         List<Map<String, Object>> conflicts = new ArrayList<>();
         for (RowInput input : inputs) {
             if (input == null) {
-                throw new IllegalArgumentException("В списке есть пустая строка.");
+                throw new IllegalArgumentException(EMPTY_ROW);
             }
             var category = categories.get(input.categoryId());
             var plan = planOf(input, category, today);
             boolean separatePayment = Boolean.TRUE.equals(input.separatePayment());
             if (!separatePayment && rows.stream().anyMatch(row -> row.plan.equals(plan))) {
-                throw new IllegalArgumentException("Две строки совпадают. Уточни, это отдельные платежи или одна запись.");
+                throw new IllegalArgumentException(DUPLICATE_ROWS);
             }
             PlanSource source = input.sourceId() == null ? null : sources.get(input.sourceId());
             if (input.sourceId() != null && (source == null || !plan.type().equals(source.event().type())
                     || !plan.categoryId().equals(source.event().categoryId())
                     || !source.event().date().isBefore(plan.date()))) {
-                throw new IllegalArgumentException("Подтверждение источника требует подходящей записи из истории.");
+                throw new IllegalArgumentException(SOURCE_MISMATCH);
             }
 
             var matches = new Matches(matches(plan, periodEvents(periods, plan)), projectedMatches(plan, rules));
-            String display = lineOf(plan, category, source);
+            String display = lineOf(plan, category, source, today);
             if (!separatePayment) {
                 var sameRequest = rows.stream()
                         .filter(row -> !row.separatePayment && overlapping(row.plan, plan))
@@ -170,7 +188,7 @@ final class PlanTools {
     Map<String, Object> save(UUID draftId, Confirmation confirmation) throws IOException, InterruptedException {
         var draft = draftId == null ? null : drafts.get(draftId);
         if (draft == null) {
-            throw new IllegalArgumentException("Список недоступен. Сначала подготовь его и сверь журнал.");
+            throw new IllegalArgumentException(PLAN_DRAFT_UNAVAILABLE);
         }
 
         synchronized (draft) {
@@ -178,11 +196,16 @@ final class PlanTools {
                 return Map.of("status", draft.closed);
             }
             if (!draft.approved) {
-                if (!confirmation.confirm(draft.lines())) {
-                    draft.closed = "declined";
-                    return Map.of("status", draft.closed);
+                switch (confirmation.confirm(draft.lines())) {
+                    case DECLINE -> {
+                        draft.closed = "declined";
+                        return Map.of("status", draft.closed);
+                    }
+                    case CANCEL -> {
+                        return Map.of("status", "cancelled", "message", CONFIRM_CANCELLED);
+                    }
+                    case ACCEPT -> draft.approved = true;
                 }
-                draft.approved = true;
             }
             synchronized (writes) {
                 boolean firstSave = !draft.started;
@@ -190,9 +213,8 @@ final class PlanTools {
                     if (!stillCurrent(draft.rows)) {
                         draft.closed = "stale";
                         return Map.of("status", draft.closed,
-                                "message", "Данные Selfin изменились. Подготовь список заново для подтверждения.");
+                                "message", PLAN_STALE);
                     }
-                    draft.started = true;
                 }
                 LocalDate retryDate = !firstSave && draft.rows.stream().anyMatch(Row::pending) ? selfin.today() : null;
                 Map<UUID, Category> retryCategories = null;
@@ -201,13 +223,15 @@ final class PlanTools {
                     if (Thread.currentThread().isInterrupted()) {
                         break;
                     }
+                    if (!row.pending()) {
+                        continue;
+                    }
                     if (row.outcome.equals("unknown")) {
                         if (retryDate != null && row.plan.date().isBefore(retryDate)) {
-                            row.message = "Дата плана уже прошла. Проверь исход в журнале Selfin.";
-                        } else {
-                            saveRow(row);
+                            row.message = PLAN_DATE_PASSED;
+                            continue;
                         }
-                    } else if (row.outcome.equals("not_sent")) {
+                    } else {
                         if (!firstSave) {
                             if (retryCategories == null) {
                                 retryCategories = categoriesById();
@@ -215,17 +239,23 @@ final class PlanTools {
                             switch (checkUnsentRow(row, draft.rows, retryDate, retryCategories, retryPeriods)) {
                                 case CURRENT -> {}
                                 case WAITING -> {
-                                    row.message = "Проверь исход предыдущей записи и повтори сохранение того же списка.";
+                                    row.message = PLAN_PREVIOUS_UNKNOWN;
                                     continue;
                                 }
                                 case STALE -> {
                                     row.outcome = "stale";
-                                    row.message = "Данные Selfin изменились. Подготовь эту строку для нового подтверждения.";
+                                    row.message = PLAN_ROW_STALE;
                                     continue;
                                 }
                             }
                         }
+                    }
+                    try {
                         saveRow(row);
+                        draft.started = true;
+                    } catch (SelfinClient.LoginException error) {
+                        row.message = WRITE_LOGIN_REQUIRED;
+                        break;
                     }
                 }
             }
@@ -282,7 +312,7 @@ final class PlanTools {
     private static boolean matchesRule(PlanInput plan, IndefinitePlanRule rule) {
         var repeat = plan.recurring();
         return repeat != null && repeat.endDate() == null && repeat.frequency().equals(rule.frequency())
-                && repeat.dayOfMonth() == rule.dayOfMonth() && rule.monthOfYear() == null
+                && Objects.equals(repeat.dayOfMonth(), rule.dayOfMonth()) && rule.monthOfYear() == null
                 && repeat.startDate().equals(rule.startDate()) && plan.type().equals(rule.type())
                 && plan.categoryId().equals(rule.categoryId()) && plan.priority().equals(rule.priority())
                 && plan.description().equals(rule.description()) && plan.plannedAmount().compareTo(rule.plannedAmount()) == 0;
@@ -300,7 +330,7 @@ final class PlanTools {
                 && event.date().equals(occurrence(plan, YearMonth.from(event.date()), scheduleEnd(plan)));
     }
 
-    private void saveRow(Row row) {
+    private void saveRow(Row row) throws SelfinClient.LoginException {
         try {
             PlanEvent saved = selfin.createPlan(row.key, row.plan);
             if (saved != null && saved.id() != null && row.plan.date().equals(saved.date())
@@ -311,30 +341,25 @@ final class PlanTools {
                 return;
             }
             row.outcome = "unknown";
-            row.message = "Selfin вернул ответ с другими реквизитами. Проверь исход той же попытки.";
+            row.message = PLAN_RECEIPT_MISMATCH;
+        } catch (SelfinClient.LoginException error) {
+            throw error;
         } catch (SelfinClient.ApiException error) {
-            switch (error.status()) {
-                case 400, 401, 403, 404, 422 -> {
-                    // A request denied on replay does not resolve a previously lost response.
-                    if (!row.outcome.equals("unknown")) {
-                        row.outcome = "rejected";
-                    }
-                    row.message = error.accessDenied()
-                            ? "Selfin не предоставил доступ. Проверь вход тестового пользователя."
-                            : "Selfin отклонил запрос записи (HTTP " + error.status() + ").";
-                }
-                default -> {
-                    row.outcome = "unknown";
-                    row.message = "Исход записи пока неясен (HTTP " + error.status() + ").";
-                }
+            // A rejection on replay does not resolve a previously lost response.
+            if (error.rejectedWrite() && !row.outcome.equals("unknown")) {
+                row.outcome = "rejected";
+                row.message = error.accessDenied() ? ACCESS_DENIED : WRITE_REJECTED;
+            } else {
+                row.outcome = "unknown";
+                row.message = WRITE_UNKNOWN;
             }
         } catch (IOException error) {
             row.outcome = "unknown";
-            row.message = "Ответ Selfin потерялся. Проверь исход той же попытки.";
+            row.message = WRITE_RESPONSE_LOST;
         } catch (InterruptedException error) {
             Thread.currentThread().interrupt();
             row.outcome = "unknown";
-            row.message = "Запрос прервался. Проверь исход той же попытки.";
+            row.message = WRITE_INTERRUPTED;
         }
     }
 
@@ -362,15 +387,15 @@ final class PlanTools {
     private static PlanInput planOf(RowInput input, Category category, LocalDate today) {
         String name = nameOf(input.name());
         if (input.date() == null || input.date().isBefore(today)) {
-            throw new IllegalArgumentException("Для плана укажи дату на сегодня или позже.");
+            throw new IllegalArgumentException(PLAN_FUTURE);
         }
         if (category == null || input.type() == null || !input.type().equals(category.type())) {
-            throw new IllegalArgumentException("Выбери действующую категорию нужного направления.");
+            throw new IllegalArgumentException(PLAN_CATEGORY_DIRECTION);
         }
         BigDecimal amount = amountOf(input.amount());
         String character = input.character() == null ? category.priority() : input.character();
         if (character == null || !CHARACTERS.containsKey(character)) {
-            throw new IllegalArgumentException("Выбери характер: бронь, ожидание или хотелка.");
+            throw new IllegalArgumentException(CHARACTER_REQUIRED);
         }
         return new PlanInput(input.date(), category.id(), category.type(),
                 amount, character, name,
@@ -383,16 +408,16 @@ final class PlanTools {
         }
         Integer day = monthly.dayOfMonth();
         if (day == null || day < 1 || day > 31) {
-            throw new IllegalArgumentException("Укажи день ежемесячного повтора от 1 до 31.");
+            throw new IllegalArgumentException(REPEAT_DAY);
         }
         if (!fallsOn(firstDate, day)) {
-            throw new IllegalArgumentException("Дата первого платежа не соответствует дню ежемесячного повтора.");
+            throw new IllegalArgumentException(REPEAT_FIRST_DAY);
         }
         var recurring = new Recurring("MONTHLY", day, firstDate, monthly.endDate());
         if (firstDate.isAfter(lastMaterializedDate(recurring, today))) {
             throw new IllegalArgumentException(monthly.endDate() == null
-                    ? "Для бессрочной серии выбери первый платёж в ближайшие 36 месяцев по календарю Selfin."
-                    : "Конец серии должен быть не раньше первого платежа.");
+                    ? REPEAT_START
+                    : REPEAT_END);
         }
         return recurring;
     }
@@ -471,7 +496,7 @@ final class PlanTools {
     static BigDecimal amountOf(BigDecimal amount) {
         if (amount == null || amount.signum() <= 0 || amount.compareTo(new BigDecimal("100000000000000000")) >= 0
                 || amount.stripTrailingZeros().scale() > 2) {
-            throw new IllegalArgumentException("Сумма должна быть положительной и с точностью до копеек.");
+            throw new IllegalArgumentException(PLAN_AMOUNT);
         }
         return amount.setScale(2, RoundingMode.UNNECESSARY);
     }
@@ -481,7 +506,7 @@ final class PlanTools {
                 Character.isISOControl(c) || Character.getType(c) == Character.FORMAT
                         || Character.getType(c) == Character.LINE_SEPARATOR
                         || Character.getType(c) == Character.PARAGRAPH_SEPARATOR)) {
-            throw new IllegalArgumentException("Укажи название платежа одной строкой, до 255 символов.");
+            throw new IllegalArgumentException(PLAN_INVALID_NAME);
         }
         return value.strip();
     }
@@ -541,6 +566,27 @@ final class PlanTools {
         LocalDate end = scheduleEnd(plan);
         YearMonth month = YearMonth.from(plan.date().isAfter(start) ? plan.date() : start);
         YearMonth last = YearMonth.from(end);
+        if ("WEEKLY".equals(rule.frequency())) {
+            DayOfWeek dow = rule.dayOfWeek() != null
+                    ? DayOfWeek.of(rule.dayOfWeek())
+                    : rule.startDate().getDayOfWeek();
+            for (; !month.isAfter(last); month = month.plusMonths(1)) {
+                LocalDate proposed = occurrence(plan, month, end);
+                if (proposed == null) {
+                    continue;
+                }
+                if (sameDescription) {
+                    LocalDate firstInMonth = month.atDay(1).isBefore(start) ? start : month.atDay(1);
+                    LocalDate hit = firstInMonth.with(TemporalAdjusters.nextOrSame(dow));
+                    if (YearMonth.from(hit).equals(month) && !hit.isAfter(end)) {
+                        return hit;
+                    }
+                } else if (proposed.getDayOfWeek() == dow && !proposed.isBefore(start)) {
+                    return proposed;
+                }
+            }
+            return null;
+        }
         int step = 1;
         int shortestMonth = 28;
         if ("YEARLY".equals(rule.frequency())) {
@@ -622,6 +668,9 @@ final class PlanTools {
             view.put("recurringFrequency", event.recurringFrequency());
             view.put("recurringDayOfMonth", event.recurringDayOfMonth());
             view.put("recurringMonthOfYear", event.recurringMonthOfYear());
+            if (event.recurringDayOfWeek() != null) {
+                view.put("recurringDayOfWeek", event.recurringDayOfWeek());
+            }
             view.put("recurringStartDate", event.recurringStartDate());
             view.put("recurringEndDate", event.recurringEndDate());
         }
@@ -632,14 +681,15 @@ final class PlanTools {
         return view;
     }
 
-    private static String lineOf(PlanInput plan, Category category, PlanSource source) {
+    private static String lineOf(PlanInput plan, Category category, PlanSource source, LocalDate today) {
         Recurring recurring = plan.recurring();
-        String schedule = recurring == null ? "₽ · " + plan.date()
-                : "₽ за платёж · каждый месяц, %d-е число · первый платёж %s · %s".formatted(
-                        recurring.dayOfMonth(), plan.date(), recurring.endDate() == null
-                                ? "без конца" : "до " + recurring.endDate() + " включительно");
-        String line = "%s · %s · %s %s · %s · %s".formatted(
-                plan.description(), "EXPENSE".equals(plan.type()) ? "расход" : "доход",
+        String date = formDate(plan.date(), today);
+        String schedule = recurring == null ? PLAN_SINGLE_DATE.formatted(date)
+                : PLAN_MONTHLY_LINE.formatted(
+                        recurring.dayOfMonth(), date, recurring.endDate() == null
+                                ? PLAN_WITHOUT_END : PLAN_UNTIL.formatted(formDate(recurring.endDate(), today)));
+        String line = PLAN_LINE.formatted(
+                plan.description(), "EXPENSE".equals(plan.type()) ? EXPENSE_WORD : INCOME_WORD,
                 plan.plannedAmount().toPlainString(), schedule,
                 oneLine(category.name()), CHARACTERS.get(plan.priority()));
         if (source == null) {
@@ -647,9 +697,9 @@ final class PlanTools {
         }
         var event = source.event();
         String name = displayName(event);
-        return line + " (источник при подготовке: %s «%s», %s ₽, %s)".formatted(
-                source.fact() ? "факт" : "план", oneLine(name),
-                (source.fact() ? event.factAmount() : event.plannedAmount()).toPlainString(), event.date());
+        return line + PLAN_SOURCE_LINE.formatted(
+                source.fact() ? PLAN_SOURCE_FACT : PLAN_SOURCE_PLAN, oneLine(name),
+                (source.fact() ? event.factAmount() : event.plannedAmount()).toPlainString(), formDate(event.date(), today));
     }
 
     static String oneLine(String text) {
@@ -683,7 +733,7 @@ final class PlanTools {
 
     @FunctionalInterface
     interface Confirmation {
-        boolean confirm(List<String> lines);
+        Decision confirm(List<String> lines);
     }
 
     private static final class Draft {
@@ -737,7 +787,7 @@ final class PlanTools {
             } else if (message != null) {
                 receipt.put("message", message);
             } else if (outcome.equals("not_sent")) {
-                receipt.put("message", "Запрос этой строки не отправлен. Повтори сохранение того же списка.");
+                receipt.put("message", PLAN_NOT_SENT);
             }
             return receipt;
         }
