@@ -152,6 +152,8 @@ export function freeEffect(p: {
     repeat?: boolean;
     /** Копилка, на которую движок сам держит взносы: перевод их уменьшит, и «Свободно» изменится не на сумму. */
     fundReserved?: boolean;
+    /** Строка — бронь, к которой человек отнёс запись (П3): прошедшая держится до сверки, как просрочка у движка. */
+    booking?: boolean;
 }): FreeEffect | null {
     const a = p.amount;
     if (a == null || a <= 0) return null;
@@ -172,13 +174,17 @@ export function freeEffect(p: {
     const sign = p.type === 'INCOME' ? 1 : -1;
     if (p.type === 'INCOME' && p.line) return null;
     const before = p.checkpointDate != null && p.date < p.checkpointDate;
-    const held = p.line != null && p.line.date >= p.today && inRange(p.line.date);
+    // Прошедшая бронь держится, пока её не снимет сверка (движок: просрочка строго после даты сверки); ожидание — нет.
+    const overdue = p.booking && p.line != null && p.line.date < p.today;
+    const held = p.line != null && (overdue
+        ? p.checkpointDate == null || p.line.date > p.checkpointDate
+        : p.line.date >= p.today && inRange(p.line.date));
     const rest = held ? Math.max(0, p.line!.plannedAmount - p.line!.recorded) : 0;
     const delta = minShift([
         ...(before ? [] : [{ from: p.today, by: sign * a }]),
-        ...(rest > 0 ? [{ from: p.line!.date, by: -sign * Math.min(a, rest) }] : []),
+        ...(rest > 0 ? [{ from: overdue ? p.today : p.line!.date, by: -sign * Math.min(a, rest) }] : []),
     ]);
-    const lead = p.line ? `Трата встанет к ожиданию «${p.line.name}»`
+    const lead = p.line ? `Трата встанет к ${p.booking ? 'брони' : 'ожиданию'} «${p.line.name}»`
         : before ? `Это было до сверки остатка ${fmtDayShort(p.checkpointDate!)}`
         : 'В плане этого не было';
     return { lead, delta };
@@ -199,6 +205,36 @@ export function afterLine(e: FreeEffect | null): string | null {
     if (!e) return null;
     return e.delta === 0 ? '«Свободно» не изменилось.' : `«Свободно» ${change(e.delta)}.`;
 }
+
+/// ── Бронь (П3 спринта 9, решение 83): selfin подсказывает, решает человек ─────────────────────────────────────────
+
+/** Запрос похожих броней (`GET /events/booking-match`); правило сходства — у сервера, здесь только что спросить. */
+export interface BookingQuery { categoryId: string; date: string; type: 'EXPENSE'; amount: number; description?: string }
+
+/**
+ * Форма спрашивает о брони у новой записи расхода, когда собраны категория и сумма. У правки, плана, перевода, дохода и
+ * «Частями» подсказки нет: запись «частями» в плане не бывает (срез 4, п. 1).
+ */
+export function bookingQuery(p: {
+    isNew: boolean; record: boolean; transfer: boolean; type: 'EXPENSE' | 'INCOME'; categoryId?: string; amount: number | null;
+    description: string; date: string; credit: boolean;
+}): BookingQuery | null {
+    if (!p.isNew || !p.record || p.transfer || p.type !== 'EXPENSE' || p.credit || !p.categoryId || p.amount == null || p.amount <= 0) {
+        return null;
+    }
+    const description = p.description.trim();
+    return { categoryId: p.categoryId, date: p.date, type: 'EXPENSE', amount: p.amount, ...(description ? { description } : {}) };
+}
+
+/** Бронь словами без падежей: имя — в кавычках, дата — её. */
+export const bookingOf = (b: FactPreview) => `брони «${b.name}», ${fmtDayShort(b.date)}`;
+
+/** Тихая строка формы: вопрос, касание — согласие (решение 83). */
+export const bookingAsk = (b: FactPreview) => `Похоже на бронь «${b.name}», ${fmtDayShort(b.date)} — это оплата?`;
+
+/** Та же строка после касания: запись уйдёт к брони. */
+export const bookingYes = (b: FactPreview) => `Оплата ${bookingOf(b)}`;
+
 
 /**
  * Копилки, в которые перевод возможен, и сколько не показано, потому что они лежат на основной карте.

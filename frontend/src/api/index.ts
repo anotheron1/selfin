@@ -1,6 +1,7 @@
 import { get, post, postRead, put, patch, del } from './client';
 import type { AttemptKeys } from '../lib/attemptKey';
 import type { GoalContributions } from '../lib/fundPlan';
+import type { BookingQuery } from '../lib/quickAdd';
 import type {
     EventWishlistParams,
     EventType,
@@ -98,6 +99,14 @@ export const searchEvents = (params: URLSearchParams) => get<SearchResult>(`/eve
 /** К какой строке ожидания встанет запись; `undefined` — ни к какой (срез 3 п. 12). */
 export const fetchFactPreview = (q: { categoryId: string; date: string; type: EventType; priority: Priority }) =>
     get<FactPreview | undefined>(`/events/fact-preview?${new URLSearchParams(q)}`);
+
+/** На какие брони похожа запись — самая похожая первой; пусто — подсказки нет (П3, решение 83). */
+export const fetchBookingMatches = (q: BookingQuery) =>
+    get<FactPreview[]>(`/events/booking-match?${new URLSearchParams({ ...q, amount: String(q.amount) })}`);
+
+/** Запись — к брони; `null` — без брони (П3, решение 83): привязка из карточки, отвязка и перепривязка. */
+export const setFactBooking = (id: string, planId: string | null) =>
+    put<FinancialEvent>(`/events/${id}/booking`, { planId });
 
 /**
  * Запись денег с ключом попытки (ANO-192): повтор после сбоя уходит с тем же ключом, и сервер
