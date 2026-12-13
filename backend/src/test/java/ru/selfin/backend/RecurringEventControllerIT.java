@@ -1472,6 +1472,8 @@ class RecurringEventControllerIT {
         assertThat(datesOfRule(ruleId, from, to)).as("пропуск не вернулся, сдвинутая — на своей дате")
                 .containsExactly(m2.plusDays(3).toString(), m3.toString(), m4.toString());
         assertThat(eventsOfRule(ruleId, from, to).get(1)).containsEntry("id", id3).containsEntry("linkedFactsCount", 1);
+        assertThat(eventsOfRule(ruleId, from, to).get(0)).as("у сдвинутой — дата правила: по ней фронт считает конец серии")
+                .containsEntry("ruleDate", m2.toString());
         assertThat(free()).isEqualByComparingTo(before);
 
         // 2. «Этот и дальше» с частично оплаченной строки, число 10 → 20: в её месяце второй строки нет.
@@ -1566,6 +1568,31 @@ class RecurringEventControllerIT {
         putSeries((String) eventsOfRule(ruleId, from, to).get(0).get("id"), "ALL", m1, cat, 2300, m4);
         assertThat(datesOfRule(ruleId, from, to))
                 .containsExactly(m1.toString(), m2.toString(), m3.toString(), m4.toString());
+    }
+
+    /** «Закончить серию» со строки, перенесённой в соседний месяц: конец — как шлёт {@code endSeriesDto} по {@code ruleDate}. */
+    @Test
+    void endSeries_fromRowShiftedIntoNeighbourMonth_endsOnThatPayment() throws Exception {
+        String cat = createCategory("Кружок-П4", "EXPENSE");
+        LocalDate m1 = LocalDate.now().plusMonths(1).withDayOfMonth(10);
+        LocalDate m2 = m1.plusMonths(1), m3 = m1.plusMonths(2), m4 = m1.plusMonths(3);
+        LocalDate from = m1.withDayOfMonth(1), to = m4.plusMonths(1);
+
+        // Платёж m2 перенесён на 2-е число m3: конец — его дата, платёж m3 после «последнего» не встаёт.
+        UUID later = UUID.fromString(createSchedule(cat, m1, m4, "MONTHLY", "Кружок").get("recurringRuleId").asText());
+        String id2 = (String) eventsOfRule(later, from, to).get(1).get("id");
+        LocalDate to2 = m3.withDayOfMonth(2);
+        shift(id2, to2, cat);
+        putSeries(id2, "FOLLOWING", to2, 10, cat, 2300, to2);
+        assertThat(datesOfRule(later, from, to)).containsExactly(m1.toString(), to2.toString());
+
+        // Платёж m3 перенесён на 27-е число m2: конец — число правила m3, сам перенесённый платёж на месте.
+        UUID earlier = UUID.fromString(createSchedule(cat, m1, m4, "MONTHLY", "Кружок").get("recurringRuleId").asText());
+        String id3 = (String) eventsOfRule(earlier, from, to).get(2).get("id");
+        LocalDate to3 = m2.withDayOfMonth(27);
+        shift(id3, to3, cat);
+        putSeries(id3, "FOLLOWING", to3, 10, cat, 2300, m3);
+        assertThat(datesOfRule(earlier, from, to)).containsExactly(m1.toString(), m2.toString(), to3.toString());
     }
 
     @SuppressWarnings("unchecked")

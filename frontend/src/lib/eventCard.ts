@@ -80,8 +80,12 @@ export function nextDates(e: FinancialEvent, n = 3): string[] {
     return out;
 }
 
-/** Дата платежа серии в периоде строки по правилу — где сервер её ставит (`RecurringEventGenerator`). */
+/**
+ * Дата платежа серии в периоде строки по правилу — где сервер её ставит (`RecurringEventGenerator`). У строки,
+ * сдвинутой «Изменить этот», — дата правила от бэка (П4): перенесённая в соседний месяц остаётся платежом своего.
+ */
 function ruleDateOf(e: FinancialEvent): string {
+    if (e.ruleDate) return e.ruleDate;
     if (e.recurringFrequency === 'WEEKLY') {
         const dow = weeklyDayOf(e)!;
         return weekRuleDate(e.date!, dow);

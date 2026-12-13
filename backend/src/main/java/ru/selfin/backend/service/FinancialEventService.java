@@ -1126,7 +1126,7 @@ public class FinancialEventService {
                 parentPlan != null ? parentPlan.getPriority() : null,
                 recurringRuleId, recurringFrequency, recurringDayOfMonth, recurringMonthOfYear,
                 recurringDayOfWeek,
-                recurringStartDate, recurringEndDate,
+                recurringStartDate, recurringEndDate, e.getRuleDate(),
                 e.getWishlistStatus(), e.isOnCredit());
     }
 
