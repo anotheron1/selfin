@@ -221,13 +221,17 @@ public class RecurringRuleService {
         // startDate читаем ДО модифицирующего запроса: clearAutomatically отсоединяет
         // неинициализированный прокси правила, и любой доступ к нему после — LazyInitializationException.
         LocalDate ruleStart = rule.getStartDate();
+        // П4: строка, сдвинутая позже своей даты правила, — серия кончается до даты правила, иначе следующая
+        // перестройка поставила бы удалённый платёж обратно.
+        LocalDate from = triggerEvent.getRuleDate() != null && triggerEvent.getRuleDate().isBefore(triggerEvent.getDate())
+                ? triggerEvent.getRuleDate() : triggerEvent.getDate();
         boolean keepsEarlierOccurrences = scope == ru.selfin.backend.model.enums.ScopeEnum.FOLLOWING
-                && triggerEvent.getDate().isAfter(ruleStart);
-        LocalDate cutoff = keepsEarlierOccurrences ? triggerEvent.getDate() : ruleStart;
+                && from.isAfter(ruleStart);
+        LocalDate cutoff = keepsEarlierOccurrences ? from : ruleStart;
         eventRepo.softDeletePlanEventsByRuleFromDate(rule.getId(), cutoff);
 
         if (keepsEarlierOccurrences) {
-            rule.setEndDate(triggerEvent.getDate().minusDays(1));
+            rule.setEndDate(from.minusDays(1));
         } else {
             // FOLLOWING с головного повторения не оставляет ни одного будущего — эквивалент ALL.
             rule.setDeleted(true);

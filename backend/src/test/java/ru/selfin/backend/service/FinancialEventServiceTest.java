@@ -483,6 +483,11 @@ class FinancialEventServiceTest {
         assertThat(event.getDate()).isEqualTo(ruleDate.plusDays(5));
         assertThat(event.getRuleDate()).isEqualTo(ruleDate);
 
+        // Вернули на число правила — строка снова идёт за серией (ревью субагентом).
+        service.update(id, ScopeEnum.THIS, new FinancialEventCreateDto(ruleDate, cat.getId(),
+                EventType.EXPENSE, new BigDecimal("5000"), Priority.HIGH, null, null, null, null));
+        assertThat(event.getRuleDate()).isNull();
+
         // Разовая строка — не серия: перенос даты правила у неё не оставляет.
         event.setRecurringRule(null);
         event.setRuleDate(null);
@@ -512,6 +517,57 @@ class FinancialEventServiceTest {
         service.update(id, ScopeEnum.FOLLOWING, new FinancialEventCreateDto(event.getDate(), cat.getId(),
                 EventType.EXPENSE, new BigDecimal("7000"), null, null, null, null, null));
 
+        verify(ruleService).regenerate(rule, ruleDate.withDayOfMonth(1));
+        assertThat(event.getRuleDate()).as("дату не трогали — строка остаётся сдвинутой").isEqualTo(ruleDate);
+    }
+
+    @Test
+    @DisplayName("П4: «Этот и дальше» со строки, сдвинутой в прошлый месяц, — с периода её даты; ответ — строка оттуда, не 500")
+    void update_FOLLOWING_fromRowShiftedIntoPreviousMonth_regeneratesFromItsDatePeriod() {
+        UUID id = UUID.randomUUID();
+        Category cat = category();
+        RecurringRule rule = RecurringRule.builder().id(UUID.randomUUID()).category(cat).eventType(EventType.EXPENSE)
+                .frequency(RecurringFrequency.MONTHLY).startDate(LocalDate.now().minusMonths(2)).build();
+        LocalDate ruleDate = LocalDate.now().plusMonths(2).withDayOfMonth(10);
+        LocalDate date = ruleDate.minusMonths(1).withDayOfMonth(25);
+        FinancialEvent event = FinancialEvent.builder()
+                .id(id).eventKind(EventKind.PLAN).category(cat)
+                .type(EventType.EXPENSE).plannedAmount(new BigDecimal("5000"))
+                .date(date).ruleDate(ruleDate)
+                .status(EventStatus.PLANNED).priority(Priority.HIGH).recurringRule(rule).deleted(false).build();
+        when(eventRepository.findById(id)).thenReturn(Optional.of(event));
+        when(categoryRepository.findById(cat.getId())).thenReturn(Optional.of(cat));
+        when(eventRepository.findFirstByRecurringRuleIdAndDeletedFalseAndDateGreaterThanEqualOrderByDateAsc(
+                rule.getId(), date.withDayOfMonth(1))).thenReturn(Optional.of(event));
+
+        service.update(id, ScopeEnum.FOLLOWING, new FinancialEventCreateDto(date, cat.getId(),
+                EventType.EXPENSE, new BigDecimal("7000"), null, null, null, null, null));
+
+        verify(ruleService).regenerate(rule, date.withDayOfMonth(1));
+    }
+
+    @Test
+    @DisplayName("П4: «Этот и дальше» со сдвинутой строки с новой датой — строка идёт за новым числом серии")
+    void update_FOLLOWING_fromShiftedRow_withNewDate_followsSeriesAgain() {
+        UUID id = UUID.randomUUID();
+        Category cat = category();
+        RecurringRule rule = RecurringRule.builder().id(UUID.randomUUID()).category(cat).eventType(EventType.EXPENSE)
+                .frequency(RecurringFrequency.MONTHLY).startDate(LocalDate.now().minusMonths(2)).build();
+        LocalDate ruleDate = LocalDate.now().plusMonths(1).withDayOfMonth(10);
+        FinancialEvent event = FinancialEvent.builder()
+                .id(id).eventKind(EventKind.PLAN).category(cat)
+                .type(EventType.EXPENSE).plannedAmount(new BigDecimal("5000"))
+                .date(ruleDate.withDayOfMonth(20)).ruleDate(ruleDate)
+                .status(EventStatus.PLANNED).priority(Priority.HIGH).recurringRule(rule).deleted(false).build();
+        when(eventRepository.findById(id)).thenReturn(Optional.of(event));
+        when(categoryRepository.findById(cat.getId())).thenReturn(Optional.of(cat));
+        when(eventRepository.findFirstByRecurringRuleIdAndDeletedFalseAndDateGreaterThanEqualOrderByDateAsc(
+                rule.getId(), ruleDate.withDayOfMonth(1))).thenReturn(Optional.of(event));
+
+        service.update(id, ScopeEnum.FOLLOWING, new FinancialEventCreateDto(ruleDate.withDayOfMonth(25), cat.getId(),
+                EventType.EXPENSE, new BigDecimal("5000"), null, null, null, null, null));
+
+        assertThat(event.getRuleDate()).isNull();
         verify(ruleService).regenerate(rule, ruleDate.withDayOfMonth(1));
     }
 

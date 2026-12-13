@@ -219,10 +219,14 @@ public interface FinancialEventRepository extends JpaRepository<FinancialEvent, 
 
     // --- Recurring ---
 
-    @Query("SELECT MAX(e.date) FROM FinancialEvent e " +
+    /**
+     * До какой даты серия уже расставлена — отсюда её продлевают ({@code RecurringRuleService.extendRule}): живые
+     * открытые строки и пропуски человека, по дате правила (П4). Иначе продление вернуло бы пропущенную последнюю
+     * строку и поставило вторую в период последней, сдвинутой раньше своего числа.
+     */
+    @Query("SELECT MAX(COALESCE(e.ruleDate, e.date)) FROM FinancialEvent e " +
            "WHERE e.recurringRule.id = :ruleId " +
-           "  AND e.deleted = false " +
-           "  AND e.status = 'PLANNED'")
+           "  AND ((e.deleted = false AND e.status = 'PLANNED') OR (e.deleted = true AND e.ruleDate IS NOT NULL))")
     Optional<LocalDate> findMaxActiveDateByRule(@Param("ruleId") UUID ruleId);
 
     /**

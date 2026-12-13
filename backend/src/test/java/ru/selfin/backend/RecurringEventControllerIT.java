@@ -1518,6 +1518,32 @@ class RecurringEventControllerIT {
     }
 
     @Test
+    void indefiniteYearlySeries_skippedLastRow_notBroughtBackByExtension() throws Exception {
+        // У ежегодной бессрочной серии в горизонте 36 месяцев три строки; продление идёт при каждом расчёте кармашка.
+        LocalDate start = LocalDate.now().plusMonths(1).withDayOfMonth(15);
+        UUID ruleId = UUID.fromString(createSchedule(createCategory("Страховка-П4", "EXPENSE"), start, null, "YEARLY",
+                "Страховка").get("recurringRuleId").asText());
+        LocalDate to = start.plusYears(4);
+        List<Map<String, Object>> rows = eventsOfRule(ruleId, start, to);
+        String last = (String) rows.getLast().get("date");
+        mockMvc.perform(delete("/api/v1/events/" + rows.getLast().get("id")).param("scope", "THIS"))
+                .andExpect(status().isNoContent());
+
+        // Вторая такая же серия: последнюю строку сдвинули на 5 дней раньше — продление не ставит вторую в её год.
+        String cat2 = createCategory("Взнос-П4", "EXPENSE");
+        UUID rule2 = UUID.fromString(createSchedule(cat2, start, null, "YEARLY", "Взнос").get("recurringRuleId").asText());
+        List<Map<String, Object>> rows2 = eventsOfRule(rule2, start, to);
+        LocalDate last2 = LocalDate.parse((String) rows2.getLast().get("date"));
+        shift((String) rows2.getLast().get("id"), last2.minusDays(5), cat2);
+
+        mockMvc.perform(get("/api/v1/funds/planner")).andExpect(status().isOk());
+
+        assertThat(datesOfRule(ruleId, start, to)).hasSize(rows.size() - 1).doesNotContain(last);
+        assertThat(datesOfRule(rule2, start, to)).hasSize(rows2.size()).contains(last2.minusDays(5).toString())
+                .doesNotContain(last2.toString());
+    }
+
+    @Test
     void endedSeries_extendedAgain_returnsEndedRowsOnRuleDay() throws Exception {
         String cat = createCategory("Связь-П4", "EXPENSE");
         LocalDate m1 = LocalDate.now().plusMonths(1).withDayOfMonth(10);

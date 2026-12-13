@@ -323,6 +323,30 @@ class RecurringRuleServiceTest {
     }
 
     @Test
+    void deleteScope_FOLLOWING_fromRowShiftedLater_endsBeforeItsRuleDate() {
+        // П4, ревью субагентом: 15 июля сдвинули на 18-е и с неё «Удалить этот и дальше». Конец 17 июля оставил бы
+        // 15 июля в сроке серии — следующая «Изменить серию» вернула бы удалённый платёж.
+        UUID ruleId = UUID.randomUUID();
+        RecurringRule rule = RecurringRule.builder().id(ruleId).category(category).eventType(EventType.EXPENSE)
+                .plannedAmount(new BigDecimal("80000")).frequency(RecurringFrequency.MONTHLY).dayOfMonth(15)
+                .startDate(LocalDate.of(2026, 5, 15)).endDate(LocalDate.of(2027, 5, 15)).build();
+        FinancialEvent shifted = FinancialEvent.builder().id(UUID.randomUUID()).date(LocalDate.of(2026, 7, 18))
+                .ruleDate(LocalDate.of(2026, 7, 15)).recurringRule(rule).build();
+
+        service.deleteScope(shifted, ru.selfin.backend.model.enums.ScopeEnum.FOLLOWING);
+
+        verify(eventRepo).softDeletePlanEventsByRuleFromDate(ruleId, LocalDate.of(2026, 7, 15));
+        assertThat(rule.getEndDate()).isEqualTo(LocalDate.of(2026, 7, 14));
+
+        // Сдвинутая раньше своего числа — по своей дате: строка 12 августа снимается вместе с остальными.
+        FinancialEvent earlier = FinancialEvent.builder().id(UUID.randomUUID()).date(LocalDate.of(2026, 8, 12))
+                .ruleDate(LocalDate.of(2026, 8, 15)).recurringRule(rule).build();
+        service.deleteScope(earlier, ru.selfin.backend.model.enums.ScopeEnum.FOLLOWING);
+        verify(eventRepo).softDeletePlanEventsByRuleFromDate(ruleId, LocalDate.of(2026, 8, 12));
+        assertThat(rule.getEndDate()).isEqualTo(LocalDate.of(2026, 8, 11));
+    }
+
+    @Test
     void deleteScope_ALL_marksRuleDeleted_and_endsOnLastExecuted() {
         UUID ruleId = UUID.randomUUID();
         RecurringRule rule = RecurringRule.builder()
