@@ -18,7 +18,6 @@ UPDATE financial_events e
   FROM recurring_rule r
  WHERE r.id = e.recurring_rule_id
    AND e.is_deleted
-   AND e.event_kind = 'PLAN'
    AND NOT r.is_deleted
    AND (r.end_date IS NULL OR e.date <= r.end_date)
    AND NOT EXISTS (
