@@ -109,6 +109,9 @@ final class RemoteMcp implements Filter {
         });
         context.addServletMappingDecoded(METADATA, "mcp-metadata");
         context.addServletMappingDecoded(ROOT_METADATA, "mcp-metadata");
+        String registrationPath = URI.create(issuer).getPath() + OAuthRegistration.PATH;
+        Tomcat.addServlet(context, "mcp-registration", new OAuthRegistration(internalIssuer, OAuthRegistration.callbacks(env)));
+        context.addServletMappingDecoded(registrationPath, "mcp-registration");
         var definition = new FilterDef();
         definition.setFilterName("mcp-auth");
         definition.setFilter(filter);
