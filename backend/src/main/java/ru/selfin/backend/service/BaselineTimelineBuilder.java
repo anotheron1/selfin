@@ -182,6 +182,10 @@ public class BaselineTimelineBuilder {
      * V45 (разбор s6-mortgage-capital, вариант В): на сколько долги с привязанной бронью к концу месяца меньше
      * сегодняшних — тело строк брони, которые держит ядро, по тому же расчёту, что у «Капитала» сегодня
      * ({@link CapitalService.LinkedDebt}): шва в точке «сегодня» нет.
+     *
+     * <p>Строка — как у «Капитала»: только после оценки (платёж в день оценки уже в ней), месяц процентов — месяц её даты.
+     * Просроченную бронь ядро держит сегодня, но в месяц сегодняшнего платежа она не сливается: иначе проценты взялись
+     * бы за два платежа один раз. Ожидание серии гасит, как бронь: ядро берёт его с карт, деньги уходят в долг.
      */
     private Map<YearMonth, BigDecimal> debtPaydown(LocalDate today, Map<YearMonth, CoreMonth> months) {
         List<CapitalService.LinkedDebt> debts = capitalService.linkedDebtsAt(today);
@@ -197,8 +201,9 @@ public class BaselineTimelineBuilder {
             Map<YearMonth, BigDecimal> ahead = new TreeMap<>();
             for (Map.Entry<YearMonth, CoreMonth> e : months.entrySet()) {
                 for (PocketEngine.Held h : e.getValue().held()) {
-                    if (d.ruleId().equals(ruleByEvent.get(h.event().id()))) {
-                        ahead.merge(e.getKey(), h.amount(), BigDecimal::add);
+                    EventSnapshot row = h.event();
+                    if (d.ruleId().equals(ruleByEvent.get(row.id())) && row.date().isAfter(d.valuedAt())) {
+                        ahead.merge(YearMonth.from(row.date()), h.amount(), BigDecimal::add);
                     }
                 }
                 paydown.merge(e.getKey(), now.subtract(d.remainingWith(ahead)), BigDecimal::add);
