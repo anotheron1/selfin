@@ -223,9 +223,10 @@ export default function EventCard({ event: e, today, pay, held, onClose, onEdit,
                     </div>
                 )
                 : <span className="px-1 text-sf-label text-sf-muted">{factNote(e)}</span>)}
-            {/* Бронь потом (П3, решение 83): тихая строка у записи без брони — тем же правилом, что в форме «+». */}
+            {/* Бронь потом (П3, решение 83): тихая строка у записи без брони — тем же правилом, что в форме «+».
+                Привязал — строки уходят сразу, не дожидаясь перечитывания: второе касание увело бы запись к другой брони. */}
             {bookings.map(b => (
-                <button type="button" key={b.id} disabled={busy} onClick={() => act(() => setFactBooking(e.id, b.id), () => {})}
+                <button type="button" key={b.id} disabled={busy} onClick={() => act(() => setFactBooking(e.id, b.id), () => setMatches(null))}
                     className={cn('-my-2 flex items-center self-start text-left', BOOKING_LINK)}>
                     {bookingCardAsk(b)}
                 </button>

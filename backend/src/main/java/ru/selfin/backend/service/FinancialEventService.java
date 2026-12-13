@@ -361,8 +361,10 @@ public class FinancialEventService {
         if (fact.getType() != EventType.EXPENSE) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Only an expense goes to a booking or off it");
         }
+        // Прежняя бронь — и удалённая: серию сняли, а запись осталась при её строке, и карточка зовёт её «По брони» — «отвязать»
+        // обязано отвязать и тут (ревью Gemini).
         FinancialEvent oldParent = fact.getParentEventId() == null ? null
-                : eventRepository.findById(fact.getParentEventId()).filter(p -> !p.isDeleted()).orElse(null);
+                : eventRepository.findById(fact.getParentEventId()).orElse(null);
         FinancialEvent plan = null;
         if (planId != null) {
             plan = eventRepository.findById(planId)

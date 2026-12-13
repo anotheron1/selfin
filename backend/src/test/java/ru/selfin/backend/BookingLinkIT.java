@@ -111,6 +111,12 @@ class BookingLinkIT {
 
         link(fact, rent).andExpect(status().isOk());
         assertThat(pocket()).isEqualByComparingTo(once);
+
+        // Ревью Gemini: бронь удалена вместе с серией, запись осталась при ней — «отвязать» её всё равно отвязывает.
+        jdbc.update("UPDATE financial_events SET is_deleted = true WHERE id = ?::uuid", rent);
+        assertThat(json(link(fact, null).andExpect(status().isOk())).get("parentEventId").isNull()).isTrue();
+        assertThat(jdbc.queryForObject("SELECT parent_event_id FROM financial_events WHERE id = ?::uuid", String.class, fact))
+                .isNull();
     }
 
     @Test

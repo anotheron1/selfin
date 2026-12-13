@@ -140,7 +140,9 @@ class BookingMatchTest {
         fact.setEventKind(EventKind.FACT);
         FinancialEvent legacy = rent();
         legacy.setFactAmount(new BigDecimal("40000"));
-        assertThat(pick(HOUSING, "40000", "аренда", expectation, wish, income, deleted, fact, legacy)).isEmpty();
+        FinancialEvent cancelled = rent();
+        cancelled.setStatus(EventStatus.CANCELLED);   // ручка к ней не привяжет — подсказка её не называет (ревью Gemini)
+        assertThat(pick(HOUSING, "40000", "аренда", expectation, wish, income, deleted, fact, legacy, cancelled)).isEmpty();
     }
 
     @Test
@@ -175,5 +177,20 @@ class BookingMatchTest {
         FinancialEvent internet = booking(REC.plusDays(1), "40000", "Интернет");
         assertThat(pick(HOUSING, "40000", "аренда", internet, rentFar, rentNear))
                 .containsExactly(rentNear, rentFar, internet);
+    }
+
+    @Test
+    @DisplayName("равные по признакам и дням — раньше по дате, потом по id: порядок не зависит от выдачи базы")
+    void order_tieBreak() {
+        FinancialEvent before = booking(REC.minusDays(3), "40000", "Аренда");
+        FinancialEvent after = booking(REC.plusDays(3), "40000", "Аренда");
+        before.setId(UUID.fromString("00000000-0000-0000-0000-000000000009"));   // по id вышла бы позже
+        after.setId(UUID.fromString("00000000-0000-0000-0000-000000000008"));
+        assertThat(pick(HOUSING, "40000", "аренда", after, before)).containsExactly(before, after);
+        FinancialEvent first = booking(REC, "40000", "Аренда");
+        first.setId(UUID.fromString("00000000-0000-0000-0000-000000000001"));
+        FinancialEvent second = booking(REC, "40000", "Аренда");
+        second.setId(UUID.fromString("00000000-0000-0000-0000-000000000002"));
+        assertThat(pick(HOUSING, "40000", "аренда", second, first)).containsExactly(first, second);
     }
 }

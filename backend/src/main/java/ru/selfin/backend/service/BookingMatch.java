@@ -2,6 +2,7 @@ package ru.selfin.backend.service;
 
 import ru.selfin.backend.model.EventKind;
 import ru.selfin.backend.model.FinancialEvent;
+import ru.selfin.backend.model.enums.EventStatus;
 import ru.selfin.backend.model.enums.EventType;
 import ru.selfin.backend.model.enums.Priority;
 
@@ -26,7 +27,7 @@ import java.util.UUID;
  *   <li>признаки — категория, сумма и название; похожа, если совпали хотя бы {@value #MIN_SIGNALS}: одной категории мало,
  *       лампочки в «Жильё» — не аренда. Сумма — не дальше 10 % от остатка брони: у брони сумма известна заранее.
  *       Название — одно содержит другое, без регистра, «ё» как «е», короче {@value #MIN_NAME} букв — не признак;</li>
- *   <li>порядок — больше признаков, потом ближе по дате.</li>
+ *   <li>порядок — больше признаков, потом ближе по дате, потом раньше по дате и по id.</li>
  * </ul>
  */
 public final class BookingMatch {
@@ -59,13 +60,16 @@ public final class BookingMatch {
                     return new Hit(r, signals, Math.abs(ChronoUnit.DAYS.between(date, r.getDate())));
                 })
                 .filter(h -> h != null && h.signals() >= MIN_SIGNALS)
-                .sorted(Comparator.comparingInt(Hit::signals).reversed().thenComparingLong(Hit::distance))
+                // Равные — раньше по дате, потом по id: выдача базы порядка не задаёт, подсказка не должна прыгать.
+                .sorted(Comparator.comparingInt(Hit::signals).reversed().thenComparingLong(Hit::distance)
+                        .thenComparing(h -> h.row().getDate()).thenComparing(h -> h.row().getId()))
                 .map(Hit::row)
                 .toList();
     }
 
     private static boolean isCandidate(FinancialEvent r, LocalDate date) {
         return !r.isDeleted()
+                && r.getStatus() != EventStatus.CANCELLED   // ручка к отменённой не привяжет — подсказка её не называет
                 && r.getEventKind() == EventKind.PLAN
                 && r.getPriority() == Priority.HIGH
                 && r.getType() == EventType.EXPENSE

@@ -162,12 +162,17 @@ export default function QuickAddModal({ onClose, onSuccess, preset, edit }: {
     const [booking, setBooking] = useState<{ key: string; value: FactPreview | null } | null>(null);
     const [bookingOn, setBookingOn] = useState<string | null>(null);
     useEffect(() => {
-        if (!bq || !bqKey) return;
+        // Подсказка ушла — согласие с ней: вернётся та же бронь — снова вопросом, а не принятой (ревью Gemini).
+        if (!bq || !bqKey) { setBookingOn(null); return; }
         let gone = false;
         // Пауза — не спрашивать на каждую цифру суммы и букву названия; запись подсказку не ждёт.
         const wait = setTimeout(() => fetchBookingMatches(bq).then(
-            v => { if (!gone) setBooking({ key: bqKey, value: v[0] ?? null }); },
-            () => { if (!gone) setBooking(null); }), 300);
+            v => {
+                if (gone) return;
+                setBooking({ key: bqKey, value: v[0] ?? null });
+                setBookingOn(on => (on === v[0]?.id ? on : null));
+            },
+            () => { if (!gone) { setBooking(null); setBookingOn(null); } }), 300);
         return () => { gone = true; clearTimeout(wait); };
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [bqKey]);

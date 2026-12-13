@@ -733,6 +733,46 @@ describe('интерактивные потоки: запись и бронь (�
         await m.unmount();
     });
 
+    it('согласие не залипает: подсказка ушла и вернулась — снова вопрос, не принятая (ревью Gemini)', async () => {
+        const m = await fillForm();
+        await click(hintIn(m.container));
+        apiMocks.fetchBookingMatches.mockResolvedValue([]);
+        await changeInput(amountInputIn(m.container), '1500');
+        await act(async () => { vi.advanceTimersByTime(300); });
+        await flush();
+        expect(hintIn(m.container)).toBeUndefined();
+        apiMocks.fetchBookingMatches.mockResolvedValue([RENT]);
+        await changeInput(amountInputIn(m.container), '40000');
+        await act(async () => { vi.advanceTimersByTime(300); });
+        await flush();
+        expect(hintIn(m.container).getAttribute('aria-pressed')).toBe('false');
+        await click(buttonIn(m.container, 'Записать'));
+        expect(apiMocks.createLinkedFact).not.toHaveBeenCalled();
+        await m.unmount();
+    });
+
+    it('согласие не залипает и когда сумму стёрли или бэк не ответил', async () => {
+        const m = await fillForm();
+        await click(hintIn(m.container));
+        await changeInput(amountInputIn(m.container), '');
+        await changeInput(amountInputIn(m.container), '40000');
+        await act(async () => { vi.advanceTimersByTime(300); });
+        await flush();
+        expect(hintIn(m.container).getAttribute('aria-pressed')).toBe('false');
+
+        await click(hintIn(m.container));
+        apiMocks.fetchBookingMatches.mockRejectedValueOnce(new Error('сеть'));
+        await changeInput(amountInputIn(m.container), '39000');
+        await act(async () => { vi.advanceTimersByTime(300); });
+        await flush();
+        expect(hintIn(m.container)).toBeUndefined();
+        await changeInput(amountInputIn(m.container), '40000');
+        await act(async () => { vi.advanceTimersByTime(300); });
+        await flush();
+        expect(hintIn(m.container).getAttribute('aria-pressed')).toBe('false');
+        await m.unmount();
+    });
+
     it('правка записи — подсказки нет: привязка у записанной — из карточки', async () => {
         const fact = mkEvent({ id: 'f1', eventKind: 'FACT', factAmount: 40000, plannedAmount: null, categoryId: 'rent', priority: 'HIGH' });
         const m = mount(<QuickAddModal edit={{ event: fact, scope: 'THIS' }} onClose={() => {}} onSuccess={() => {}} />);
@@ -764,6 +804,8 @@ describe('интерактивные потоки: запись и бронь (�
         const ask = walk(m.container, el => el.tagName === 'BUTTON' && el.textContent.includes('Это оплата брони «Аренда»'))[0];
         await click(ask);
         expect(apiMocks.setFactBooking).toHaveBeenCalledWith('f1', 'bron-a');
+        // До перечитывания прежние строки уже не нажать: вторым касанием запись ушла бы к другой брони (ревью Gemini).
+        expect(walk(m.container, el => el.tagName === 'BUTTON' && el.textContent.includes('Это оплата брони'))).toHaveLength(0);
         // Привязка прошла — карточка перечитана записью по брони: вопроса больше нет, есть «отвязать».
         await m.render(card({ ...fact, parentEventId: 'bron-a', parentPlanPriority: 'HIGH', parentPlanDescription: 'Аренда' }));
         expect(walk(m.container, el => el.tagName === 'BUTTON' && el.textContent.includes('Это оплата брони'))).toHaveLength(0);
