@@ -349,14 +349,18 @@ public class FinancialEventService {
      *
      * @param planId бронь; {@code null} — без брони
      * @throws ResourceNotFoundException запись или бронь не найдены
-     * @throws ResponseStatusException   400 — запись «частями», строка — не бронь или другого типа (перевод в копилку —
-     *                                   тоже: брони перевода не бывает)
+     * @throws ResponseStatusException   400 — запись не трата (доход и перевод к брони и от неё — только «Получено» и
+     *                                   удаление: обратно их подсказкой не привязать), «частями»; строка — не бронь, другого
+     *                                   типа, отменённая или со своей суммой факта (старый путь)
      */
     @Transactional
     public FinancialEventDto setBooking(UUID factId, UUID planId) {
         FinancialEvent fact = eventRepository.findById(factId)
                 .filter(e -> !e.isDeleted() && e.getEventKind() == EventKind.FACT)
                 .orElseThrow(() -> new ResourceNotFoundException("FinancialEvent (FACT)", factId));
+        if (fact.getType() != EventType.EXPENSE) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Only an expense goes to a booking or off it");
+        }
         FinancialEvent oldParent = fact.getParentEventId() == null ? null
                 : eventRepository.findById(fact.getParentEventId()).filter(p -> !p.isDeleted()).orElse(null);
         FinancialEvent plan = null;
@@ -367,6 +371,10 @@ public class FinancialEventService {
             if (plan.getPriority() != Priority.HIGH || plan.getType() != fact.getType()) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                         "A record goes to a booking of its own type, not to " + plan.getPriority() + " " + plan.getType());
+            }
+            // Отменённую и старую строку с суммой факта resettlePlan не пересчитывает: запись встала бы молча (ревью П3).
+            if (plan.getStatus() == EventStatus.CANCELLED || plan.getFactAmount() != null) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "The booking is closed");
             }
             // Срез 4, п. 1: запись «частями» в плане не бывает — иначе бронь погасилась бы деньгами с кредитки.
             if (fact.isOnCredit()) {

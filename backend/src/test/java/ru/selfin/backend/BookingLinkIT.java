@@ -157,6 +157,14 @@ class BookingLinkIT {
                                 """.formatted(today, incomeCategory())))
                 .andExpect(status().isOk()));
         link(fact, salary).andExpect(status().isBadRequest());
+        // Ревью П3: доход «Получено» не отвязать — подсказкой обратно не привязать, и доход считался бы дважды.
+        String received = id(mockMvc.perform(post("/api/v1/events/{id}/facts", salary)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"date\": \"%s\", \"factAmount\": 1000}".formatted(today)))
+                .andExpect(status().isOk()));
+        link(received, null).andExpect(status().isBadRequest());
+        assertThat(planStatus(salary)).isEqualTo("EXECUTED");
 
         String rent = createPlan(today, "1000", "HIGH", housing, "Аренда");
         String onCredit = id(mockMvc.perform(post("/api/v1/events/facts").header("Idempotency-Key", UUID.randomUUID().toString())
@@ -178,6 +186,14 @@ class BookingLinkIT {
         String transfer = jdbc.queryForObject("SELECT id::text FROM financial_events WHERE type = 'FUND_TRANSFER'"
                 + " AND event_kind = 'FACT'", String.class);
         link(transfer, rent).andExpect(status().isBadRequest());
+
+        // Отменённую и старую строку с суммой факта resettlePlan не пересчитывает — запись к ней не встаёт.
+        String cancelled = createPlan(today, "1000", "HIGH", housing, "Аренда гаража");
+        jdbc.update("UPDATE financial_events SET status = 'CANCELLED' WHERE id = ?::uuid", cancelled);
+        link(fact, cancelled).andExpect(status().isBadRequest());
+        String legacy = createPlan(today, "1000", "HIGH", housing, "Аренда склада");
+        jdbc.update("UPDATE financial_events SET fact_amount = 1000 WHERE id = ?::uuid", legacy);
+        link(fact, legacy).andExpect(status().isBadRequest());
 
         link(fact, UUID.randomUUID().toString()).andExpect(status().isNotFound());
         link(UUID.randomUUID().toString(), rent).andExpect(status().isNotFound());
