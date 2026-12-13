@@ -327,6 +327,8 @@ public interface FinancialEventRepository extends JpaRepository<FinancialEvent, 
      * Семантика якоря (ANO-15): «число из банка уже содержит всё до него» — план старше
      * якоря либо исполнен (деньги уже ушли из числа чекпоинта — резерв был бы задвоением),
      * либо неактуален. Живой долг из прошлого переносят на будущую дату.
+     *
+     * <p>Решение 82: брони не новее якоря этим же отбором гасят привязанный долг ({@code CapitalService}).
      */
     @Query("""
         SELECT e FROM FinancialEvent e
@@ -464,18 +466,23 @@ public interface FinancialEventRepository extends JpaRepository<FinancialEvent, 
             @Param("credit") ru.selfin.backend.model.enums.FundPurchaseType credit,
             @Param("fixed") ru.selfin.backend.model.enums.WishlistStatus fixed);
 
-    /** Внесённый платёж брони с повтором: правило, дата, сумма. */
+    /** Внесённый платёж брони с повтором: правило, дата брони, сумма, дата записи. */
     interface RulePayment {
         UUID getRuleId();
         LocalDate getDate();
         BigDecimal getAmount();
+        LocalDate getRecordedOn();
     }
 
     /**
      * Внесённые платежи правил за ({@code from}, {@code to}] — записи-факты к строкам серии (V45, долг с привязанным
      * платежом). Факт правила не наследует — оно у родителя (см. {@code FinancialEventService}).
+     *
+     * <p>Окно — по дате записи: записанное позже прошлой точки в ней не оплачено. Дата платежа — дата брони: так её
+     * вперёд считает ядро, и линия долга от записи не прыгает. Платёж уже в оценке, если не новее её бронь или запись
+     * — это каждый долг сверяет со своей оценкой: окно одно на все долги, от самой ранней.
      */
-    @Query("SELECT p.recurringRule.id AS ruleId, f.date AS date, f.factAmount AS amount " +
+    @Query("SELECT p.recurringRule.id AS ruleId, p.date AS date, f.factAmount AS amount, f.date AS recordedOn " +
            "FROM FinancialEvent f, FinancialEvent p " +
            "WHERE f.parentEventId = p.id AND p.recurringRule.id IN :ruleIds " +
            "  AND f.deleted = false AND f.eventKind = ru.selfin.backend.model.EventKind.FACT " +
@@ -487,7 +494,7 @@ public interface FinancialEventRepository extends JpaRepository<FinancialEvent, 
      * То же — факт, записанный на саму строку серии (старый PATCH-путь): у такой строки своих записей-фактов нет
      * ({@code resettlePlan} её не трогает), так что с {@link #findRuleFactPayments} платёж не задваивается.
      */
-    @Query("SELECT e.recurringRule.id AS ruleId, e.date AS date, e.factAmount AS amount " +
+    @Query("SELECT e.recurringRule.id AS ruleId, e.date AS date, e.factAmount AS amount, e.date AS recordedOn " +
            "FROM FinancialEvent e " +
            "WHERE e.recurringRule.id IN :ruleIds AND e.deleted = false " +
            "  AND e.eventKind = ru.selfin.backend.model.EventKind.PLAN " +
