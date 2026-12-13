@@ -221,6 +221,23 @@ class RecurringRuleServiceTest {
     }
 
     @Test
+    void regenerate_newRuleDateOnDateOfShiftedRow_givesWayToIt() {
+        // Майский платёж перенесён на 20 июня и не оплачен; серия переехала на 20-е. В дате одна строка:
+        // июньская своя уступает перенесённой (предел П4 — «Известные пределы» в PR).
+        RecurringRule rule = rule(RecurringFrequency.MONTHLY, 20, null, null,
+                LocalDate.of(2026, 5, 15), LocalDate.of(2026, 8, 31));
+        when(eventRepo.findOwnByRule(rule.getId()))
+                .thenReturn(List.of(own(LocalDate.of(2026, 5, 15), LocalDate.of(2026, 6, 20), false)));
+
+        service.regenerate(rule, LocalDate.of(2026, 5, 1));
+
+        List<FinancialEvent> fresh = saved();
+        assertThat(fresh).extracting("date").containsExactly(
+                LocalDate.of(2026, 6, 20), LocalDate.of(2026, 7, 20), LocalDate.of(2026, 8, 20));
+        assertThat(fresh.get(0).getRuleDate()).isEqualTo(LocalDate.of(2026, 5, 20));
+    }
+
+    @Test
     void regenerate_weekly_dayChanged_weekWithPaidRow_getsNoSecondRow() {
         // 1 июня 2026 — понедельник, оплачено; серия переехала на воскресенье. Воскресенье 7 июня — та же неделя.
         RecurringRule rule = rule(RecurringFrequency.WEEKLY, 1, null, 7,

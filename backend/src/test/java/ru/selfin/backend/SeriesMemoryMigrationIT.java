@@ -64,8 +64,10 @@ class SeriesMemoryMigrationIT {
         String sameYear = event(yearly, "2027-03-15", true);           // март снят, живая — май того же года
         event(yearly, "2027-05-15", false);
 
-        String retired = rule("MONTHLY", 10, null, null, "2026-10-10", "2026-10-10", true);
-        String ofRetired = event(retired, "2026-11-10", true);
+        // «Удалить серию» целиком: открытые строки сняты, конец — по последней оплаченной, снятая лежит в сроке.
+        String retired = rule("MONTHLY", 10, null, null, "2026-10-10", "2026-11-10", true);
+        String ofRetired = event(retired, "2026-10-10", true);
+        event(retired, "2026-11-10", false);
 
         applyMigration();
 
