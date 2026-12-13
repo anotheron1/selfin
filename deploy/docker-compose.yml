@@ -62,7 +62,7 @@ services:
       - db
 
   mcp:
-    image: &mcp-image selfin-mcp:${SELFIN_TAG:-latest}
+    image: &mcp-image ghcr.io/anotheron1/selfin-mcp:${SELFIN_TAG:-latest}
     build: &mcp-build
       context: ../mcp
     profiles: [mcp]
