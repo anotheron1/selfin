@@ -600,6 +600,9 @@ describe('бронь в форме «+»', () => {
         expect(freeEffect({ ...base, line: { ...rent, date: '2026-11-15' } })!.delta).toBe(0);
         expect(freeEffect({ ...base, line: { ...rent, date: '2026-11-10' } })!.delta).toBe(-40_000);
         expect(freeEffect({ ...base, checkpointDate: null, line: { ...rent, date: '2026-11-15' } })!.delta).toBe(0);
+        // Удержание просрочки движок снимает сегодняшним днём, а не датой брони: точки раньше сегодня не сдвигаются.
+        const past = [{ date: '2026-11-16', balance: 100 }, { date: TODAY, balance: 50_000 }];
+        expect(freeEffect({ ...base, line: { ...rent, date: '2026-11-15' }, trajectory: past })!.delta).toBe(0);
     });
     it('оплачена частью — лишнее сверх остатка уменьшает «Свободно»', () => {
         expect(freeEffect({ ...base, line: { ...rent, recorded: 30_000 } })!.delta).toBe(-30_000);

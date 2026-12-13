@@ -51,7 +51,7 @@ public final class BookingMatch {
         return rows.stream()
                 .filter(r -> isCandidate(r, date))
                 .map(r -> {
-                    BigDecimal rest = r.getPlannedAmount().subtract(settled.getOrDefault(r.getId(), BigDecimal.ZERO));
+                    BigDecimal rest = PlanRemainder.of(r.getPlannedAmount(), settled.get(r.getId()));
                     if (rest.signum() <= 0) return null;
                     int signals = (r.getCategory() != null && r.getCategory().getId().equals(categoryId) ? 1 : 0)
                             + (amount.subtract(rest).abs().compareTo(rest.multiply(AMOUNT_TOLERANCE)) <= 0 ? 1 : 0)
