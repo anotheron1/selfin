@@ -2,6 +2,8 @@
 
 ## Удалённое подключение по HTTPS
 
+Инструкция для клиента и порядок приёмки выкатки описаны в [памятке подключения Selfin MCP](../deploy/MCP.md).
+
 В MCP-клиенте, который поддерживает Streamable HTTP и OAuth с динамической регистрацией (DCR), добавь URL `https://<адрес-Selfin>/mcp`. Клиент может предложить вход сразу при подключении или при первом вопросе. По ссылке откроется Selfin с кнопкой Telegram. После входа и согласия на чтение вернись в клиент и спроси «Сколько свободно?». Повторный запрос использует то же подключение.
 
 Если это первое знакомство с Selfin, сначала зайди на сайт через Telegram и прими условия Selfin. У подключённого клиента чтение и запись запрашиваются отдельными разрешениями. Каждая запись по-прежнему требует подтверждения в форме MCP-клиента.
@@ -24,6 +26,13 @@ docker compose -p selfin-mcp-local --env-file $mcpEnv -f deploy/docker-compose.y
 curl.exe -si http://127.0.0.1:46980/mcp
 curl.exe -fsS http://127.0.0.1:46980/.well-known/oauth-protected-resource/mcp
 curl.exe -si http://127.0.0.1:46980/.well-known/unknown
+```
+
+Для репетиции выкатки укажи в том же файле `SELFIN_TAG=sha-<короткий SHA опубликованного коммита>`. Локальная сборка и JDK тогда не нужны.
+
+```powershell
+docker compose -p selfin-mcp-local --env-file $mcpEnv -f deploy/docker-compose.yml --profile mcp pull frontend backend mcp
+docker compose -p selfin-mcp-local --env-file $mcpEnv -f deploy/docker-compose.yml --profile mcp up -d --no-build frontend mcp
 ```
 
 Без токена MCP должен ответить 401 со ссылкой на метаданные и `scope="selfin-mcp:read"`. Метаданные должны вернуть URL ресурса и издателя Keycloak, неизвестный маршрут должен вернуть 404. Для входа синтетическими пользователями заведи их через локальную админку Keycloak и прими условия через «Войти без Telegram» на `SELFIN_PUBLIC_URL` для каждого test-аккаунта. Обычный браузерный поток Keycloak предлагает штатный Telegram. Первое связывание учётной записи Telegram с Selfin начинается на сайте, где сохраняется согласие Selfin. Для уже связанной учётной записи MCP использует тот же брокер, а OAuth возвращает управление по callback клиента.
