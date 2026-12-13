@@ -707,6 +707,32 @@ describe('интерактивные потоки: запись и бронь (�
         expect(hintIn(m.container)).toBeUndefined();
         await m.unmount();
     });
+    it('принятая подсказка держится, пока сервер переспрашивает после правки: «Записать» сразу — к брони', async () => {
+        const m = await fillForm();
+        await click(hintIn(m.container));
+        await changeInput(amountInputIn(m.container), '39000');
+        expect(hintIn(m.container).getAttribute('aria-pressed')).toBe('true');
+        await click(buttonIn(m.container, 'Записать'));
+        expect(apiMocks.createStandaloneFact).not.toHaveBeenCalled();
+        expect(apiMocks.createLinkedFact.mock.calls[0][1]).toBe('bron-a');
+        expect(apiMocks.createLinkedFact.mock.calls[0][2]).toMatchObject({ factAmount: 39000 });
+        await m.unmount();
+    });
+
+    it('принятую бронь новый ответ не называет — согласие уходит, запись обычная', async () => {
+        const m = await fillForm();
+        await click(hintIn(m.container));
+        apiMocks.fetchBookingMatches.mockResolvedValue([]);
+        await changeInput(amountInputIn(m.container), '1500');
+        await act(async () => { vi.advanceTimersByTime(300); });
+        await flush();
+        expect(hintIn(m.container)).toBeUndefined();
+        await click(buttonIn(m.container, 'Записать'));
+        expect(apiMocks.createLinkedFact).not.toHaveBeenCalled();
+        expect(apiMocks.createStandaloneFact).toHaveBeenCalledTimes(1);
+        await m.unmount();
+    });
+
     it('правка записи — подсказки нет: привязка у записанной — из карточки', async () => {
         const fact = mkEvent({ id: 'f1', eventKind: 'FACT', factAmount: 40000, plannedAmount: null, categoryId: 'rent', priority: 'HIGH' });
         const m = mount(<QuickAddModal edit={{ event: fact, scope: 'THIS' }} onClose={() => {}} onSuccess={() => {}} />);

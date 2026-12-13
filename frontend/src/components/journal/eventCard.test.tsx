@@ -340,6 +340,9 @@ describe('бронь в карточке записи (П3, решение 83)',
         expect(card(BOOKED)).toContain('отвязать');
         expect(card(FACT)).not.toContain('отвязать');
         expect(card({ ...FACT, parentEventId: null, parentPlanPriority: null })).not.toContain('отвязать');
+        // Доход по брони «Получено»: отвязанный обратно подсказкой не привязать — считался бы дважды (ревью П3).
+        expect(card({ ...BOOKED, type: 'INCOME' as const })).toContain('По брони «Аренда».');
+        expect(card({ ...BOOKED, type: 'INCOME' as const })).not.toContain('отвязать');
     });
     it('привязка и отвязка — одной ручкой, без «удалить и записать заново» — сторож по исходнику', () => {
         const src = readFileSync(new URL('./EventCard.tsx', import.meta.url), 'utf8');

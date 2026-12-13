@@ -171,7 +171,10 @@ export default function QuickAddModal({ onClose, onSuccess, preset, edit }: {
         return () => { gone = true; clearTimeout(wait); };
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [bqKey]);
-    const match = bqKey && booking?.key === bqKey ? booking.value : null;
+    // Пока сервер переспрашивает после правки, подсказка уходит — кроме принятой: согласие держится до нового ответа,
+    // иначе «Записать» сразу после правки писало бы мимо брони (ревью П3).
+    const match = !bqKey || !booking ? null : booking.key === bqKey ? booking.value
+        : booking.value && booking.value.id === bookingOn ? booking.value : null;
     const linked = match && bookingOn === match.id ? match : null;
     // Запись к брони — уже в плане: «Частями» у неё не бывает (срез 4, п. 1).
     const creditShown = creditAllowed && !linked;

@@ -212,11 +212,14 @@ export default function EventCard({ event: e, today, pay, held, onClose, onEdit,
                                 {factNote(e)}<ChevronRight size={14} strokeWidth={2} className="shrink-0" />
                             </button>
                             : <span className="px-1 text-sf-label text-sf-muted">{factNote(e)}</span>}
-                        {/* Отвязать (П3, решение 83): запись снова без брони, бронь держит сумму; перепривязать — строкой ниже. */}
-                        <button type="button" disabled={busy} onClick={() => act(() => setFactBooking(e.id, null), () => {})}
-                            className={BOOKING_LINK}>
-                            отвязать
-                        </button>
+                        {/* Отвязать (П3, решение 83): запись снова без брони, бронь держит сумму; перепривязать — строкой ниже.
+                            Только у траты: доход и перевод подсказкой обратно не привязать. */}
+                        {e.type === 'EXPENSE' && (
+                            <button type="button" disabled={busy} onClick={() => act(() => setFactBooking(e.id, null), () => {})}
+                                className={BOOKING_LINK}>
+                                отвязать
+                            </button>
+                        )}
                     </div>
                 )
                 : <span className="px-1 text-sf-label text-sf-muted">{factNote(e)}</span>)}
