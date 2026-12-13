@@ -348,7 +348,8 @@ final class PlanTools {
             // A rejection on replay does not resolve a previously lost response.
             if (error.rejectedWrite() && !row.outcome.equals("unknown")) {
                 row.outcome = "rejected";
-                row.message = error.accessDenied() ? ACCESS_DENIED : WRITE_REJECTED;
+                row.message = error.accessDenied() ? ACCESS_DENIED
+                        : error.quotaExceeded() ? HTTP_WRITE_QUOTA : WRITE_REJECTED;
             } else {
                 row.outcome = "unknown";
                 row.message = WRITE_UNKNOWN;

@@ -220,12 +220,12 @@ class EntryDraftRows {
                             .put("recorded", money(plan.recorded()))));
         }
         var saved = isPlan(item.kind())
-                ? eventService.createIdempotent(key, new FinancialEventCreateDto(item.date(), category, type,
+                ? eventService.createDraftPlan(key, new FinancialEventCreateDto(item.date(), category, type,
                         item.amount(), item.priority(), item.name(), null, null, null))
                 : item.planId() == null
-                    ? eventService.createStandaloneFact(key, new StandaloneFactCreateDto(item.date(), category, type,
+                    ? eventService.createDraftStandaloneFact(key, new StandaloneFactCreateDto(item.date(), category, type,
                             item.amount(), item.name(), item.priority(), null, item.onCredit()))
-                    : eventService.createLinkedFact(item.planId(), key, new FactCreateDto(item.date(), item.amount(),
+                    : eventService.createDraftLinkedFact(item.planId(), key, new FactCreateDto(item.date(), item.amount(),
                             item.name(), item.priority(), null));
         if (saved.parentEventId() != null) {
             item.view().put("parentEventId", saved.parentEventId().toString());

@@ -371,7 +371,7 @@ public final class SelfinMcp {
             if (exception.consentRequired()) return error(CONSENT_REQUIRED);
             return error(exception.accessDenied()
                     ? ACCESS_DENIED
-                    : API_REJECTED);
+                    : exception.quotaExceeded() ? HTTP_WRITE_QUOTA : API_REJECTED);
         } catch (IOException exception) {
             return error(API_FAILED);
         } catch (InterruptedException exception) {

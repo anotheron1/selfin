@@ -129,7 +129,7 @@ final class SelfinClient {
                     : HttpRequest.BodyPublishers.ofByteArray(JSON.writeValueAsBytes(input)));
             if (input != null) builder.header("Content-Type", "application/json");
         }
-        var response = exchange(builder.build(), 200, 201, 400, 404, 409, 410, 422);
+        var response = exchange(builder.build(), 200, 201, 400, 404, 409, 410, 422, 429);
         Map<String, Object> result;
         try {
             result = JSON.readValue(response.body(), new TypeRef<Map<String, Object>>() {});
@@ -327,9 +327,13 @@ final class SelfinClient {
             return status == 403;
         }
 
+        boolean quotaExceeded() {
+            return status == 429;
+        }
+
         boolean rejectedWrite() {
             return switch (status) {
-                case 400, 403, 404, 422 -> true;
+                case 400, 403, 404, 422, 429 -> true;
                 default -> false;
             };
         }

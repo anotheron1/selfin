@@ -147,7 +147,8 @@ final class EntryTools {
         } catch (IOException | RuntimeException error) {
             if (!retry && error instanceof SelfinClient.ApiException api && api.rejectedWrite()) {
                 approvals.remove(id);
-                return outcome(id, "rejected", api.accessDenied() ? ACCESS_DENIED : WRITE_REJECTED);
+                return outcome(id, "rejected", api.accessDenied() ? ACCESS_DENIED
+                        : api.quotaExceeded() ? HTTP_WRITE_QUOTA : WRITE_REJECTED);
             }
             markUncertain(id);
             return outcome(id, "unknown", WRITE_UNKNOWN);

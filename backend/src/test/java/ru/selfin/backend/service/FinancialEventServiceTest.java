@@ -38,7 +38,7 @@ class FinancialEventServiceTest {
     // Build service and inject the @Lazy TargetFundService + RecurringRuleService via reflection
     private final FinancialEventService service;
     {
-        service = new FinancialEventService(eventRepository, categoryRepository, targetFundRepository, categoryService, Clock.systemDefaultZone(), ruleService, mock(WishlistArtifactService.class));
+        service = new FinancialEventService(eventRepository, mock(McpWriteQuota.class), categoryRepository, targetFundRepository, categoryService, Clock.systemDefaultZone(), ruleService, mock(WishlistArtifactService.class));
         try {
             var field = FinancialEventService.class.getDeclaredField("targetFundService");
             field.setAccessible(true);
