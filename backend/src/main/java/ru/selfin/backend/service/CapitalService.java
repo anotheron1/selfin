@@ -345,10 +345,12 @@ public class CapitalService {
         List<LinkedDebt> out = new ArrayList<>(debts.size());
         for (CapitalItem d : debts) {
             CapitalSnapshotProjection v = valued.get(d.getId());
-            // Платёж в день оценки уже в ней: человек вводит число банка после платежа.
+            // Платёж в день оценки уже в ней: человек вводит число банка после платежа. Досрочка — и записанная
+            // не позже оценки: окно запроса — от самой ранней оценки, оценка этого долга может быть позже.
             TreeMap<YearMonth, BigDecimal> paid = new TreeMap<>();
             for (FinancialEventRepository.RulePayment p : payments) {
-                if (p.getRuleId().equals(d.getPaymentRuleId()) && p.getDate().isAfter(v.getValuedAt())) {
+                if (p.getRuleId().equals(d.getPaymentRuleId()) && p.getDate().isAfter(v.getValuedAt())
+                        && p.getRecordedOn().isAfter(v.getValuedAt())) {
                     paid.merge(YearMonth.from(p.getDate()), p.getAmount(), BigDecimal::add);
                 }
             }
@@ -357,8 +359,14 @@ public class CapitalService {
         return out;
     }
 
+    /** Записи нет — платёж стоит датой брони. */
     private record ReleasedPayment(UUID getRuleId, LocalDate getDate, BigDecimal getAmount)
-            implements FinancialEventRepository.RulePayment {}
+            implements FinancialEventRepository.RulePayment {
+        @Override
+        public LocalDate getRecordedOn() {
+            return getDate;
+        }
+    }
 
     /**
      * Платежи без записи (решение 82): брони серий, которые сняло обновление остатка основной, — остатком, не покрытым

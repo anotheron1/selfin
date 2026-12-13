@@ -309,6 +309,28 @@ class DebtPaymentLinkIT {
     }
 
     @Test
+    @DisplayName("V45: досрочка уже в оценке — и когда рядом другой долг, оценённый раньше")
+    void earlyRecorded_thenRevalued_otherDebtValuedEarlier() throws Exception {
+        checkpoint(today.minusDays(40), 500_000);
+        JsonNode plan = mortgageSeries(29_978);
+        UUID debt = debt(5_000_000, today.minusDays(10));
+        setPayment(debt, plan.get("recurringRuleId").asText(), "6");
+        UUID other = item("LIABILITY", "Кредит", 300_000, today.minusDays(20));
+        setPayment(other, series(10_000, "HIGH", "Кредит IT").get("recurringRuleId").asText(), "12");
+        UUID ahead = UUID.fromString(plan.get("id").asText());
+        jdbc.update("UPDATE financial_events SET date = ? WHERE id = ?", today.plusDays(10), ahead);
+        fact(ahead, 29_978);
+        assertThat(dec(getJson("/api/v1/capital/items/" + debt), "currentValue")).isEqualByComparingTo("4995022");
+
+        mockMvc.perform(post("/api/v1/capital/items/{id}/revaluations", debt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("value", 4_990_000, "valuedAt", today.toString()))))
+                .andExpect(status().is2xxSuccessful());
+
+        assertThat(dec(getJson("/api/v1/capital/items/" + debt), "currentValue")).isEqualByComparingTo("4990000");
+    }
+
+    @Test
     @DisplayName("V45: привязать можно только к долгу и только бронь расхода; брони — в списке с именем и суммой")
     void payment_validationAndOptions() throws Exception {
         JsonNode plan = mortgageSeries(29_978);

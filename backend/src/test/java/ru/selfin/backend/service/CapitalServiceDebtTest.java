@@ -73,6 +73,17 @@ class CapitalServiceDebtTest {
     }
 
     @Test
+    @DisplayName("V45: досрочка, записанная в день оценки, уже в ней — окно запроса от оценки другого долга её не вернёт в тело")
+    void earlyRecordedUpToValuation_notAgain() {
+        stubDebt("0");
+        when(eventRepo.findRuleFactPayments(any(), any(), any())).thenReturn(List.of(
+                new Paid(rule, LocalDate.of(2026, 11, 1), new BigDecimal("1000"), VALUED),
+                new Paid(rule, LocalDate.of(2026, 11, 1), new BigDecimal("400"), VALUED.plusDays(1))));
+
+        assertThat(service.linkedDebtsAt(TODAY).get(0).remaining()).isEqualByComparingTo("9600");
+    }
+
+    @Test
     @DisplayName("V45: долг без оценки на дату в расчёт не идёт")
     void noValuationYet_skipped() {
         CapitalItem debt = CapitalItem.builder().id(item).kind(CapitalItemKind.LIABILITY)
@@ -273,10 +284,10 @@ class CapitalServiceDebtTest {
         return snap;
     }
 
-    private record Paid(UUID getRuleId, LocalDate getDate, BigDecimal getAmount)
+    private record Paid(UUID getRuleId, LocalDate getDate, BigDecimal getAmount, LocalDate getRecordedOn)
             implements FinancialEventRepository.RulePayment {}
 
     private FinancialEventRepository.RulePayment payment(LocalDate date, String amount) {
-        return new Paid(rule, date, new BigDecimal(amount));
+        return new Paid(rule, date, new BigDecimal(amount), date);
     }
 }
