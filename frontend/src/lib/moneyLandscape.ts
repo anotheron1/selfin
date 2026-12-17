@@ -116,7 +116,10 @@ interface MoneyFrame {
 
 const baseFirs = (vx: number): Fir[] => [[vx - 34, 15, 5.5], [vx - 27, 21, 6.5], [vx + 30, 17, 6], [vx + 37, 12, 5], [vx - 46, 11, 4.5]];
 
-/** 390 × 360 — шапка T4-1d и T5-E*; 1440 × 300 — T5-Wd. */
+/**
+ * 390 × 360 — шапка T4-1d и T5-E*; 1440 — T5-Wd, 300 и ещё 14 под скруглением листа: на доске лист кончается у луга, а здесь
+ * заходит на небо на 14 px (как на 390), и без них луг с посёлком ушёл бы под лист.
+ */
 export const MONEY_FRAMES: Record<MoneySize, MoneyFrame> = {
     narrow: {
         w: 390, h: 360, maxH: 118,
@@ -134,13 +137,13 @@ export const MONEY_FRAMES: Record<MoneySize, MoneyFrame> = {
         haze: { far: [120, 226, 0.95], mid: [190, 262, 0.85], near: [270, 300, 0.3] },
     },
     wide: {
-        w: 1440, h: 300, maxH: 118,
+        w: 1440, h: 314, maxH: 118,
         far: x => 196 - 6 * g(x, 160, 160) + 5 * g(x, 1340, 140),
         mid: x => 232 - 6 * g(x, 520, 260),
         near: x => 268 - 34 * g(x, 1230, 150) - 5 * g(x, 330, 180),
         meadow: x => 284 - 5 * g(x, 600, 220) + 3 * g(x, 1240, 160),
         mainX: 430, slots: [[1000], [1000, 720], [1000, 700, 1250]], moreX: 860, thingsEnd: 640,
-        road: (vx, vy) => `M600,300 Q584,${r1(vy + 14)} ${r1(vx + 2)},${r1(vy - 0.5)} L${r1(vx + 7)},${r1(vy - 0.5)} Q610,${r1(vy + 12)} 652,300 Z`,
+        road: (vx, vy) => `M596,314 Q584,${r1(vy + 14)} ${r1(vx + 2)},${r1(vy - 0.5)} L${r1(vx + 7)},${r1(vy - 0.5)} Q610,${r1(vy + 12)} 656,314 Z`,
         villageFirs: vx => [...baseFirs(vx), [vx + 120, 13, 5], [vx + 128, 18, 6]],
         hillFirs: Array.from({ length: 30 }, (_, i): Fir => [1060 + i * 12 + 5 * rnd(i, 5), 14 + 18 * rnd(i, 6), 6 + 3 * rnd(i, 7)]),
         debtRidge: { base: x => 172 + 3 * Math.sin(x / 23), peaks: [[150, 26, 173, 21], [520, 18, 173, 22], [860, 16, 174, 23], [1330, 30, 173, 24]] },
@@ -247,6 +250,9 @@ const LINES = 5;
 /** Имя у горы — коротко: длинное налезало бы на соседнюю вершину. */
 const short = (s: string, n = 14) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
 
+/** Ширина подписи на глаз: имя кеглем 11, сумма 12,5, жирнее. */
+const labelW = (name: string, sum: string) => Math.max(name.length * 6.2, sum.length * 7.6);
+
 const over = (x: number, y: number, name: string, sum: string): MoneyLabel =>
     ({ x: r1(x), y: r1(y - 30), anchor: 'middle', lead: [r1(x), r1(y - 3), r1(x), r1(y - 12)], name, sum });
 
@@ -310,9 +316,14 @@ export function buildMoneyLandscape(d: MoneyData, size: MoneySize): MoneyScape {
     if (d.debtTotal > 0) {
         const dr = f.debtRidge;
         debtRidge = area(ridge(dr.base, dr.peaks.map(([x, h, b, s]) => peak(x, h, b, s)), f.w), f.h);
-        const { x, y, lead } = f.debtLabel;
+        const { x, lead } = f.debtLabel;
+        const sum = fmtPeak(d.debtTotal);
+        // Корнем основная часто встаёт на высоту подписи долгов: тогда подпись долгов — над ней, пунктир до хребта длиннее.
+        const main = mainPeak ? peaks[0] : null;
+        const y = main && Math.abs(main.y - f.debtLabel.y) < 30 && x + labelW('Долги', sum) > main.x - labelW(main.name, main.sum) / 2
+            ? main.y - 32 : f.debtLabel.y;
         debts = {
-            x, y, anchor: 'start', lead, name: 'Долги', sum: fmtPeak(d.debtTotal),
+            x, y, anchor: 'start', lead: [lead[0], lead[1], lead[2], Math.min(lead[3], y + 18)], name: 'Долги', sum,
             lines: lines(d.debts),
             hit: { x: x - 8, y: y - 16, w: 104, h: lead[1] - y + 18 },
         };

@@ -66,7 +66,7 @@ describe('горы «Денег»', () => {
     });
     it('1440 — та же сцена по всей ширине', () => {
         const w = scene(null, 'wide');
-        expect(w).toContain('viewBox="0 0 1440 300"');
+        expect(w).toContain('viewBox="0 0 1440 314"');
         expect(w).toContain('>НЗ<');
     });
     it('нет вещей и долгов — нет посёлка, дороги, хребта и их подписей', () => {
@@ -91,7 +91,7 @@ describe('опись шапки «Денег» (было в каркасе — �
     it('1. небо градиентом', () => expect(html).toContain('var(--sf-sky-top)_0%,var(--sf-sky-mid)_52%,var(--sf-sky-bottom)_100%'));
     it('2. вместо мини-пейзажа — горы «Денег», на 390 и на 1440', () => {
         expect(html).toContain('viewBox="0 0 390 360"');
-        expect(html).toContain('viewBox="0 0 1440 300"');
+        expect(html).toContain('viewBox="0 0 1440 314"');
     });
     it('3–4. «Свободно до …» и число — ссылкой на «Сегодня»', () => {
         expect(html).toMatch(/<a [^>]*href="\/"[^>]*>.*Свободно до 25 нояб\./);

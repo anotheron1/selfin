@@ -85,8 +85,8 @@ describe.each(['narrow', 'wide'] as const)('горы, %s', size => {
     const f = MONEY_FRAMES[size];
     const m = buildMoneyLandscape(BOARD, size);
 
-    it('рамка — 390 × 360 и 1440 × 300', () => {
-        expect([m.w, m.h]).toEqual(size === 'narrow' ? [390, 360] : [1440, 300]);
+    it('рамка — 390 × 360 и 1440 × 300 и 14 под скруглением листа', () => {
+        expect([m.w, m.h]).toEqual(size === 'narrow' ? [390, 360] : [1440, 314]);
         noNaN(m);
     });
     it('основная — вершиной среднего слоя, накопительные — дальнего', () => {
@@ -111,6 +111,19 @@ describe.each(['narrow', 'wide'] as const)('горы, %s', size => {
         expect(m.debtRidge).not.toBeNull();
         expect([m.debts!.name, m.debts!.sum.replace(/\s/g, ' ')]).toEqual(['Долги', '335 000']);
         expect(m.debts!.lines.map(l => l.name)).toEqual(['Кредит на машину', 'Кредитка']);
+    });
+    it('подпись долгов не налезает на подпись основной: сошлись по высоте — долги выше, пунктир до хребта', () => {
+        expect(m.debts!.y).toBe(f.debtLabel.y);   // основная 48 800 — подпись выше подписи долгов, как на T4-1d
+        const e = buildMoneyLandscape({ ...BOARD, main: 24_500 }, size);
+        const mainY = label(e, 'Основная').y;
+        if (size === 'narrow') {
+            expect(Math.abs(mainY - f.debtLabel.y)).toBeLessThan(30);
+            expect(e.debts!.y).toBe(mainY - 32);
+            expect(e.debts!.lead[1]).toBe(f.debtLabel.lead[1]);
+            expect(e.debts!.lead[3]).toBe(e.debts!.y + 18);
+        } else {
+            expect(e.debts!.y).toBe(f.debtLabel.y);   // на 1440 основная далеко справа от подписи долгов
+        }
     });
     it('зона нажатия посёлка больше рисунка', () => {
         expect(m.village!.hit.w).toBeGreaterThanOrEqual(44);
