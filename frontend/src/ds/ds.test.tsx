@@ -146,4 +146,10 @@ describe('пейзаж ночью — N1 (канон пейзажа, разде�
     it('подписи дат на склоне ночью читаются: 6,1 : 1 на «с обычными», как на доске', () => {
         expect(contrast(resolve(dark, '--sf-land-label'), resolve(dark, '--sf-usual'))).toBeGreaterThanOrEqual(6);
     });
+
+    it('вещи «Денег» ночью видны и на ближнем гребне за ними, и на лугу под ними', () => {
+        // Днём гребень светлый, и тёмный силуэт виден сам; ночью гребень — самый тёмный слой.
+        expect(contrast(resolve(dark, '--sf-land-thing'), resolve(dark, '--sf-land-near'))).toBeGreaterThanOrEqual(2.4);
+        expect(contrast(resolve(dark, '--sf-land-thing'), resolve(dark, '--sf-slope'))).toBeGreaterThanOrEqual(1.6);
+    });
 });
