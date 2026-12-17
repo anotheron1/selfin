@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildLandscape, monotoneCurve, LAND_FRAMES } from './landscape';
+import { buildLandscape, monotoneCurve, LAND_ART, LAND_FRAMES, FAR_RIDGE, MINI_ART, ridgeTo } from './landscape';
 import type { PocketResponse, UpcomingItem } from '../types/api';
 
 type Point = PocketResponse['trajectory'][number];
@@ -119,8 +119,8 @@ describe('buildLandscape — точки и даты', () => {
     it('даты: «сегодня» слева, последний день срока — справа, не больше, чем влезает', () => {
         const days = Array.from({ length: 13 }, (_, i) => 48_800 - i * 2_000);
         const narrow = buildLandscape(pocket(days), 'narrow');
-        expect(narrow.labels[0]).toEqual({ x: N.x0, text: 'сегодня', anchor: 'start' });
-        expect(narrow.labels[narrow.labels.length - 1]).toEqual({ x: N.x1, text: '24 нояб.', anchor: 'end' });
+        expect(narrow.labels[0]).toMatchObject({ x: N.x0, text: 'сегодня', anchor: 'start' });
+        expect(narrow.labels[narrow.labels.length - 1]).toMatchObject({ x: N.x1, text: '24 нояб.', anchor: 'end' });
         expect(narrow.labels.length).toBeLessThanOrEqual(N.maxLabels);
         expect(buildLandscape(pocket(days), 'wide').labels.length).toBeLessThanOrEqual(W.maxLabels);
     });
@@ -132,5 +132,59 @@ describe('monotoneCurve', () => {
         const ys = [...d.matchAll(/C[\d.,\s-]+/g)].flatMap(m => m[0].slice(1).trim().split(/\s+/).map(p => Number(p.split(',')[1])));
         expect(Math.min(...ys)).toBeGreaterThanOrEqual(10);
         expect(Math.max(...ys)).toBeLessThanOrEqual(50);
+    });
+});
+
+describe('горы языком Ж (канон пейзажа, раздел 5)', () => {
+    const pointsOf = (s: string) => s.split(' ').map(p => p.split(',').map(Number));
+
+    it('на 390 — доска T4-1 как есть: дальние массивы и низ слоёв дымкой', () => {
+        expect(LAND_ART.narrow.layers[0].points).toBe(`0,270 ${FAR_RIDGE.map(p => p.join(',')).join(' ')} 390,270`);
+        expect(LAND_ART.narrow.layers.map(l => [l.haze.y0, l.haze.y1, l.haze.opacity])).toEqual([[30, 120, 0.95], [80, 130, 0.9], [118, 150, 0.35]]);
+        expect(LAND_ART.narrow.firs.match(/M/g)).toHaveLength(8);
+        expect(LAND_ART.narrow.layers.map(l => l.fill)).toEqual(['var(--sf-land-far)', 'var(--sf-land-mid)', 'var(--sf-land-near)']);
+    });
+
+    it('на 1440 — те же формы на 34 ниже, как T5-W, по всей ширине', () => {
+        const far = pointsOf(LAND_ART.wide.layers[0].points);
+        expect(far.slice(0, 3)).toEqual([[0, 300], [0, 124], [44, 104]]);
+        expect(far[far.length - 1][0]).toBeGreaterThanOrEqual(1440);
+        expect(LAND_ART.wide.layers[0].haze).toMatchObject({ y0: 64, y1: 154 });
+        expect(LAND_ART.wide.firs.match(/M/g)).toHaveLength(23);
+    });
+
+    it('даль шире 390 — кусками: первый как есть, второй зеркально и ниже; не растягивается, стыки без разрывов', () => {
+        const wide = ridgeTo(FAR_RIDGE, 1440);
+        expect(wide.slice(0, FAR_RIDGE.length)).toEqual(FAR_RIDGE);
+        expect(wide.every(([x], i) => i === 0 || x > wide[i - 1][0])).toBe(true);
+        const step = (pts: [number, number][]) => Math.max(...pts.slice(1).map(([x], i) => x - pts[i][0]));
+        expect(step(wide)).toBeLessThanOrEqual(step(FAR_RIDGE) * 1.1 + 1e-9);
+        // Вершина 236,14 во втором куске — зеркально, на 1,1 шире и на 0,7 ниже от прямой между концами.
+        const mirror = wide.find(([x]) => Math.abs(x - (390 + (390 - 236) * 1.1)) < 1e-6);
+        expect(mirror?.[1]).toBeCloseTo(75.5 - (75.5 - 14) * 0.7, 0);
+    });
+
+    it('мини-пейзаж шапки — те же горы втрое ниже, ближний гребень на 84 из 104, ёлки уже', () => {
+        expect(MINI_ART).toMatchObject({ w: 1440, h: 104 });
+        const near = pointsOf(MINI_ART.layers[2].points);
+        expect(near[1]).toEqual([0, 84]);
+        expect(Math.min(...pointsOf(MINI_ART.layers[0].points).map(([, y]) => y))).toBeGreaterThan(40);
+        expect(MINI_ART.firs.startsWith('M211.8,')).toBe(true);   // ель 214 шириной 8 · 0,55
+    });
+
+    it('подпись солнца — под диском', () => {
+        const m = buildLandscape(pocket([48_800, 17_000, 97_000], {
+            horizonEnd: '2026-11-14', incomes: { '2026-11-14': income('2026-11-14', 80_000, 'Зарплата') },
+        }), 'narrow');
+        expect(m.sun).toMatchObject({ x: 300, y: 60, r: 22 });
+        expect(m.sun!.captionY).toBeGreaterThan(m.sun!.y + m.sun!.r + 10);
+    });
+});
+
+describe('строка дат и ноль шкалы', () => {
+    it('ноль всегда выше строки дат: есть вода — строка дат под ней', () => {
+        for (const f of [N, W]) expect(f.zeroBase).toBeLessThan(f.labelY);
+        const wet = buildLandscape(pocket([48_800, -2_000, 20_000]), 'narrow');
+        expect(wet.water && wet.zeroY < N.labelY).toBe(true);
     });
 });

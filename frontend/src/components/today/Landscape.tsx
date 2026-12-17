@@ -1,14 +1,36 @@
 import type { ReactNode } from 'react';
-import { buildLandscape, type LandSize, type LandscapeModel } from '../../lib/landscape';
+import { buildLandscape, LAND_ART, LAND_COLORS, type LandArt, type LandSize, type LandscapeModel } from '../../lib/landscape';
 import { fmtDayShort, fmtRub } from '../../lib/format';
 import type { PocketResponse } from '../../types/api';
-import { LAND_ART } from './landscapeArt';
-
-const ART_FILL = { far: 'var(--sf-land-far)', mid: 'var(--sf-land-mid)', near: 'var(--sf-land-near)', tree: 'var(--sf-land-tree)' };
 
 /**
- * Пейзаж «Сегодня» и первого входа: склон — остаток по дням (спека среза 2, п. 2; доски Zh2-390, Zh2-1440-7t, Zh2-G7b).
- * Рисует только то, что посчитал `buildLandscape`. Поверх — `overlay`: точка «впритык», флажки первого входа.
+ * Горы языка Ж — три слоя, у низа каждого дымка цветом воздуха, ёлки на ближнем гребне (канон пейзажа, раздел 5).
+ * `id` — приставка градиентов: у каждого svg на странице свои.
+ */
+export function LandArtLayers({ art, id }: { art: LandArt; id: string }) {
+    return <>
+        <defs>
+            {art.layers.map((l, i) => (
+                <linearGradient key={i} id={`${id}-air-${i}`} gradientUnits="userSpaceOnUse" x1="0" y1={l.haze.y0} x2="0" y2={l.haze.y1}>
+                    <stop offset="0" stopColor={l.haze.air} stopOpacity="0" />
+                    <stop offset="1" stopColor={l.haze.air} stopOpacity={l.haze.opacity} />
+                </linearGradient>
+            ))}
+        </defs>
+        {art.layers.map((l, i) => (
+            <g key={i}>
+                <polygon points={l.points} fill={l.fill} />
+                <polygon points={l.points} fill={`url(#${id}-air-${i})`} />
+            </g>
+        ))}
+        <path d={art.firs} fill={LAND_COLORS.near} />
+    </>;
+}
+
+/**
+ * Пейзаж «Сегодня» и первого входа: склон — остаток по дням (спека среза 2, п. 2; доски Zh2-390, Zh2-1440-7t, Zh2-G7b),
+ * горы — языком Ж (доски T4-1, T5-W, T5-G). Рисует только то, что посчитал `buildLandscape`. Поверх — `overlay`:
+ * точка «впритык», флажки первого входа.
  */
 export function Landscape({ data, size, selectedDate, onDay, dashedSun = false, overlay }: {
     data: PocketResponse;
@@ -23,7 +45,11 @@ export function Landscape({ data, size, selectedDate, onDay, dashedSun = false, 
     const m = buildLandscape(data, size);
     const f = m.frame;
     const waterId = `sf-water-${size}`;
+    const glowId = `sf-glow-${size}`;
     const low = m.low;
+    // Даты — тише белого на тёмном слое «с обычными» (П10, 4,8 : 1). Без него они на светлом склоне, а с водой — под ней
+    // (ноль шкалы всегда выше строки дат): там белым жирным, как было, — цвет Ж дал бы 2,9 : 1.
+    const quiet = m.usualPath !== null && !m.water;
     const selected = selectedDate ? m.points.find(p => p.date === selectedDate) : undefined;
     const aria = `Остаток по дням: сегодня ${fmtRub(data.trajectory[0]?.balance ?? 0)}`
         + (low ? `, самый низкий — ${fmtRub(data.minPoint.balance)}, ${fmtDayShort(data.minPoint.date)}` : '')
@@ -36,24 +62,34 @@ export function Landscape({ data, size, selectedDate, onDay, dashedSun = false, 
                     <stop offset="0" stopColor="var(--sf-water)" stopOpacity=".58" />
                     <stop offset="1" stopColor="var(--sf-water-deep)" stopOpacity=".8" />
                 </linearGradient>
+                <radialGradient id={glowId}>
+                    <stop offset="0" stopColor={LAND_COLORS.glow} stopOpacity=".95" />
+                    <stop offset=".35" stopColor={LAND_COLORS.glow} stopOpacity=".45" />
+                    <stop offset="1" stopColor={LAND_COLORS.glow} stopOpacity="0" />
+                </radialGradient>
+                {/* Свечение выше края пейзажа: тает к краю, а не обрывается ровной линией. */}
+                <linearGradient id={`${glowId}-fade`} gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2={f.sunY}>
+                    <stop offset="0" stopColor="#FFFFFF" stopOpacity="0" />
+                    <stop offset="1" stopColor="#FFFFFF" stopOpacity="1" />
+                </linearGradient>
+                <mask id={`${glowId}-mask`}><rect width={m.w} height={m.h} fill={`url(#${glowId}-fade)`} /></mask>
             </defs>
+            {/* Солнце — свет, а не мишень (П9): диск со свечением, за плечом дальней горы. */}
             {m.sun && !dashedSun && (
-                <g>
-                    <circle cx={m.sun.x} cy={m.sun.y} r={m.sun.r[0]} fill="var(--sf-orb)" fillOpacity=".12" />
-                    <circle cx={m.sun.x} cy={m.sun.y} r={m.sun.r[1]} fill="var(--sf-orb)" fillOpacity=".2" />
-                    <circle cx={m.sun.x} cy={m.sun.y} r={m.sun.r[2]} fill="var(--sf-orb)" />
+                <g data-layer="sun">
+                    <circle cx={m.sun.x} cy={m.sun.y} r={m.sun.r * 6} fill={`url(#${glowId})`} mask={`url(#${glowId}-mask)`} />
+                    <circle cx={m.sun.x} cy={m.sun.y} r={m.sun.r} fill={LAND_COLORS.sun} />
                 </g>
             )}
+            <LandArtLayers art={LAND_ART[size]} id={`sf-land-${size}`} />
+            {/* Пунктирное солнце — подсказка, а не небо: поверх гор, чтобы «доход» читался. */}
             {dashedSun && (
                 <g>
-                    <circle cx={f.x1 - f.sunInset} cy={f.sunY} r={f.sunR[2]} fill="none" stroke="#C9A06B"
+                    <circle cx={f.x1 - f.sunInset} cy={f.sunY} r={f.sunR} fill="none" stroke="#C9A06B"
                         strokeWidth="1.5" strokeDasharray="3 5" />
                     <text x={f.x1 - f.sunInset} y={f.sunY + 4} fontSize="11" textAnchor="middle" fill="var(--sf-kind-ozh)">доход</text>
                 </g>
             )}
-            {LAND_ART[size].map((s, i) => s.tag === 'polygon'
-                ? <polygon key={i} points={s.v} fill={ART_FILL[s.layer]} />
-                : <path key={i} d={s.v} fill={ART_FILL[s.layer]} />)}
             <path d={m.slopePath} fill="var(--sf-slope)" />
             {m.usualPath && <path d={m.usualPath} fill="var(--sf-usual)" />}
             {m.mistY !== null && m.mistY < m.zeroY && (
@@ -69,8 +105,8 @@ export function Landscape({ data, size, selectedDate, onDay, dashedSun = false, 
             )}
             {m.smallSuns.map((s, i) => <circle key={i} cx={s.x} cy={s.y} r={s.r} fill="var(--sf-orb)" data-layer="small-sun" />)}
             {m.labels.map(l => (
-                <text key={l.text + l.x} x={l.x} y={f.labelY} fontSize={size === 'wide' ? 12 : 11} fontWeight="600"
-                    textAnchor={l.anchor} fill="#FFFFFF">{l.text}</text>
+                <text key={l.text + l.x} x={l.x} y={f.labelY} fontSize={size === 'wide' ? 12 : 11} fontWeight={quiet ? 500 : 600}
+                    letterSpacing={quiet ? '.02em' : undefined} textAnchor={l.anchor} fill={quiet ? LAND_COLORS.label : '#FFFFFF'}>{l.text}</text>
             ))}
             {selected && (
                 <g>
