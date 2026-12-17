@@ -14,13 +14,20 @@ import ru.selfin.backend.model.FinancialEvent;
 import ru.selfin.backend.model.RecurringRule;
 import ru.selfin.backend.model.enums.EventType;
 import ru.selfin.backend.model.enums.Priority;
+import ru.selfin.backend.model.enums.RecurringFrequency;
 import ru.selfin.backend.repository.FinancialEventRepository;
 import ru.selfin.backend.repository.RecurringRuleRepository;
 
 import java.math.BigDecimal;
 import java.time.Clock;
+import java.time.DayOfWeek;
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 @Service
 @RequiredArgsConstructor
@@ -112,8 +119,20 @@ public class RecurringRuleService {
         // после правки серии ссылки не несут, его опознают по удалённым (CreditPaymentsIT.editedRule_stillRecognized).
         // Читаем ДО удаления: после него строк серии с целью уже нет.
         java.util.UUID fundId = fundOf(locked);
+        // П4 (решение 84): что человек сам сделал со строками — тоже до удаления: оно снимет сдвинутые и сотрёт их след.
+        // Период — по дате правила строки: перенесённый в чужой месяц платёж остаётся платежом своего месяца.
+        RecurringFrequency freq = locked.getFrequency();
+        Map<LocalDate, LocalDate> shiftedTo = new HashMap<>();
+        Set<LocalDate> skipped = new HashSet<>();
+        for (FinancialEvent own : eventRepo.findOwnByRule(locked.getId())) {
+            LocalDate period = periodStart(freq, own.getRuleDate());
+            if (own.isDeleted()) skipped.add(period); else shiftedTo.put(period, own.getDate());
+        }
         eventRepo.softDeleteUnpaidPlanEventsByRuleFromDate(locked.getId(), from);
-        java.util.Set<LocalDate> preserved = eventRepo.findPreservedDatesByRule(locked.getId());
+        // Период с оплаченной строкой занят: смена числа не ставит в нём вторую (ревью Gemini на #282).
+        Set<LocalDate> paid = new HashSet<>();
+        eventRepo.findPreservedDatesByRule(locked.getId()).forEach(d -> paid.add(periodStart(freq, d)));
+        Set<LocalDate> taken = new HashSet<>(eventRepo.findLiveDatesByRule(locked.getId()));
 
         // @Modifying(clearAutomatically) выше очистил persistence context: locked и его
         // прокси категории отсоединены. Перечитываем правило, иначе сгенерированные события
@@ -122,11 +141,35 @@ public class RecurringRuleService {
         RecurringRule attached = ruleRepo.findById(locked.getId())
                 .orElseThrow(() -> new IllegalStateException("rule disappeared: " + locked.getId()));
 
-        List<FinancialEvent> fresh = generator.generate(attached, from, horizonEnd).stream()
-                .filter(e -> !preserved.contains(e.getDate()))
-                .toList();
-        fresh.forEach(e -> e.setTargetFundId(fundId));
+        List<FinancialEvent> fresh = new ArrayList<>();
+        for (FinancialEvent e : generator.generate(attached, from, horizonEnd)) {
+            LocalDate period = periodStart(freq, e.getDate());
+            if (paid.contains(period)) continue;
+            LocalDate to = shiftedTo.get(period);
+            if (to != null) {
+                // Сдвинутая: новые сумма, категория и характер серии, но дата — та, что выбрал человек.
+                e.setRuleDate(e.getDate());
+                e.setDate(to);
+                taken.add(to);
+            } else if (skipped.contains(period)) {
+                continue;
+            }
+            e.setTargetFundId(fundId);
+            fresh.add(e);
+        }
+        // В одной дате у серии одна строка (uq_events_rule_date_active): новое число правила, попавшее на строку, которую
+        // человек перенёс туда из соседнего периода, уступает ей — как и до П4 уступало оплаченной.
+        fresh.removeIf(e -> e.getRuleDate() == null && taken.contains(e.getDate()));
         eventRepo.saveAll(fresh);
+    }
+
+    /** Период серии, в который попадает дата: неделя с понедельника, месяц, год. В периоде у серии одна строка. */
+    static LocalDate periodStart(RecurringFrequency freq, LocalDate date) {
+        return switch (freq) {
+            case WEEKLY -> date.with(DayOfWeek.MONDAY);
+            case YEARLY -> date.withDayOfYear(1);
+            case MONTHLY -> date.withDayOfMonth(1);
+        };
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -178,13 +221,17 @@ public class RecurringRuleService {
         // startDate читаем ДО модифицирующего запроса: clearAutomatically отсоединяет
         // неинициализированный прокси правила, и любой доступ к нему после — LazyInitializationException.
         LocalDate ruleStart = rule.getStartDate();
+        // П4: строка, сдвинутая позже своей даты правила, — серия кончается до даты правила, иначе следующая
+        // перестройка поставила бы удалённый платёж обратно.
+        LocalDate from = triggerEvent.getRuleDate() != null && triggerEvent.getRuleDate().isBefore(triggerEvent.getDate())
+                ? triggerEvent.getRuleDate() : triggerEvent.getDate();
         boolean keepsEarlierOccurrences = scope == ru.selfin.backend.model.enums.ScopeEnum.FOLLOWING
-                && triggerEvent.getDate().isAfter(ruleStart);
-        LocalDate cutoff = keepsEarlierOccurrences ? triggerEvent.getDate() : ruleStart;
+                && from.isAfter(ruleStart);
+        LocalDate cutoff = keepsEarlierOccurrences ? from : ruleStart;
         eventRepo.softDeletePlanEventsByRuleFromDate(rule.getId(), cutoff);
 
         if (keepsEarlierOccurrences) {
-            rule.setEndDate(triggerEvent.getDate().minusDays(1));
+            rule.setEndDate(from.minusDays(1));
         } else {
             // FOLLOWING с головного повторения не оставляет ни одного будущего — эквивалент ALL.
             rule.setDeleted(true);

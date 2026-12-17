@@ -219,19 +219,24 @@ public interface FinancialEventRepository extends JpaRepository<FinancialEvent, 
 
     // --- Recurring ---
 
-    @Query("SELECT MAX(e.date) FROM FinancialEvent e " +
+    /**
+     * До какой даты серия уже расставлена — отсюда её продлевают ({@code RecurringRuleService.extendRule}): живые
+     * открытые строки и пропуски человека, по дате правила (П4). Иначе продление вернуло бы пропущенную последнюю
+     * строку и поставило вторую в период последней, сдвинутой раньше своего числа.
+     */
+    @Query("SELECT MAX(COALESCE(e.ruleDate, e.date)) FROM FinancialEvent e " +
            "WHERE e.recurringRule.id = :ruleId " +
-           "  AND e.deleted = false " +
-           "  AND e.status = 'PLANNED'")
+           "  AND ((e.deleted = false AND e.status = 'PLANNED') OR (e.deleted = true AND e.ruleDate IS NOT NULL))")
     Optional<LocalDate> findMaxActiveDateByRule(@Param("ruleId") UUID ruleId);
 
     /**
      * Снимает все открытые {@code PLANNED}-планы правила с {@code fromDate} при прекращении/удалении
      * серии ({@code deleteScope}): открытый остаток частично оплаченных планов также уходит из
      * прогноза, а уже записанные {@code FACT}-строки и {@code EXECUTED}-планы остаются.
+     * Сдвинутая строка теряет дату правила (П4): снятая с концом серии — не пропуск, продлят серию — встанет снова.
      */
     @Modifying(clearAutomatically = true, flushAutomatically = true)
-    @Query("UPDATE FinancialEvent e SET e.deleted = true, e.updatedAt = CURRENT_TIMESTAMP " +
+    @Query("UPDATE FinancialEvent e SET e.deleted = true, e.ruleDate = null, e.updatedAt = CURRENT_TIMESTAMP " +
            "WHERE e.recurringRule.id = :ruleId " +
            "  AND e.deleted = false " +
            "  AND e.status = 'PLANNED' " +
@@ -243,13 +248,15 @@ public interface FinancialEventRepository extends JpaRepository<FinancialEvent, 
      * Снимает только неоплаченные {@code PLANNED}-планы правила с {@code fromDate} при перестройке
      * серии ({@code regenerate}): частично оплаченные планы с живыми {@code FACT}-записями остаются
      * на месте, чтобы сохранить связи {@code parentEventId} и не плодить дубли при генерации.
+     * Сдвинутая строка (П4) снимается по периоду своей даты правила, и её след стирается: перестройка ставит её
+     * заново на ту же дату, а снятая с датой правила читалась бы пропуском.
      */
     @Modifying(clearAutomatically = true, flushAutomatically = true)
-    @Query("UPDATE FinancialEvent e SET e.deleted = true, e.updatedAt = CURRENT_TIMESTAMP " +
+    @Query("UPDATE FinancialEvent e SET e.deleted = true, e.ruleDate = null, e.updatedAt = CURRENT_TIMESTAMP " +
            "WHERE e.recurringRule.id = :ruleId " +
            "  AND e.deleted = false " +
            "  AND e.status = 'PLANNED' " +
-           "  AND e.date >= :fromDate " +
+           "  AND COALESCE(e.ruleDate, e.date) >= :fromDate " +
            "  AND NOT EXISTS (SELECT f.id FROM FinancialEvent f " +
            "                  WHERE f.parentEventId = e.id AND f.deleted = false)")
     int softDeleteUnpaidPlanEventsByRuleFromDate(@Param("ruleId") UUID ruleId,
@@ -262,11 +269,22 @@ public interface FinancialEventRepository extends JpaRepository<FinancialEvent, 
     Set<LocalDate> findExecutedDatesByRule(@Param("ruleId") UUID ruleId);
 
     /**
+     * Строки серии, которые человек сам пропустил (снятые) или сдвинул (живые): у них есть дата правила (П4, V47).
+     */
+    @Query("SELECT e FROM FinancialEvent e WHERE e.recurringRule.id = :ruleId AND e.ruleDate IS NOT NULL")
+    List<FinancialEvent> findOwnByRule(@Param("ruleId") UUID ruleId);
+
+    /** Даты живых строк серии: в одной дате у серии одна строка ({@code uq_events_rule_date_active}). */
+    @Query("SELECT e.date FROM FinancialEvent e WHERE e.recurringRule.id = :ruleId AND e.deleted = false")
+    Set<LocalDate> findLiveDatesByRule(@Param("ruleId") UUID ruleId);
+
+    /**
      * Даты плана правила, которые уже имеют записанный факт (исполненные целиком или оплаченные
      * частично): {@link #softDeleteUnpaidPlanEventsByRuleFromDate} их не снимает, а генератор при
-     * перестройке серии пропускает, чтобы не плодить дубли и не рвать связь с фактом.
+     * перестройке серии их период пропускает, чтобы не плодить дубли и не рвать связь с фактом.
+     * У сдвинутой строки — дата правила (П4): период — её.
      */
-    @Query("SELECT e.date FROM FinancialEvent e " +
+    @Query("SELECT COALESCE(e.ruleDate, e.date) FROM FinancialEvent e " +
            "WHERE e.recurringRule.id = :ruleId " +
            "  AND e.deleted = false " +
            "  AND (e.status = 'EXECUTED' OR EXISTS (SELECT f.id FROM FinancialEvent f " +

@@ -104,6 +104,15 @@ public class FinancialEvent implements FinancialRecord {
     @JoinColumn(name = "recurring_rule_id")
     private RecurringRule recurringRule;
 
+    /**
+     * Строку серии человек снял сам («Пропустить», «Удалить этот платёж», «Не было») или сдвинул «Изменить этот» —
+     * здесь дата правила, с которой он её снял (П4, решение 84; V47). NULL — строка стоит, как её поставило правило.
+     * Перестройка серии ({@code RecurringRuleService.regenerate}) по ней помнит период строки: пропущенную не
+     * возвращает, сдвинутую оставляет на её дате.
+     */
+    @Column(name = "rule_date")
+    private LocalDate ruleDate;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "event_kind", nullable = false)
     @Builder.Default

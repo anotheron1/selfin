@@ -17,7 +17,6 @@ import ru.selfin.backend.repository.*;
 
 import java.math.BigDecimal;
 import java.time.Clock;
-import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.util.*;
 import java.util.stream.Collectors;
@@ -459,6 +458,12 @@ public class FinancialEventService {
 
         if (scope == ScopeEnum.THIS) {
             Category category = resolveCategoryForUpdate(event.getCategory(), dto.type(), dto.categoryId());
+            // П4 (решение 84): сдвиг строки серии — серия помнит, с какой даты правила её сдвинули (первой);
+            // вернули на эту дату — строка снова идёт за серией.
+            if (rule != null && !Objects.equals(dto.date(), event.getDate())) {
+                if (event.getRuleDate() == null) event.setRuleDate(event.getDate());
+                else if (event.getRuleDate().equals(dto.date())) event.setRuleDate(null);
+            }
             applyDto(event, dto, category);
             FinancialEvent saved = eventRepository.save(event);
             // Ревью #45: плановую сумму только что могли поднять поверх уже уплаченного —
@@ -479,22 +484,27 @@ public class FinancialEventService {
         // Срез 3 п. 5: число/день недели серии могло смениться — правленая строка встаёт на новое
         // место своего периода (недели/месяца/года). Поэтому «этот и дальше» перестраивается с начала
         // периода, а не с даты строки: иначе сдвиг раньше прежнего снимал строку периода и не ставил новую.
+        // Сдвинутая строка (П4) — платёж периода своей даты правила, а стоит, может быть, в соседнем: перестройка — с более
+        // раннего из двух, чтобы захватить и её, и строку, стоящую на её дате. Дату в форме сменили — строка снова идёт
+        // за серией: новое число и есть то, что человек для неё выбрал.
         RecurringFrequency freq = rule.getFrequency() != null ? rule.getFrequency() : RecurringFrequency.MONTHLY;
-        LocalDate period = switch (freq) {
-            case WEEKLY -> event.getDate().with(DayOfWeek.MONDAY);
-            case YEARLY -> event.getDate().withDayOfYear(1);
-            case MONTHLY -> event.getDate().withDayOfMonth(1);
-        };
+        LocalDate period = RecurringRuleService.periodStart(freq, event.getDate());
+        if (event.getRuleDate() != null) {
+            LocalDate own = RecurringRuleService.periodStart(freq, event.getRuleDate());
+            if (own.isBefore(period)) period = own;
+            if (!Objects.equals(dto.date(), event.getDate())) event.setRuleDate(null);
+        }
+        LocalDate responseFrom = period;
         LocalDate regenerateFrom = (scope == ScopeEnum.FOLLOWING) ? period : rule.getStartDate();
         ruleService.regenerate(rule, regenerateFrom);
 
         // Ответ — строка серии с начала того же периода: regenerate заменил строки, и прежней даты
         // может уже не быть. Раньше её искали по старой дате и отвечали 500.
         return eventRepository.findFirstByRecurringRuleIdAndDeletedFalseAndDateGreaterThanEqualOrderByDateAsc(
-                        rule.getId(), period)
+                        rule.getId(), responseFrom)
                 .map(e -> toDto(e, null, null))
                 .orElseThrow(() -> new IllegalStateException(
-                        "Regenerate left no row from " + period + " for rule " + rule.getId()));
+                        "Regenerate left no row from " + responseFrom + " for rule " + rule.getId()));
     }
 
     /**
@@ -1053,6 +1063,10 @@ public class FinancialEventService {
                 }
             }
 
+            // П4 (решение 84): пропуск строки серии — перестройка серии её не вернёт. Сдвинутая помнит первую дату.
+            if (event.getRecurringRule() != null && event.getRuleDate() == null) {
+                event.setRuleDate(event.getDate());
+            }
             event.setDeleted(true);
             eventRepository.save(event);
             eventRepository.flush();

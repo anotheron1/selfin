@@ -138,6 +138,129 @@ class RecurringRuleServiceTest {
         assertThat(cap.getValue().get(0).getDate()).isEqualTo(start);
     }
 
+    // --- П4 (решение 84): серия помнит пропуск, сдвиг и период оплаченной строки ---
+
+    private RecurringRule rule(RecurringFrequency freq, int day, Integer month, Integer dow, LocalDate start, LocalDate end) {
+        RecurringRule rule = RecurringRule.builder().id(UUID.randomUUID()).category(category)
+                .eventType(EventType.EXPENSE).plannedAmount(new BigDecimal("3000")).frequency(freq)
+                .dayOfMonth(day).monthOfYear(month).dayOfWeek(dow).startDate(start).endDate(end).build();
+        when(ruleRepo.findForUpdate(rule.getId())).thenReturn(java.util.Optional.of(rule));
+        when(ruleRepo.findById(rule.getId())).thenReturn(java.util.Optional.of(rule));
+        return rule;
+    }
+
+    /** Строка серии, которую человек снял сам или сдвинул: у неё есть дата правила. */
+    private FinancialEvent own(LocalDate ruleDate, LocalDate date, boolean deleted) {
+        return FinancialEvent.builder().id(UUID.randomUUID()).ruleDate(ruleDate).date(date).deleted(deleted).build();
+    }
+
+    private List<FinancialEvent> saved() {
+        ArgumentCaptor<List<FinancialEvent>> cap = ArgumentCaptor.forClass(List.class);
+        verify(eventRepo).saveAll(cap.capture());
+        return cap.getValue();
+    }
+
+    @Test
+    void regenerate_skippedRow_doesNotComeBack() {
+        RecurringRule rule = rule(RecurringFrequency.MONTHLY, 15, null, null,
+                LocalDate.of(2026, 5, 15), LocalDate.of(2026, 8, 15));
+        when(eventRepo.findOwnByRule(rule.getId()))
+                .thenReturn(List.of(own(LocalDate.of(2026, 7, 15), LocalDate.of(2026, 7, 15), true)));
+
+        service.regenerate(rule, LocalDate.of(2026, 6, 1));
+
+        assertThat(saved()).extracting("date").containsExactly(LocalDate.of(2026, 6, 15), LocalDate.of(2026, 8, 15));
+    }
+
+    @Test
+    void regenerate_shiftedRow_staysOnItsDate_withNewSeriesValues() {
+        RecurringRule rule = rule(RecurringFrequency.MONTHLY, 15, null, null,
+                LocalDate.of(2026, 5, 15), LocalDate.of(2026, 8, 15));
+        // Июльский платёж человек перенёс на 3 авг. — в чужой месяц: период — июль, по дате правила.
+        when(eventRepo.findOwnByRule(rule.getId()))
+                .thenReturn(List.of(own(LocalDate.of(2026, 7, 15), LocalDate.of(2026, 8, 3), false)));
+
+        service.regenerate(rule, LocalDate.of(2026, 6, 1));
+
+        List<FinancialEvent> fresh = saved();
+        assertThat(fresh).extracting("date").containsExactly(
+                LocalDate.of(2026, 6, 15), LocalDate.of(2026, 8, 3), LocalDate.of(2026, 8, 15));
+        assertThat(fresh.get(1).getRuleDate()).as("строка помнит, что её сдвинули").isEqualTo(LocalDate.of(2026, 7, 15));
+        assertThat(fresh.get(1).getPlannedAmount()).as("сумма — серии").isEqualByComparingTo("3000");
+        assertThat(fresh.get(0).getRuleDate()).isNull();
+    }
+
+    @Test
+    void regenerate_dayChanged_monthWithPaidRow_getsNoSecondRow() {
+        // Серия переехала с 15-го на 20-е; 15 июня оплачено целиком или частью.
+        RecurringRule rule = rule(RecurringFrequency.MONTHLY, 20, null, null,
+                LocalDate.of(2026, 5, 15), LocalDate.of(2026, 8, 31));
+        when(eventRepo.findPreservedDatesByRule(rule.getId())).thenReturn(java.util.Set.of(LocalDate.of(2026, 6, 15)));
+
+        service.regenerate(rule, LocalDate.of(2026, 6, 1));
+
+        assertThat(saved()).extracting("date").containsExactly(LocalDate.of(2026, 7, 20), LocalDate.of(2026, 8, 20));
+    }
+
+    @Test
+    void regenerate_newRuleDateOnRowShiftedFromAnotherPeriod_givesWayToThatRow() {
+        // В одной дате у серии одна строка (uq_events_rule_date_active). Серия переехала на 20-е.
+        // Июньский платёж оплачен частью и стоит на 20 июля; майский сдвинут на 20 июня и не оплачен.
+        RecurringRule rule = rule(RecurringFrequency.MONTHLY, 20, null, null,
+                LocalDate.of(2026, 5, 15), LocalDate.of(2026, 8, 31));
+        when(eventRepo.findPreservedDatesByRule(rule.getId())).thenReturn(java.util.Set.of(LocalDate.of(2026, 6, 15)));
+        when(eventRepo.findLiveDatesByRule(rule.getId())).thenReturn(java.util.Set.of(LocalDate.of(2026, 7, 20)));
+        when(eventRepo.findOwnByRule(rule.getId()))
+                .thenReturn(List.of(own(LocalDate.of(2026, 5, 15), LocalDate.of(2026, 6, 20), false)));
+
+        service.regenerate(rule, LocalDate.of(2026, 5, 1));
+
+        List<FinancialEvent> fresh = saved();
+        assertThat(fresh).extracting("date").containsExactly(LocalDate.of(2026, 6, 20), LocalDate.of(2026, 8, 20));
+        assertThat(fresh.get(0).getRuleDate()).as("на 20 июня — сдвинутый майский, июнь оплачен").isEqualTo(LocalDate.of(2026, 5, 20));
+    }
+
+    @Test
+    void regenerate_newRuleDateOnDateOfShiftedRow_givesWayToIt() {
+        // Майский платёж перенесён на 20 июня и не оплачен; серия переехала на 20-е. В дате одна строка:
+        // июньская своя уступает перенесённой (предел П4 — «Известные пределы» в PR).
+        RecurringRule rule = rule(RecurringFrequency.MONTHLY, 20, null, null,
+                LocalDate.of(2026, 5, 15), LocalDate.of(2026, 8, 31));
+        when(eventRepo.findOwnByRule(rule.getId()))
+                .thenReturn(List.of(own(LocalDate.of(2026, 5, 15), LocalDate.of(2026, 6, 20), false)));
+
+        service.regenerate(rule, LocalDate.of(2026, 5, 1));
+
+        List<FinancialEvent> fresh = saved();
+        assertThat(fresh).extracting("date").containsExactly(
+                LocalDate.of(2026, 6, 20), LocalDate.of(2026, 7, 20), LocalDate.of(2026, 8, 20));
+        assertThat(fresh.get(0).getRuleDate()).isEqualTo(LocalDate.of(2026, 5, 20));
+    }
+
+    @Test
+    void regenerate_weekly_dayChanged_weekWithPaidRow_getsNoSecondRow() {
+        // 1 июня 2026 — понедельник, оплачено; серия переехала на воскресенье. Воскресенье 7 июня — та же неделя.
+        RecurringRule rule = rule(RecurringFrequency.WEEKLY, 1, null, 7,
+                LocalDate.of(2026, 6, 1), LocalDate.of(2026, 6, 21));
+        when(eventRepo.findPreservedDatesByRule(rule.getId())).thenReturn(java.util.Set.of(LocalDate.of(2026, 6, 1)));
+
+        service.regenerate(rule, LocalDate.of(2026, 6, 1));
+
+        assertThat(saved()).extracting("date").containsExactly(LocalDate.of(2026, 6, 14), LocalDate.of(2026, 6, 21));
+    }
+
+    @Test
+    void regenerate_yearly_monthChanged_yearWithPaidRow_getsNoSecondRow() {
+        // Ежегодный платёж переехал с 15 марта на 15 мая; мартовский 2026 года оплачен.
+        RecurringRule rule = rule(RecurringFrequency.YEARLY, 15, 5, null,
+                LocalDate.of(2026, 3, 15), LocalDate.of(2027, 12, 31));
+        when(eventRepo.findPreservedDatesByRule(rule.getId())).thenReturn(java.util.Set.of(LocalDate.of(2026, 3, 15)));
+
+        service.regenerate(rule, LocalDate.of(2026, 1, 1));
+
+        assertThat(saved()).extracting("date").containsExactly(LocalDate.of(2027, 5, 15));
+    }
+
     @Test
     void extendIndefiniteRules_appends_only_missing_dates() {
         UUID ruleId = UUID.randomUUID();
@@ -214,6 +337,30 @@ class RecurringRuleServiceTest {
         verify(eventRepo).softDeletePlanEventsByRuleFromDate(ruleId, LocalDate.of(2026, 7, 15));
         assertThat(rule.getEndDate()).isEqualTo(LocalDate.of(2026, 7, 14));
         assertThat(rule.isDeleted()).isFalse();
+    }
+
+    @Test
+    void deleteScope_FOLLOWING_fromRowShiftedLater_endsBeforeItsRuleDate() {
+        // П4, ревью субагентом: 15 июля сдвинули на 18-е и с неё «Удалить этот и дальше». Конец 17 июля оставил бы
+        // 15 июля в сроке серии — следующая «Изменить серию» вернула бы удалённый платёж.
+        UUID ruleId = UUID.randomUUID();
+        RecurringRule rule = RecurringRule.builder().id(ruleId).category(category).eventType(EventType.EXPENSE)
+                .plannedAmount(new BigDecimal("80000")).frequency(RecurringFrequency.MONTHLY).dayOfMonth(15)
+                .startDate(LocalDate.of(2026, 5, 15)).endDate(LocalDate.of(2027, 5, 15)).build();
+        FinancialEvent shifted = FinancialEvent.builder().id(UUID.randomUUID()).date(LocalDate.of(2026, 7, 18))
+                .ruleDate(LocalDate.of(2026, 7, 15)).recurringRule(rule).build();
+
+        service.deleteScope(shifted, ru.selfin.backend.model.enums.ScopeEnum.FOLLOWING);
+
+        verify(eventRepo).softDeletePlanEventsByRuleFromDate(ruleId, LocalDate.of(2026, 7, 15));
+        assertThat(rule.getEndDate()).isEqualTo(LocalDate.of(2026, 7, 14));
+
+        // Сдвинутая раньше своего числа — по своей дате: строка 12 августа снимается вместе с остальными.
+        FinancialEvent earlier = FinancialEvent.builder().id(UUID.randomUUID()).date(LocalDate.of(2026, 8, 12))
+                .ruleDate(LocalDate.of(2026, 8, 15)).recurringRule(rule).build();
+        service.deleteScope(earlier, ru.selfin.backend.model.enums.ScopeEnum.FOLLOWING);
+        verify(eventRepo).softDeletePlanEventsByRuleFromDate(ruleId, LocalDate.of(2026, 8, 12));
+        assertThat(rule.getEndDate()).isEqualTo(LocalDate.of(2026, 8, 11));
     }
 
     @Test
