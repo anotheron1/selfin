@@ -125,14 +125,16 @@ describe('опись: небо первого входа и шапка', () => {
         <StaticRouter location={path}><AppFrame onAdd={() => {}} onChanged={() => {}} refreshSignal={0}>экран</AppFrame></StaticRouter>);
     const mini = (html: string) => html.match(/<svg aria-hidden="true"[^>]*viewBox="0 0 \d+ 104"[\s\S]*?<\/svg>/)?.[0] ?? '';
 
-    it('21. мини-пейзаж шапки — на всех экранах, кроме «Сегодня»: горы, без склона и солнца, не мешает нажатиям', () => {
-        for (const path of ['/budget', '/funds', '/capital']) {
+    it('21. мини-пейзаж шапки — на всех экранах, кроме «Сегодня» и «Денег»: горы, без склона и солнца, не мешает нажатиям', () => {
+        for (const path of ['/budget', '/funds']) {
             const svg = mini(frame(path));
             expect(svg).toContain('var(--sf-land-far)');
             expect(svg).toContain('pointer-events-none');
             expect(svg).not.toMatch(/sf-slope|sf-usual|sf-orb|sf-sun/);
         }
         expect(mini(frame('/'))).toBe('');
+        // На «Деньгах» шапку заменяют горы счетов (решение 64, П6): мини-пейзажа нет.
+        expect(mini(frame('/capital'))).toBe('');
     });
 
     it('22. мини-пейзаж — по всей ширине шапки', () => {

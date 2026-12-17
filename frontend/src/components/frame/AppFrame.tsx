@@ -10,7 +10,7 @@ import { UNDO_TOAST_MS } from '../UndoToast';
 import type { PocketResponse } from '../../types/api';
 import { MINI_ART } from '../../lib/landscape';
 import { LandArtLayers } from '../today/Landscape';
-import { SECTIONS, headerLine, sectionOf, shortDate, showsCards, showsHeader } from './sections';
+import { SECTIONS, headerLine, sectionOf, shortDate, showsHeader } from './sections';
 
 /**
  * Каркас приложения — срез 1 вехи «Дизайн» (спека 2026-11-15-slice1-app-frame-design.md).
@@ -194,7 +194,7 @@ export default function AppFrame({ children, onAdd, onChanged, refreshSignal }: 
                 {header && <MiniLandscape />}
                 <div className={cn(WIDTH, 'relative px-sf-gutter', header && 'pb-3.5')}>
                     <FrameNav onAdd={onAdd} />
-                    {header && <FrameHeader pocket={pocket} onReanchor={() => setBalances(true)} cards={showsCards(path)} />}
+                    {header && <FrameHeader pocket={pocket} onReanchor={() => setBalances(true)} />}
                 </div>
             </div>
             <div className={cn('relative', header && '-mt-3.5 rounded-t-sf-page bg-sf-page')}>
