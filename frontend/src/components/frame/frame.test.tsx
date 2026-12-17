@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { StaticRouter } from 'react-router-dom/server';
-import { SECTIONS, headerLine, sectionOf, showsCards, showsHeader } from './sections';
+import { SECTIONS, headerLine, sectionOf, showsHeader } from './sections';
 import AppFrame, { FrameHeader, FrameNav, SectionTrack } from './AppFrame';
 import type { PocketResponse } from '../../types/api';
 
@@ -34,10 +34,6 @@ describe('разделы', () => {
     it('шапка каркаса — на всех экранах, кроме «Сегодня» и «Денег»: там её рисует экран (П6, решение 64)', () => {
         expect(SCREENS.filter(p => !showsHeader(p))).toEqual(['/', '/capital']);
         expect(showsHeader('/capital/')).toBe(false);   // косая в конце — тот же экран, шапка одна
-    });
-
-    it('плитка «на картах» — везде, кроме «Деньги» (срез 4, решение 55)', () => {
-        expect(SCREENS.filter(p => !showsCards(p))).toEqual(['/capital']);
     });
 });
 
@@ -190,8 +186,10 @@ describe('после записи — свежие числа (ревью Codex 
         // потом на другом экране (ревью #241).
         expect(src).toContain('{balances && <UpdateBalancesSheet');
         expect(src).toContain('onReanchor={() => setBalances(true)}');
-        expect(src).toContain('cards={showsCards(path)}');
-        expect(await read('../../pages/Capital.tsx')).toContain('onUpdate={openUpdateBalances}');
+        // Шапку «Денег» рисует экран, без плитки «на картах»: она вела бы туда же (срез 4, решение 55).
+        const money = await read('../../pages/Capital.tsx');
+        expect(money).toContain('onUpdate={openUpdateBalances}');
+        expect(money).toContain('<FrameHeader pocket={pocket} onReanchor={openUpdateBalances} cards={false} />');
     });
 
     it('шапка слушает удачные записи любого экрана', async () => {

@@ -29,7 +29,7 @@ describe('горы «Денег»', () => {
     const html = scene(null);
 
     it('слои от дальнего: хребет долгов, солнце, накопительные, основная, холм с лесом, луг, дорога, вещи', () => {
-        const order = ['data-layer="debts"', 'url(#t-glow)', 'data-layer="far"', 'data-layer="mid"', 'data-layer="near"',
+        const order = ['data-layer="debts"', 'url(#t-glow)', 'fill="var(--sf-land-far)"', 'fill="var(--sf-land-mid)"', 'fill="var(--sf-land-near)"',
             'data-layer="meadow"', 'data-layer="road"', 'data-thing="house"', 'data-thing="car"'].map(s => html.indexOf(s));
         expect(order.every(p => p >= 0)).toBe(true);
         expect([...order].sort((a, b) => a - b)).toEqual(order);

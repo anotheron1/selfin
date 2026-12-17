@@ -3,6 +3,8 @@ import type { Account, CapitalItem } from '../../types/api';
 import {
     buildMoneyLandscape, LINE_STEP, lineW, type MoneyData, type MoneyGroup, type MoneyLabel, type MoneyScape, type MoneySize,
 } from '../../lib/moneyLandscape';
+import { LAND_COLORS } from '../../lib/landscape';
+import { LandArtLayers } from '../today/Landscape';
 
 /**
  * Горы «Денег» — шапка над списком (решение 64; доски T4-1d, T5-E*, T5-Wd). Рисует только то, что посчитал
@@ -10,12 +12,14 @@ import {
  * лист вещи или карты; нажатие мимо — снова одна сумма (решение 62, доска S4-R10).
  */
 
-/** Цвета «Денег» сверх слоёв гор: луг и ёлки посёлка — зеленью склона «Сегодня», вещи — силуэтом, тёплое — только окно. */
+/**
+ * Цвета «Денег» сверх гор и солнца «Сегодня» (LAND_COLORS): луг и ёлки посёлка — зеленью склона «Сегодня», вещи — силуэтом,
+ * тёплое — только окно.
+ */
 const C = {
-    debt: 'var(--sf-land-debt)', meadow: 'var(--sf-slope)', fir: 'var(--sf-usual)', near: 'var(--sf-land-near)',
+    debt: 'var(--sf-land-debt)', meadow: 'var(--sf-slope)', fir: 'var(--sf-usual)',
     thing: 'var(--sf-land-thing)', road: 'var(--sf-land-road)', window: 'var(--sf-land-window)',
-    // До вливания П5 — его имена переменных (LAND_COLORS.sun, .glow); после — импорт оттуда.
-    sun: 'var(--sf-sun-disc)', glow: 'var(--sf-sun-glow)',
+    sun: LAND_COLORS.sun, glow: LAND_COLORS.glow,
     text: 'var(--sf-ink)', halo: 'var(--sf-sky-bottom)',
 };
 
@@ -64,26 +68,14 @@ export function MoneyScene({ m, id, open, onOpen, onAccount, onItem }: {
                     <stop offset=".35" stopColor={C.glow} stopOpacity=".45" />
                     <stop offset="1" stopColor={C.glow} stopOpacity="0" />
                 </radialGradient>
-                {m.layers.map((l, i) => (
-                    <linearGradient key={i} id={`${id}-air-${i}`} gradientUnits="userSpaceOnUse" x1="0" y1={l.haze.y0} x2="0" y2={l.haze.y1}>
-                        <stop offset="0" stopColor={l.haze.air} stopOpacity="0" />
-                        <stop offset="1" stopColor={l.haze.air} stopOpacity={l.haze.opacity} />
-                    </linearGradient>
-                ))}
             </defs>
             <g aria-hidden="true">
                 {m.debtRidge && <polygon data-layer="debts" points={m.debtRidge} fill={C.debt} />}
                 {/* Солнце — свет, а не мишень (П9): диск со свечением, за дальними вершинами. */}
                 <circle cx={m.sun.x} cy={m.sun.y} r={m.sun.r * 6} fill={`url(#${id}-glow)`} />
                 <circle cx={m.sun.x} cy={m.sun.y} r={m.sun.r} fill={C.sun} />
-                {/* П5: слои — LandArtLayers из components/today/Landscape.tsx после вливания П5. */}
-                {m.layers.map((l, i) => (
-                    <g key={i} data-layer={['far', 'mid', 'near'][i]}>
-                        <polygon points={l.points} fill={l.fill} />
-                        <polygon points={l.points} fill={`url(#${id}-air-${i})`} />
-                    </g>
-                ))}
-                <path d={m.hillFirs} fill={C.near} />
+                {/* Слои с дымкой и ёлки холма — тем же рисунком, что горы «Сегодня». */}
+                <LandArtLayers art={{ w: m.w, h: m.h, layers: m.layers, firs: m.hillFirs }} id={id} />
                 <polygon data-layer="meadow" points={m.meadow} fill={C.meadow} />
                 {m.road && <path data-layer="road" d={m.road} fill={C.road} />}
                 <path d={m.villageFirs} fill={C.fir} />

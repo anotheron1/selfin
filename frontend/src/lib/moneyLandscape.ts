@@ -10,27 +10,12 @@
  */
 import type { Account, CapitalItem, CapitalSummary, TargetFund } from '../types/api';
 import { fmtAmount, fmtNum } from './format';
+import { LAND_COLORS as LAND, type ArtLayer } from './landscape';
 
 export type MoneySize = 'narrow' | 'wide';
 type Pt = [number, number];
 /** Ёлка: x, высота, ширина. */
 type Fir = [number, number, number];
-
-/**
- * Цвета слоёв — те же переменные, что `LAND_COLORS` в lib/landscape.ts (П5): после вливания П5 — импорт оттуда.
- * Значения — в ds/tokens.css, днём и ночью.
- */
-const LAND = {
-    far: 'var(--sf-land-far)', farAir: 'var(--sf-land-far-air)',
-    mid: 'var(--sf-land-mid)', midAir: 'var(--sf-land-mid-air)',
-    near: 'var(--sf-land-near)', nearAir: 'var(--sf-land-near-air)',
-} as const;
-
-/** Слой с дымкой у низа — как `ArtLayer` в lib/landscape.ts (П5). */
-export interface MoneyLayer {
-    points: string; fill: string;
-    haze: { y0: number; y1: number; air: string; opacity: number };
-}
 
 const r1 = (n: number) => Math.round(n * 10) / 10;
 const g = (x: number, c: number, w: number) => Math.exp(-(((x - c) / w) ** 2));
@@ -233,7 +218,7 @@ export interface MoneyScape {
     /** Хребет долгов; null — долгов нет, хребта нет. */
     debtRidge: string | null;
     /** Дальний — накопительные, средний — основная, ближний холм — карты для трат. */
-    layers: MoneyLayer[];
+    layers: ArtLayer[];
     hillFirs: string;
     meadow: string;
     /** Дорога к посёлку; нет имущества — нет дороги. */
@@ -361,7 +346,7 @@ export function buildMoneyLandscape(d: MoneyData, size: MoneySize): MoneyScape {
 
     const mainPeak = d.main > 0 ? peak(f.mainX, H(d.main), f.mid(f.mainX), 3, true, 0.75) : null;
     const farPeaks = tops.map((t, i) => peak(t.x, H(t.sum), f.far(t.x), 11 + i));
-    const layer = (pts: Pt[], fill: string, air: string, [y0, y1, opacity]: [number, number, number]): MoneyLayer =>
+    const layer = (pts: Pt[], fill: string, air: string, [y0, y1, opacity]: [number, number, number]): ArtLayer =>
         ({ points: area(pts, f.h), fill, haze: { y0, y1, air, opacity } });
 
     const peaks: MoneyLabel[] = [
