@@ -102,6 +102,11 @@ describe('дверь у друга (ANO-242): deploy/nginx', () => {
         }
     });
 
+    it('поток MCP проходит через обе двери и ждёт ответа на форму', () => {
+        expect(door()).toContain('proxy_http_version 1.1;');
+        expect(door()).toMatch(/location = \/mcp\s*\{\s*proxy_pass [^;]+;\s*proxy_read_timeout 130s;\s*proxy_buffering off;/);
+    });
+
     it('шаблоны меняют только имя и порт: прочие $ — переменные nginx, envsubst их не трогает', () => {
         const names = [...door().matchAll(/\$\{([A-Z_]+)\}/g), ...acme().matchAll(/\$\{([A-Z_]+)\}/g)].map((m) => m[1]);
         expect(new Set(names)).toEqual(new Set(['SELFIN_SERVER_NAME', 'SELFIN_HTTP_PORT']));

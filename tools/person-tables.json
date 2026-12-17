@@ -1,5 +1,6 @@
 [
   "visit_days",
+  "mcp_write_usage",
   "entry_drafts",
   "fund_transactions",
   "fund_account_links",

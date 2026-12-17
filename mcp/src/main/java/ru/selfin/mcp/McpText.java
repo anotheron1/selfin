@@ -170,7 +170,8 @@ final class McpText {
             case "conflict" -> number == null ? "С этим черновиком действие сейчас не получится."
                     : "Отмена не прошла. %s №%s изменилась или на неё опираются другие записи. Можно проверить отдельную строку."
                             .formatted("balance".equals(kind) ? "Сверка" : "Запись", number);
-            case "rejected" -> "element_count".equals(reason) ? ENTRY_COUNT : WRITE_REJECTED;
+            case "rejected" -> "element_count".equals(reason) ? ENTRY_COUNT
+                    : "daily_write_quota".equals(reason) ? HTTP_WRITE_QUOTA : WRITE_REJECTED;
             default -> null;
         };
     }
@@ -432,6 +433,12 @@ final class McpText {
     static final String CONFIRM_FACT = "Записать эту трату в Selfin?";
     static final String FORECAST_NO_ARGS = "Прогноз до дохода вызывается без аргументов.";
     static final String ACCESS_DENIED = "Selfin не предоставил доступ.";
+    static final String CONSENT_REQUIRED = "Сначала войди в Selfin в браузере и прими условия, затем повтори запрос.";
+    static final String HTTP_WRITE_SCOPE = "Для записи разреши её при подключении Selfin.";
+    static final String HTTP_RATE_LIMIT = "Слишком много запросов к Selfin. Повтори через минуту.";
+    static final String HTTP_WRITE_QUOTA = "Дневной предел Selfin — 300 записей. Сегодня все эти строки не поместятся. Попробуй сохранить меньше строк или повтори завтра.";
+    static final String OAUTH_CONSENT_READ = "Чтение плана и журнала Selfin";
+    static final String OAUTH_CONSENT_WRITE = "Запись в Selfin с подтверждением";
     static final String LOGIN_REQUIRED = "Не удалось войти в Selfin. Войди снова и повтори тот же запрос.";
     static final String WRITE_LOGIN_REQUIRED = "Войди в Selfin снова и повтори сохранение того же черновика.";
     static final String FORECAST_UNAVAILABLE = "Selfin не вернул прогноз. Попробуй ещё раз.";

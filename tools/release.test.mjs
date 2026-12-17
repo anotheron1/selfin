@@ -1,5 +1,5 @@
-// Кнопка «Выкатить на сервер» (ANO-246): ветка release — только вперёд, к коммиту из main, когда опубликованы оба
-// образа; потом кнопка ждёт, пока сервер ответит этим коммитом. git, реестр и сервер — подделки: тест не ходит в сеть.
+// Кнопка «Выкатить на сервер» (ANO-246): ветка release — только вперёд, к коммиту из main с готовыми образами.
+// Потом кнопка ждёт ответ сервера. git, реестр и сервер — подделки: тест не ходит в сеть.
 // Спека: docs/superpowers/specs/2026-10-27-release-button-design.md
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -21,7 +21,7 @@ const OTHER = 'c'.repeat(40);
  * Первый вопрос — до сдвига release: кнопка сверяет, что сервер не впереди выбранного коммита.
  */
 function world({ head = NEW, ancestors = [[OLD, NEW], [NEW, NEW], [OLD, OLD]], inMain = [OLD, NEW], release: at = OLD,
-  published = (ref) => ref.endsWith(':sha-bbbbbbb'), versions = [NEW] } = {}) {
+  published = (ref) => ref.endsWith(':sha-bbbbbbb'), versions = [NEW], mcpOn = [] } = {}) {
   const calls = [];
   const sleeps = [];
   const lines = [];
@@ -39,6 +39,10 @@ function world({ head = NEW, ancestors = [[OLD, NEW], [NEW, NEW], [OLD, OLD]], i
       const [, a, b] = rest;
       if (b === 'origin/main') return { ok: inMain.includes(a), out: '' };
       return { ok: ancestors.some(([x, y]) => x === a && y === b), out: '' };
+    }
+    if (cmd === 'show' && rest[0].endsWith(':deploy/docker-compose.yml')) {
+      const target = rest[0].split(':')[0];
+      return { ok: true, out: mcpOn.includes(target) ? 'image: &mcp-image ghcr.io/anotheron1/selfin-mcp:sha-test' : '' };
     }
     if (cmd === 'push') return { ok: true, out: '' };
     throw new Error(`нежданный git ${args.join(' ')}`);
@@ -99,6 +103,21 @@ test('образы проверяются по короткому коммиту
   w.published = (ref) => { asked.push(ref); return true; };
   await run(w);
   assert.deepEqual(asked, ['ghcr.io/anotheron1/selfin-backend:sha-bbbbbbb', 'ghcr.io/anotheron1/selfin-frontend:sha-bbbbbbb']);
+});
+
+test('для коммита с MCP отсутствие его образа удерживает release', async () => {
+  const w = world({ mcpOn: [NEW], published: (ref) => !ref.includes('/selfin-mcp:') });
+  await assert.rejects(run(w), /selfin-mcp:sha-bbbbbbb.*подожди публикации/s);
+  assert.deepEqual(w.pushes(), []);
+});
+
+test('состав образов берётся из выбранного коммита, включая MCP', async () => {
+  const checked = [];
+  const published = (ref) => { checked.push(ref); return true; };
+  await run(world({ mcpOn: [NEW], published, release: null, versions: [OLD] }), OLD);
+  assert.deepEqual(checked, ['ghcr.io/anotheron1/selfin-backend:sha-aaaaaaa', 'ghcr.io/anotheron1/selfin-frontend:sha-aaaaaaa']);
+  await run(world({ mcpOn: [NEW], published }), NEW);
+  assert.equal(checked.at(-1), 'ghcr.io/anotheron1/selfin-mcp:sha-bbbbbbb');
 });
 
 test('ветки release ещё нет — первый прогон её заводит', async () => {

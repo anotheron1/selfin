@@ -32,13 +32,21 @@ server {
     proxy_read_timeout 60s;
     proxy_send_timeout 60s;
 
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    # Первое звено перезаписывает адрес клиента перед передачей на loopback-порт.
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-For $remote_addr;
+
+    # Форму MCP можно держать открытой две минуты. Поток передаётся без буферизации.
+    location = /mcp {
+        proxy_pass http://127.0.0.1:${SELFIN_HTTP_PORT};
+        proxy_read_timeout 130s;
+        proxy_buffering off;
+    }
+
     location / {
         proxy_pass http://127.0.0.1:${SELFIN_HTTP_PORT};
-        # Host — с портом, каким его набрал браузер: от него приложение строит адрес возврата из Keycloak.
-        proxy_set_header Host $http_host;
-        proxy_set_header X-Forwarded-Proto $scheme;
-        # Первое звено клиентскому заголовку не верит: адрес клиента перезаписывается, а не дописывается —
-        # иначе клиент впишет слева любой IP, и Keycloak ему поверит (Keycloak, reverse proxy).
-        proxy_set_header X-Forwarded-For $remote_addr;
     }
 }
