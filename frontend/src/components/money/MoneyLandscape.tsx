@@ -1,6 +1,8 @@
-import { useState, type KeyboardEvent, type MouseEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import type { Account, CapitalItem } from '../../types/api';
-import { buildMoneyLandscape, type MoneyData, type MoneyGroup, type MoneyLabel, type MoneyScape, type MoneySize } from '../../lib/moneyLandscape';
+import {
+    buildMoneyLandscape, LINE_STEP, lineW, type MoneyData, type MoneyGroup, type MoneyLabel, type MoneyScape, type MoneySize,
+} from '../../lib/moneyLandscape';
 
 /**
  * Горы «Денег» — шапка над списком (решение 64; доски T4-1d, T5-E*, T5-Wd). Рисует только то, что посчитал
@@ -28,8 +30,24 @@ export interface MoneyLandscapeProps {
 
 export function MoneyLandscape(p: MoneyLandscapeProps) {
     const [open, setOpen] = useState<Open>(null);
-    return <MoneyScene m={buildMoneyLandscape(p.data, p.size)} id={`sf-money-${p.size}`} open={open} onOpen={setOpen}
-        onAccount={p.onAccount} onItem={p.onItem} />;
+    const box = useRef<HTMLDivElement>(null);
+    // Раскрытое сворачивается нажатием в любом месте экрана мимо гор и клавишей Escape (ревью П6), а не только по рисунку.
+    useEffect(() => {
+        if (!open) return;
+        const away = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(null); };
+        const esc = (e: globalThis.KeyboardEvent) => { if (e.key === 'Escape') setOpen(null); };
+        document.addEventListener('pointerdown', away);
+        document.addEventListener('keydown', esc);
+        return () => { document.removeEventListener('pointerdown', away); document.removeEventListener('keydown', esc); };
+    }, [open]);
+    // Лист вещи или карты открылся — горы под ним уже свёрнуты.
+    const shut = <T,>(f: (x: T) => void) => (x: T) => { setOpen(null); f(x); };
+    return (
+        <div ref={box}>
+            <MoneyScene m={buildMoneyLandscape(p.data, p.size)} id={`sf-money-${p.size}`} open={open} onOpen={setOpen}
+                onAccount={shut(p.onAccount)} onItem={shut(p.onItem)} />
+        </div>
+    );
 }
 
 /** Вид без своего состояния — его проверяет разметка (money.test.tsx); раскрытие держит `MoneyLandscape`. */
@@ -109,7 +127,7 @@ const onKeys = (act: () => void) => (e: KeyboardEvent) => {
 };
 
 /** Посёлок или хребет долгов: одна сумма; нажатие — строки «имя сумма» на её месте, снизу вверх. */
-function Group({ g, name, open, onOpen, onAccount, onItem }: {
+export function Group({ g, name, open, onOpen, onAccount, onItem }: {
     g: MoneyGroup; name: 'village' | 'debts'; open: Open; onOpen: (o: Open) => void;
     onAccount: (a: Account) => void; onItem: (i: CapitalItem) => void;
 }) {
@@ -117,7 +135,6 @@ function Group({ g, name, open, onOpen, onAccount, onItem }: {
     const toggle = () => onOpen(expanded ? null : name);
     // Не из чего раскрывать (долг без строк) — просто подпись.
     if (!g.lines.length) return <g data-group={name} opacity={open ? DIM : 1}><Label l={g} /></g>;
-    const bottom = g.y + 14;
     return (
         <g data-group={name}>
             <g role="button" tabIndex={0} aria-expanded={expanded} className="cursor-pointer"
@@ -130,17 +147,23 @@ function Group({ g, name, open, onOpen, onAccount, onItem }: {
                 <Lead l={g} />
                 {g.lines.map((ln, i) => {
                     const show = () => { if (ln.account) onAccount(ln.account); else if (ln.item) onItem(ln.item); };
-                    const y = bottom - (g.lines.length - 1 - i) * 15;
-                    const target = ln.account ?? ln.item;
-                    return (
-                        <text key={i} x={g.x} y={y} textAnchor={g.anchor} fontSize="12" {...TEXT}
-                            {...(target ? {
-                                role: 'button', tabIndex: 0, className: 'cursor-pointer', 'aria-label': `${ln.name} ${ln.sum} — открыть`,
-                                onClick: (e: MouseEvent) => { e.stopPropagation(); show(); }, onKeyDown: onKeys(show),
-                            } : {})}>
+                    const y = g.lineY[i];
+                    const w = lineW(ln) + 12;
+                    const text = (
+                        <text x={g.x} y={y} textAnchor={g.anchor} fontSize="12" {...TEXT}>
                             <tspan fontWeight="500" fillOpacity=".72">{ln.name} </tspan>
                             <tspan fontWeight="600" fillOpacity=".78">{ln.sum}</tspan>
                         </text>
+                    );
+                    if (!ln.account && !ln.item) return <g key={i}>{text}</g>;   // «ещё N» — не открывается
+                    // Нажимается вся строка, а не буквы: строки идут вплотную, шаг — LINE_STEP.
+                    return (
+                        <g key={i} role="button" tabIndex={0} className="cursor-pointer" aria-label={`${ln.name} ${ln.sum} — открыть`}
+                            onClick={(e: MouseEvent) => { e.stopPropagation(); show(); }} onKeyDown={onKeys(show)}>
+                            <rect x={g.anchor === 'middle' ? g.x - w / 2 : g.x - 6} y={y - LINE_STEP + 3.5} width={w} height={LINE_STEP}
+                                fill="transparent" />
+                            {text}
+                        </g>
                     );
                 })}
             </>}

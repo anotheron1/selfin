@@ -26,11 +26,10 @@ const BOARD: MoneyData = {
 const EMPTY: MoneyData = { main: 0, savings: [], things: [], debts: [], debtTotal: 0 };
 
 const label = (m: MoneyScape, name: string) => m.peaks.find(p => p.name === name)!;
-/** Верх вершины — от строки имени: подпись на 30 выше верха (над точкой — пунктир). */
-const topOf = (m: MoneyScape, name: string) => label(m, name).y + 30;
+/** Верх вершины — по началу пунктира: подпись могла встать выше, чтобы не налезть на соседнюю. */
+const topOf = (m: MoneyScape, name: string) => label(m, name).lead[1] + 3;
 const heightOf = (m: MoneyScape, size: 'narrow' | 'wide', name: string, layer: 'far' | 'mid') => {
-    const l = label(m, name);
-    return MONEY_FRAMES[size][layer](l.x) - (l.y + 30);
+    return MONEY_FRAMES[size][layer](label(m, name).x) - topOf(m, name);
 };
 const noNaN = (m: MoneyScape) => expect(JSON.stringify(m)).not.toMatch(/NaN|undefined|Infinity/);
 
@@ -39,13 +38,13 @@ describe('что из «Денег» становится горой', () => {
     const together = acc({ name: 'Вторая', kind: 'DEBIT', trackBalance: true, balance: 1_200 });
     const credit = acc({ name: 'Кредитка', kind: 'CREDIT', balance: 85_000, creditLimit: 100_000, debt: 15_000 });
     const paidCredit = acc({ name: 'Закрытая кредитка', kind: 'CREDIT', balance: 50_000, creditLimit: 50_000, debt: 0 });
-    const petrol = acc({ name: 'Бензин', kind: 'DEBIT', trackBalance: false, allocatedThisMonth: 5_000 });
+    const petrol = acc({ name: 'Бензин', kind: 'DEBIT', trackBalance: false, balance: 7_000, allocatedThisMonth: 5_000 });
     const saving = acc({ name: 'Накопительный счёт', kind: 'DEPOSIT', balance: 30_000 });
     const deposit = acc({ name: 'Вклад', kind: 'DEPOSIT', balance: 60_000 });
     const emptyDeposit = acc({ name: 'Пустой вклад', kind: 'DEPOSIT', balance: 0 });
     const d = moneyData([main, together, credit, paidCredit, petrol, saving, deposit, emptyDeposit],
         [fund('Отпуск', saving.id), fund('НЗ', deposit.id), fund('Ремонт', deposit.id), fund('Подарки', null)],
-        { liabilitiesTotal: 335_000, items: [item('Машина', 'ASSET', 850_000), item('Кредит на машину', 'LIABILITY', 320_000),
+        { liabilitiesTotal: 340_000, items: [item('Машина', 'ASSET', 850_000), item('Кредит на машину', 'LIABILITY', 320_000),
             item('Дача', 'ASSET', 1_000_000, true), item('Старый долг', 'LIABILITY', 5_000, true)] });
 
     it('основная — одна вершина с картой «на всё»: «считается вместе с основной»; кредитка и карта для трат — не в ней', () => {
@@ -58,14 +57,17 @@ describe('что из «Денег» становится горой', () => {
         expect(d.debts.map(p => [p.name, p.sum])).toEqual([['Кредитка', 15_000], ['Кредит на машину', 320_000]]);
         expect(d.debts[0].account).toBe(credit);
         expect(d.debts[1].item?.name).toBe('Кредит на машину');
-        expect(d.debtTotal).toBe(335_000);
+        expect(d.debtTotal).toBe(340_000);   // «должен» под капиталом, а не сумма строк
+        expect(moneyData([], [], { items: [], liabilitiesTotal: -10 }).debtTotal).toBe(0);
     });
     it('вещи — живое имущество; проданное — в «Архивных», не на лугу', () => {
         expect(d.things.map(t => [t.item.name, t.kind])).toEqual([['Машина', 'car']]);
     });
     it('силуэт по имени: дом, машина, остальное — сундуком', () => {
-        expect(['Квартира', 'Дача', 'Машина', 'Автомобиль', 'Всё остальное', 'Картина'].map(thingKind))
-            .toEqual(['house', 'house', 'car', 'car', 'chest', 'chest']);
+        expect(['Квартира', 'Дача', 'Дом в деревне', 'Машина', 'Автомобиль', 'Всё остальное', 'Картина'].map(thingKind))
+            .toEqual(['house', 'house', 'house', 'car', 'car', 'chest', 'chest']);
+        // По первому слову: чужое слово в середине силуэта не меняет.
+        expect(['Стиральная машина', 'Автокресло', 'Домашний кинотеатр'].map(thingKind)).toEqual(['chest', 'chest', 'chest']);
     });
 });
 
@@ -112,18 +114,53 @@ describe.each(['narrow', 'wide'] as const)('горы, %s', size => {
         expect([m.debts!.name, m.debts!.sum.replace(/\s/g, ' ')]).toEqual(['Долги', '335 000']);
         expect(m.debts!.lines.map(l => l.name)).toEqual(['Кредит на машину', 'Кредитка']);
     });
-    it('подпись долгов не налезает на подпись основной: сошлись по высоте — долги выше, пунктир до хребта', () => {
-        expect(m.debts!.y).toBe(f.debtLabel.y);   // основная 48 800 — подпись выше подписи долгов, как на T4-1d
-        const e = buildMoneyLandscape({ ...BOARD, main: 24_500 }, size);
-        const mainY = label(e, 'Основная').y;
-        if (size === 'narrow') {
-            expect(Math.abs(mainY - f.debtLabel.y)).toBeLessThan(30);
-            expect(e.debts!.y).toBe(mainY - 32);
-            expect(e.debts!.lead[1]).toBe(f.debtLabel.lead[1]);
-            expect(e.debts!.lead[3]).toBe(e.debts!.y + 18);
-        } else {
-            expect(e.debts!.y).toBe(f.debtLabel.y);   // на 1440 основная далеко справа от подписи долгов
+    it('подписи на местах досок, пока не сходятся: основная выше долгов, как на T4-1d', () => {
+        expect(m.debts!.y).toBe(f.debtLabel.y);
+        expect(label(m, 'Основная').y).toBeLessThan(m.debts!.y);
+    });
+    it.each([
+        ['основная на высоте подписи долгов', { ...BOARD, main: 24_500 }],
+        ['четыре накопительные с длинными именами одной высоты', { ...BOARD, savings: ['Накопительный счёт', 'Вклад до весны', 'Подушка в Сбере', 'На машину', 'Отпуск'].map(name => ({ name, sum: 60_000 })) }],
+        ['две длинные рядом', { ...BOARD, savings: [{ name: 'Накопительный счёт', sum: 60_000 }, { name: 'Вклад до весны 2027', sum: 50_000 }] }],
+    ])('подписи не налезают друг на друга: %s', (_, data) => {
+        const e = buildMoneyLandscape(data as MoneyData, size);
+        const all = [...e.peaks, e.village!, e.debts!];
+        const box = (l: typeof all[number]) => {
+            const w = Math.max(l.name.length * 6.2, l.sum.length * 7.6);
+            return l.anchor === 'middle' ? [l.x - w / 2, l.x + w / 2] : [l.x, l.x + w];
+        };
+        for (const a of all) for (const b of all) {
+            if (a === b) continue;
+            const [a0, a1] = box(a), [b0, b1] = box(b);
+            expect(Math.abs(a.y - b.y) >= 30 || a1 <= b0 || b1 <= a0, `${a.name} и ${b.name}`).toBe(true);
         }
+        for (const l of all) expect(l.lead[3]).toBe(l.y + 18);   // пунктир — от подписи до своей вершины
+    });
+    it('зона нажатия долгов не накрывает подпись основной', () => {
+        for (const main of [24_500, 30_000, 48_800, 60_000]) {
+            const e = buildMoneyLandscape({ ...BOARD, main }, size);
+            const h = e.debts!.hit, o = label(e, 'Основная');
+            const w = Math.max(o.name.length * 6.2, o.sum.length * 7.6);
+            const apart = h.x + h.w <= o.x - w / 2 || o.x + w / 2 <= h.x || h.y + h.h <= o.y - 11 || o.y + 18 <= h.y;
+            expect(apart, `основная ${main}`).toBe(true);
+        }
+    });
+    it('строки «из чего» не заходят под «Свободно до …»: не влезли вверх — идут вниз от имени', () => {
+        const debts = ['Ипотека', 'Кредитка', 'Рассрочка', 'Автокредит', 'Займ у брата', 'Сплит'].map((name, i) => ({ name, sum: 100_000 * (i + 1) }));
+        const e = buildMoneyLandscape({ ...BOARD, main: 24_500, debts, debtTotal: 2_100_000 }, size);
+        expect(e.debts!.lineY).toHaveLength(5);
+        expect(Math.min(...e.debts!.lineY) - 11).toBeGreaterThanOrEqual(f.textTop);
+        expect(e.debts!.lineY).toEqual([...e.debts!.lineY].sort((a, b) => a - b));
+        // Влезли — нижняя строка на месте суммы, остальные над ней.
+        const v = buildMoneyLandscape(BOARD, size).village!;
+        expect(v.lineY.at(-1)).toBe(v.y + 14);
+    });
+    it('основная в минусе — подпись у подножия без вершины; ноль — без подписи', () => {
+        const neg = buildMoneyLandscape({ ...BOARD, main: -3_000 }, size);
+        expect(label(neg, 'Основная').sum.replace(/\s/g, ' ')).toBe('−3 000');
+        expect(heightOf(neg, size, 'Основная', 'mid')).toBeCloseTo(0, 0);
+        expect(neg.aria.replace(/\s/g, ' ')).toContain('основная −3 000 ₽');
+        expect(buildMoneyLandscape({ ...BOARD, main: 0 }, size).peaks.map(p => p.name)).not.toContain('Основная');
     });
     it('зона нажатия посёлка больше рисунка', () => {
         expect(m.village!.hit.w).toBeGreaterThanOrEqual(44);

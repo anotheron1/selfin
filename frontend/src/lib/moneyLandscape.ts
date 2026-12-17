@@ -60,9 +60,10 @@ export interface MoneyData {
 
 /** Вид вещи по имени — только силуэт на лугу: дом, машина, остальное — сундуком (доска T3-P2). */
 export function thingKind(name: string): ThingKind {
-    const n = name.toLowerCase();
-    if (/машин|авто|мото|байк|скутер|лодк|катер/.test(n)) return 'car';
-    if (/кварт|дом|дач|комнат|участ|гараж|студи|недвиж/.test(n)) return 'house';
+    // По первому слову: «Стиральная машина» — не машина, «Домашний кинотеатр» — не дом (ревью П6).
+    const w = name.trim().toLowerCase().split(/\s+/)[0] ?? '';
+    if (/^(машин|автомоб|авто$|мото|байк|скутер|лодк|катер)/.test(w)) return 'car';
+    if (/^(кварт|дом$|дач|комнат|участ|гараж|студи|недвиж)/.test(w)) return 'house';
     return 'chest';
 }
 
@@ -112,6 +113,8 @@ interface MoneyFrame {
     debtLabel: { x: number; y: number; lead: [number, number, number, number] };
     sun: { x: number; y: number; r: number };
     haze: Record<'far' | 'mid' | 'near', [number, number, number]>;
+    /** Выше — «Свободно до …» и профиль поверх гор: поднятая подпись и строки «из чего» сюда не заходят. */
+    textTop: number;
 }
 
 const baseFirs = (vx: number): Fir[] => [[vx - 34, 15, 5.5], [vx - 27, 21, 6.5], [vx + 30, 17, 6], [vx + 37, 12, 5], [vx - 46, 11, 4.5]];
@@ -135,6 +138,7 @@ export const MONEY_FRAMES: Record<MoneySize, MoneyFrame> = {
         debtLabel: { x: 20, y: 150, lead: [30, 177, 30, 168] },
         sun: { x: 318, y: 132, r: 20 },
         haze: { far: [120, 226, 0.95], mid: [190, 262, 0.85], near: [270, 300, 0.3] },
+        textTop: 64,
     },
     wide: {
         w: 1440, h: 314, maxH: 118,
@@ -150,6 +154,7 @@ export const MONEY_FRAMES: Record<MoneySize, MoneyFrame> = {
         debtLabel: { x: 140, y: 117, lead: [150, 144, 150, 135] },
         sun: { x: 1180, y: 150, r: 22 },
         haze: { far: [96, 200, 0.95], mid: [160, 238, 0.85], near: [236, 272, 0.3] },
+        textTop: 64,
     },
 };
 
@@ -216,6 +221,8 @@ export interface MoneyLine { name: string; sum: string; account?: Account; item?
 /** Подпись, которая по нажатию раскрывается строками «из чего» (решение 62, доска S4-R10). */
 export interface MoneyGroup extends MoneyLabel {
     lines: MoneyLine[];
+    /** Строка текста каждой строки «из чего»: снизу вверх на месте суммы, а не влезли под «Свободно» — вниз от имени. */
+    lineY: number[];
     /** Зона нажатия больше рисунка: вещь на лугу мелкая (канон, раздел 4б). */
     hit: { x: number; y: number; w: number; h: number };
 }
@@ -252,6 +259,78 @@ const short = (s: string, n = 14) => (s.length > n ? `${s.slice(0, n - 1).trimEn
 
 /** Ширина подписи на глаз: имя кеглем 11, сумма 12,5, жирнее. */
 const labelW = (name: string, sum: string) => Math.max(name.length * 6.2, sum.length * 7.6);
+/** Строка «из чего»: имя и сумма кеглем 12. */
+export const lineW = (l: MoneyLine) => (l.name.length + l.sum.length + 1) * 6.8;
+/** Шаг строк «из чего». */
+export const LINE_STEP = 15;
+
+/** Подпись по горизонтали, с полем 4 с каждой стороны. */
+const spanX = (l: MoneyLabel): [number, number] => {
+    const w = labelW(l.name, l.sum) + 8;
+    return l.anchor === 'middle' ? [l.x - w / 2, l.x + w / 2] : [l.x - 4, l.x + w - 4];
+};
+
+const clash = (a: MoneyLabel, b: MoneyLabel) => {
+    const [a0, a1] = spanX(a), [b0, b1] = spanX(b);
+    return Math.abs(a.y - b.y) < 30 && a1 > b0 && b1 > a0;
+};
+
+/** Поднять некуда — имя короче: длиннее из двух, по букве, пока не разойдутся; короче шести знаков не режется. */
+function shrink(a: MoneyLabel, b: MoneyLabel): boolean {
+    let changed = false;
+    while (clash(a, b)) {
+        const l = a.name.length >= b.name.length ? a : b;
+        if (l.name.length <= 6) break;
+        l.name = short(l.name, l.name.length - 1);
+        changed = true;
+    }
+    return changed;
+}
+
+/**
+ * Подписи не налезают друг на друга (ревью П6): у сошедшихся по высоте и по ширине нижняя встаёт над верхней, пунктир до
+ * своей вершины — длиннее. Выше `textTop` не поднимается — там «Свободно до …»; тогда короче имя.
+ */
+function declutter(labels: MoneyLabel[], textTop: number) {
+    for (let pass = 0; pass < 8; pass++) {
+        let moved = false;
+        const byY = [...labels].sort((a, b) => a.y - b.y);
+        for (let i = 1; i < byY.length && !moved; i++) {
+            const lo = byY[i];
+            for (const hi of byY.slice(0, i)) {
+                if (!clash(lo, hi)) continue;
+                const y = r1(hi.y - 32);
+                if (y - 11 >= textTop) {
+                    lo.y = y;
+                    lo.lead = [lo.lead[0], lo.lead[1], lo.lead[2], r1(y + 18)];
+                    moved = true;
+                } else moved = shrink(lo, hi);
+                if (moved) break;
+            }
+        }
+        if (!moved) return;
+    }
+}
+
+/**
+ * Зона нажатия не заходит на чужую подпись: нажатие по «Основной» не раскрывает долги (ревью П6). Сверху — до низа
+ * подписи над своей, снизу — до верха подписи под своей; срезанное сверху добирается вниз до 44.
+ */
+function clip(hit: MoneyGroup['hit'], own: MoneyLabel, others: MoneyLabel[]): MoneyGroup['hit'] {
+    const near = others.filter(o => { const [o0, o1] = spanX(o); return o1 > hit.x && hit.x + hit.w > o0; });
+    const top = Math.max(hit.y, ...near.filter(o => o.y < own.y).map(o => o.y + 18));
+    const floor = Math.min(Infinity, ...near.filter(o => o.y > own.y).map(o => o.y - 11));
+    const bottom = Math.min(floor, Math.max(hit.y + hit.h, top + 44));
+    return { ...hit, y: r1(top), h: r1(bottom - top) };
+}
+
+/** Строки снизу вверх, нижняя — на месте суммы; не влезли под `textTop` — сверху вниз от строки имени. */
+function placeLines(n: number, nameY: number, textTop: number): number[] {
+    const up = Array.from({ length: n }, (_, i) => r1(nameY + 14 - (n - 1 - i) * LINE_STEP));
+    if (!n || up[0] - 11 >= textTop) return up;
+    const start = Math.max(textTop + 11, nameY);
+    return Array.from({ length: n }, (_, i) => r1(start + i * LINE_STEP));
+}
 
 const over = (x: number, y: number, name: string, sum: string): MoneyLabel =>
     ({ x: r1(x), y: r1(y - 30), anchor: 'middle', lead: [r1(x), r1(y - 3), r1(x), r1(y - 12)], name, sum });
@@ -286,7 +365,8 @@ export function buildMoneyLandscape(d: MoneyData, size: MoneySize): MoneyScape {
         ({ points: area(pts, f.h), fill, haze: { y0, y1, air, opacity } });
 
     const peaks: MoneyLabel[] = [
-        ...(mainPeak ? [over(f.mainX, f.mid(f.mainX) - H(d.main), 'Основная', fmtPeak(d.main))] : []),
+        // В минусе вершины нет, подпись — у подножия: молча пропавшая основная читалась бы «её нет» (ревью П6).
+        ...(d.main !== 0 ? [over(f.mainX, f.mid(f.mainX) - H(d.main), 'Основная', fmtPeak(d.main))] : []),
         ...tops.map(t => over(t.x, f.far(t.x) - H(t.sum), t.name, fmtPeak(t.sum))),
     ];
 
@@ -296,38 +376,29 @@ export function buildMoneyLandscape(d: MoneyData, size: MoneySize): MoneyScape {
     const xs = drawn.map((_, i) => f.thingsEnd - (drawn.length - 1 - i) * 23);
     const vx = xs.length ? xs.reduce((s, x) => s + x, 0) / xs.length : f.thingsEnd - 10;
     const vy = f.meadow(vx);
-    let village: MoneyGroup | null = null;
-    if (drawn.length) {
-        const top = Math.min(...drawn.map((t, i) => f.meadow(xs[i]) - (t.kind === 'house' ? 18 : 10)));
-        const total = d.things.reduce((s, t) => s + t.item.currentValue, 0);
-        const one = d.things.length === 1 ? d.things[0].item : null;
-        const label = over(vx, top, one ? short(one.name) : 'Имущество', fmtPeak(total));
-        const x0 = Math.min(...xs) - 18, x1 = Math.max(...xs) + 18;
-        village = {
-            ...label,
-            lines: lines(d.things.map(t => ({ name: t.item.name, sum: t.item.currentValue, item: t.item }))),
-            hit: { x: r1(Math.min(x0, vx - 32)), y: r1(label.y - 12), w: r1(Math.max(x1 - x0, 64)), h: r1(vy + 6 - (label.y - 12)) },
-        };
-    }
+    const villageLabel = drawn.length ? over(vx, Math.min(...drawn.map((t, i) => f.meadow(xs[i]) - (t.kind === 'house' ? 18 : 10))),
+        d.things.length === 1 ? short(d.things[0].item.name) : 'Имущество', fmtPeak(d.things.reduce((s, t) => s + t.item.currentValue, 0))) : null;
 
     // Долги — дальний хребет одной суммой (Д2); из чего — по нажатию, как у посёлка.
-    let debts: MoneyGroup | null = null;
-    let debtRidge: string | null = null;
-    if (d.debtTotal > 0) {
-        const dr = f.debtRidge;
-        debtRidge = area(ridge(dr.base, dr.peaks.map(([x, h, b, s]) => peak(x, h, b, s)), f.w), f.h);
-        const { x, lead } = f.debtLabel;
-        const sum = fmtPeak(d.debtTotal);
-        // Корнем основная часто встаёт на высоту подписи долгов: тогда подпись долгов — над ней, пунктир до хребта длиннее.
-        const main = mainPeak ? peaks[0] : null;
-        const y = main && Math.abs(main.y - f.debtLabel.y) < 30 && x + labelW('Долги', sum) > main.x - labelW(main.name, main.sum) / 2
-            ? main.y - 32 : f.debtLabel.y;
-        debts = {
-            x, y, anchor: 'start', lead: [lead[0], lead[1], lead[2], Math.min(lead[3], y + 18)], name: 'Долги', sum,
-            lines: lines(d.debts),
-            hit: { x: x - 8, y: y - 16, w: 104, h: lead[1] - y + 18 },
-        };
+    const debtRidge = d.debtTotal > 0
+        ? area(ridge(f.debtRidge.base, f.debtRidge.peaks.map(([x, h, b, s]) => peak(x, h, b, s)), f.w), f.h) : null;
+    const debtLabel: MoneyLabel | null = d.debtTotal > 0
+        ? { ...f.debtLabel, lead: [...f.debtLabel.lead], anchor: 'start', name: 'Долги', sum: fmtPeak(d.debtTotal) } : null;
+
+
+    const all = [...peaks, ...(villageLabel ? [villageLabel] : []), ...(debtLabel ? [debtLabel] : [])];
+    const group = (l: MoneyLabel, ls: MoneyLine[], hit: MoneyGroup['hit']): MoneyGroup =>
+        ({ ...l, lines: ls, lineY: placeLines(ls.length, l.y, f.textTop), hit: clip(hit, l, all.filter(o => o !== l)) });
+    declutter(all, f.textTop);
+    let village: MoneyGroup | null = null;
+    if (villageLabel) {
+        const x0 = Math.min(...xs) - 18, x1 = Math.max(...xs) + 18;
+        village = group(villageLabel, lines(d.things.map(t => ({ name: t.item.name, sum: t.item.currentValue, item: t.item }))),
+            { x: r1(Math.min(x0, vx - 32)), y: r1(villageLabel.y - 12), w: r1(Math.max(x1 - x0, 64)), h: r1(vy + 6 - (villageLabel.y - 12)) });
     }
+    // Зона долгов — подпись и поле вокруг, 44 в высоту; до хребта не тянется: накрыла бы подпись основной (ревью П6).
+    const debts = debtLabel && group(debtLabel, lines(d.debts),
+        { x: debtLabel.x - 8, y: r1(debtLabel.y - 25), w: r1(Math.max(44, labelW(debtLabel.name, debtLabel.sum) + 12)), h: 44 });
 
     const shapes = drawn.map((t, i) => ({ kind: t.kind, ...thingShape(t.kind, xs[i], f.meadow(xs[i])) }));
     return {
@@ -349,7 +420,7 @@ export function buildMoneyLandscape(d: MoneyData, size: MoneySize): MoneyScape {
 
 function aria(d: MoneyData): string {
     const parts = [
-        d.main > 0 ? `основная ${fmtAmount(d.main)}` : null,
+        d.main !== 0 ? `основная ${fmtAmount(d.main)}` : null,
         d.savings.length ? `накопительные — вершина на карту: ${d.savings.map(s => `${s.name} ${fmtAmount(s.sum)}`).join(', ')}` : 'накопительных нет',
         'карты для трат — холм с лесом',
         d.things.length ? `у дороги имущество: ${d.things.map(t => `${t.item.name} ${fmtAmount(t.item.currentValue)}`).join(', ')}` : 'имущества нет',

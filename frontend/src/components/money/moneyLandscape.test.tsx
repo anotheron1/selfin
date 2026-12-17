@@ -5,7 +5,8 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { StaticRouter } from 'react-router-dom/server';
-import { MoneyScene, type Open } from './MoneyLandscape';
+import { isValidElement, type ReactElement, type ReactNode } from 'react';
+import { Group, MoneyScene, type Open } from './MoneyLandscape';
 import Capital, { MoneyPage } from '../../pages/Capital';
 import { buildMoneyLandscape, type MoneyData } from '../../lib/moneyLandscape';
 import type { Account, CapitalItem, PocketResponse } from '../../types/api';
@@ -56,6 +57,8 @@ describe('горы «Денег»', () => {
         expect(v).not.toContain('>Имущество<');
         expect(v).toContain('aria-label="Квартира 6,5 млн — открыть"');
         expect(v).toContain('aria-label="Машина 850 000 — открыть"');
+        // Нажимается вся строка, а не буквы: у каждой — прозрачная полоса в шаг строк.
+        expect(v.match(/height="15" fill="transparent"/g)).toHaveLength(2);
         expect(v).toContain('>Долги<');   // долги не раскрыты
     });
     it('пока раскрыто, остальные подписи гаснут — строки шире одной суммы; свёрнуто — все в полную силу', () => {
@@ -97,6 +100,47 @@ const page = (mountains: MoneyData | null) => renderToStaticMarkup(
     </StaticRouter>,
 ).replace(/[  ]/g, ' ');
 
+/** Нажатия статический рендер не видит: группа — как функция, обработчики — свойства её элементов (как hintBubble.test). */
+type El = ReactElement<{ role?: string; 'aria-label'?: string; onClick?: (e: unknown) => void; children?: ReactNode }>;
+const walk = (n: ReactNode, out: El[] = []): El[] => {
+    if (Array.isArray(n)) n.forEach(c => walk(c, out));
+    else if (isValidElement(n)) { out.push(n as El); walk((n as El).props.children, out); }
+    return out;
+};
+const press = (el: El) => { let stopped = false; el.props.onClick!({ stopPropagation: () => { stopped = true; } }); return stopped; };
+
+describe('нажатия в горах', () => {
+    const m = buildMoneyLandscape(DATA, 'narrow');
+    const calls: string[] = [];
+    const group = (name: 'village' | 'debts', open: Open) => walk(Group({
+        g: m[name]!, name, open, onOpen: o => calls.push(`open:${o}`),
+        onAccount: a => calls.push(`account:${a.id}`), onItem: i => calls.push(`item:${i.id}`),
+    }));
+    const button = (els: El[], label: string) => els.find(e => e.props.role === 'button' && e.props['aria-label']?.startsWith(label))!;
+
+    it('нажатие на свёрнутое раскрывает, на раскрытое — сворачивает; до неба не доходит', () => {
+        calls.length = 0;
+        expect(press(button(group('village', null), 'Имущество'))).toBe(true);
+        expect(press(button(group('debts', 'village'), 'Долги'))).toBe(true);
+        expect(press(button(group('debts', 'debts'), 'Долги'))).toBe(true);
+        expect(calls).toEqual(['open:village', 'open:debts', 'open:null']);
+    });
+    it('строка открывает своё: кредитка — лист карты, долг и вещь — лист вещи', () => {
+        calls.length = 0;
+        const debts = group('debts', 'debts');
+        expect(press(button(debts, 'Кредитка'))).toBe(true);
+        press(button(debts, 'Кредит на машину'));
+        press(button(group('village', 'village'), 'Квартира'));
+        expect(calls).toEqual(['account:cr', 'item:loan', 'item:flat']);
+    });
+    it('нажатие мимо — по небу — сворачивает', () => {
+        calls.length = 0;
+        const svg = MoneyScene({ m, id: 't', open: 'village', onOpen: o => calls.push(`open:${o}`), onAccount: noop, onItem: noop }) as El;
+        svg.props.onClick!({});
+        expect(calls).toEqual(['open:null']);
+    });
+});
+
 describe('опись шапки «Денег» (было в каркасе — теперь на экране)', () => {
     const html = page(DATA);
     it('1. небо градиентом', () => expect(html).toContain('var(--sf-sky-top)_0%,var(--sf-sky-mid)_52%,var(--sf-sky-bottom)_100%'));
@@ -121,6 +165,12 @@ describe('опись шапки «Денег» (было в каркасе — �
         expect(html).toContain('var(--sf-sky-top)_0%');
         expect(html).toContain('href="/settings"');
         expect(html).toMatch(/rounded-t-sf-page[^>]*>.*Загрузка…/);
+    });
+    it('5. число шапки перечитывается с экраном: после записи и по сигналу, старый ответ не затирает новый', async () => {
+        const src = (await import('node:fs')).readFileSync(new URL('../../pages/Capital.tsx', import.meta.url), 'utf8');
+        expect(src).toContain('fetchPocket().then(p => { if (n === seq.current) setPocket(p); })');
+        expect(src).toContain('window.addEventListener(CHANGED, reload)');
+        expect(src).toContain('[reload, refreshSignal]');
     });
     it('пока данных нет — небо, «Свободно до …» и профиль без гор', () => {
         const empty = page(null);
