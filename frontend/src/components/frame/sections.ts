@@ -26,8 +26,11 @@ export const sectionOf = (path: string): Section | null => {
     return SECTIONS.find(s => s.screens.some(x => x.to === normalized)) ?? null;
 };
 
-/** На «Сегодня» число уже на карточке; раскрытая шапка там — срез 2. */
-export const showsHeader = (path: string) => path !== '/';
+/**
+ * Шапку на мини-пейзаже рисует каркас — кроме «Сегодня» (число уже на карточке, раскрытая шапка — срез 2) и «Денег»:
+ * там над списком горы «Денег», шапку с ними рисует экран (решение 64, П6 спринта 9).
+ */
+export const showsHeader = (path: string) => path !== '/' && path !== '/capital';
 
 /** Плитка «на картах» в шапке — не на «Деньгах»: она вела бы туда же (срез 4, п. 9, решение 55). */
 export const showsCards = (path: string) => path !== '/capital';
