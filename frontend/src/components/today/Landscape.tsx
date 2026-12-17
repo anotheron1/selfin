@@ -47,9 +47,9 @@ export function Landscape({ data, size, selectedDate, onDay, dashedSun = false, 
     const waterId = `sf-water-${size}`;
     const glowId = `sf-glow-${size}`;
     const low = m.low;
-    // Даты — тише белого на тёмном слое «с обычными» (П10, 4,8 : 1). Без него они на светлом склоне: там белым жирным,
-    // как было, — цвет Ж дал бы 2,9 : 1.
-    const quiet = m.usualPath !== null;
+    // Даты — тише белого на тёмном слое «с обычными» (П10, 4,8 : 1). Без него они на светлом склоне, а с водой — под ней
+    // (ноль шкалы всегда выше строки дат): там белым жирным, как было, — цвет Ж дал бы 2,9 : 1.
+    const quiet = m.usualPath !== null && !m.water;
     const selected = selectedDate ? m.points.find(p => p.date === selectedDate) : undefined;
     const aria = `Остаток по дням: сегодня ${fmtRub(data.trajectory[0]?.balance ?? 0)}`
         + (low ? `, самый низкий — ${fmtRub(data.minPoint.balance)}, ${fmtDayShort(data.minPoint.date)}` : '')

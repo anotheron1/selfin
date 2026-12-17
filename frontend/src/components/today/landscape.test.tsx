@@ -69,12 +69,16 @@ describe('Landscape — язык Ж', () => {
         expect(first.indexOf('stroke-dasharray="3 5"')).toBeGreaterThan(first.indexOf('fill="var(--sf-land-near)"></path>'));
     });
 
-    it('даты на тёмном слое «с обычными» — тише белого (П10); без него, на светлом склоне, — белым, как было', () => {
+    it('даты на тёмном слое «с обычными» — тише белого (П10); без него или под водой — белым, как было', () => {
         const usual = pocket([48_800, 30_000, 17_000, 107_000]);
         usual.trajectory = usual.trajectory.map(t => ({ ...t, balanceWithForecast: t.balance - 1_000 }));
         const quiet = renderToStaticMarkup(<Landscape data={usual} size="narrow" />);
         expect(quiet).toMatch(/font-weight="500" letter-spacing=".02em" text-anchor="start" fill="var\(--sf-land-label\)">сегодня</);
         expect(html).toMatch(/font-weight="600" text-anchor="start" fill="#FFFFFF">сегодня</);
+        // С водой строка дат под ней — белым, хоть тёмный слой и есть.
+        const wet = pocket([48_800, -20_000, 17_000, 107_000]);
+        wet.trajectory = wet.trajectory.map(x => ({ ...x, balanceWithForecast: x.balance - 1_000 }));
+        expect(renderToStaticMarkup(<Landscape data={wet} size="narrow" />)).toMatch(/font-weight="600" text-anchor="start" fill="#FFFFFF">сегодня</);
     });
 });
 

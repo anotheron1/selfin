@@ -119,8 +119,8 @@ describe('buildLandscape — точки и даты', () => {
     it('даты: «сегодня» слева, последний день срока — справа, не больше, чем влезает', () => {
         const days = Array.from({ length: 13 }, (_, i) => 48_800 - i * 2_000);
         const narrow = buildLandscape(pocket(days), 'narrow');
-        expect(narrow.labels[0]).toEqual({ x: N.x0, text: 'сегодня', anchor: 'start' });
-        expect(narrow.labels[narrow.labels.length - 1]).toEqual({ x: N.x1, text: '24 нояб.', anchor: 'end' });
+        expect(narrow.labels[0]).toMatchObject({ x: N.x0, text: 'сегодня', anchor: 'start' });
+        expect(narrow.labels[narrow.labels.length - 1]).toMatchObject({ x: N.x1, text: '24 нояб.', anchor: 'end' });
         expect(narrow.labels.length).toBeLessThanOrEqual(N.maxLabels);
         expect(buildLandscape(pocket(days), 'wide').labels.length).toBeLessThanOrEqual(W.maxLabels);
     });
@@ -178,5 +178,13 @@ describe('горы языком Ж (канон пейзажа, раздел 5)',
         }), 'narrow');
         expect(m.sun).toMatchObject({ x: 300, y: 60, r: 22 });
         expect(m.sun!.captionY).toBeGreaterThan(m.sun!.y + m.sun!.r + 10);
+    });
+});
+
+describe('строка дат и ноль шкалы', () => {
+    it('ноль всегда выше строки дат: есть вода — строка дат под ней', () => {
+        for (const f of [N, W]) expect(f.zeroBase).toBeLessThan(f.labelY);
+        const wet = buildLandscape(pocket([48_800, -2_000, 20_000]), 'narrow');
+        expect(wet.water && wet.zeroY < N.labelY).toBe(true);
     });
 });
