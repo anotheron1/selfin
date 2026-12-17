@@ -8,7 +8,8 @@ import { CHANGED } from '../../api/client';
 import UpdateBalancesSheet from '../money/UpdateBalancesSheet';
 import { UNDO_TOAST_MS } from '../UndoToast';
 import type { PocketResponse } from '../../types/api';
-import { FAR, MID, TREES } from './miniLandscape';
+import { MINI_ART } from '../../lib/landscape';
+import { LandArtLayers } from '../today/Landscape';
 import { SECTIONS, headerLine, sectionOf, shortDate, showsCards, showsHeader } from './sections';
 
 /**
@@ -136,13 +137,12 @@ export function SectionTrack({ tools }: { tools?: ReactNode }) {
     );
 }
 
+/** Мини-пейзаж шапки — горы Ж без склона и солнца (решение 42); от левого края в своём масштабе, без растяжения. */
 function MiniLandscape() {
     return (
-        <svg aria-hidden="true" viewBox="0 0 390 104" preserveAspectRatio="none"
+        <svg aria-hidden="true" viewBox={`0 0 ${MINI_ART.w} ${MINI_ART.h}`} preserveAspectRatio="xMinYMax slice"
             className="pointer-events-none absolute inset-x-0 bottom-0 block h-[104px] w-full">
-            <polygon points={FAR} fill="var(--sf-land-far)" />
-            <polygon points={MID} fill="var(--sf-land-mid)" />
-            <path d={TREES} fill="var(--sf-land-tree)" />
+            <LandArtLayers art={MINI_ART} id="sf-mini" />
         </svg>
     );
 }

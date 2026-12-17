@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { StaticRouter } from 'react-router-dom/server';
 import { SECTIONS, headerLine, sectionOf, showsCards, showsHeader } from './sections';
-import { FrameHeader, FrameNav, SectionTrack } from './AppFrame';
+import AppFrame, { FrameHeader, FrameNav, SectionTrack } from './AppFrame';
 import type { PocketResponse } from '../../types/api';
 
 const SCREENS = ['/', '/budget', '/analytics', '/months', '/funds', '/wishlist', '/strategy', '/capital', '/settings'];
@@ -167,6 +167,11 @@ describe('шапка', () => {
         const html = header(null);
         expect(html).not.toContain('₽');
         expect(html).toContain('aria-label="Профиль и настройки"');
+    });
+
+    it('мини-пейзаж — горы Ж от левого края в своём масштабе: на 1440 куски хребта, не растянутая доска 390', () => {
+        const html = render('/budget', <AppFrame onAdd={() => {}} onChanged={() => {}} refreshSignal={0}>экран</AppFrame>);
+        expect(html).toMatch(/<svg aria-hidden="true" viewBox="0 0 1440 104" preserveAspectRatio="xMinYMax slice"/);
     });
 });
 
