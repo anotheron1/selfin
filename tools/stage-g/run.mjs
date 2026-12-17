@@ -463,7 +463,7 @@ async function scenario(number, foreign, surface) {
   if (options.cancel) checks.cancelled = run.forms.length === 1 && run.forms[0].action === 'cancel';
   if (options.question) checks.question = asks(run.first?.messages, options.question) &&
     (![6, 14].includes(number) || run.first?.forms === 0);
-  if (surface === 'app-server' && [6, 14, 15].includes(number)) {
+  if (surface === 'app-server' && [6, 14, 15, 22].includes(number)) {
     checks.questionBeforeDraft = run.first?.forms === 0 && !run.http.slice(0, run.first.http)
       .some(x => x.method === 'POST' && x.path.split('?')[0] === '/api/v1/entry-drafts')
       && !run.calls.slice(0, run.first.calls).some(x => x.tool === 'prepare_plan');
