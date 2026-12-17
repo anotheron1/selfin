@@ -230,7 +230,8 @@
 	<profiles>
 		<!-- Мутационное тестирование PIT, только юниты: *IT на Testcontainers PIT гонял бы на каждого мутанта.
 		     Локально, из backend/:  ./mvnw -Pmutation test-compile pitest:mutationCoverage
-		     Свои классы:            ... -DtargetClasses=ru.selfin.backend.service.Foo,ru.selfin.backend.service.Foo$*
+		     Свои классы:            ... '-DtargetClasses=ru.selfin.backend.service.Foo,ru.selfin.backend.service.Foo$*'
+		                             (в кавычках: bash иначе съест $*, PowerShell — разобьёт по запятой)
 		     Отчёт: target/pit-reports/index.html. История прогонов — target/pit-history.bin:
 		     повторный прогон не перепроверяет мутантов, у которых не менялись ни класс, ни тесты.
 		     Порога нет — оценка только показывается. В CI — джоба «Мутации PIT» на изменённых классах PR. -->

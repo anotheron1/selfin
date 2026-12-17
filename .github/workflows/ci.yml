@@ -164,16 +164,17 @@ jobs:
             exit 0
           fi
           # Столбцы mutations.csv: файл, класс, мутатор, метод, строка, итог, убивший тест.
-          # Убитыми PIT считает и зависания, и падения процесса — так же и здесь.
+          # Убитыми PIT считает и зависания, и падения процесса, и мутантов, что не загрузились, — так же и здесь.
+          # Класс и метод — в обратных кавычках: <init> без них GitHub примет за тег и вырежет.
           awk -F, -v scope="${{ steps.changed.outputs.scope }}" '
             { n++; s[$6]++ }
             ($6 == "SURVIVED" || $6 == "NO_COVERAGE") && shown++ < 100 {
               m = $3; sub(/.*\./, "", m); sub(/Mutator$/, "", m)
-              rows = rows sprintf("| %s | %s | %s | %s | %s |\n", $2, $5, $4, m, $6 == "SURVIVED" ? "выжил" : "без покрытия")
+              rows = rows sprintf("| `%s` | %s | `%s` | %s | %s |\n", $2, $5, $4, m, $6 == "SURVIVED" ? "выжил" : "без покрытия")
             }
             END {
               if (!n) { print "Мутации PIT: на " scope " мутировать нечего."; exit }
-              k = s["KILLED"] + s["TIMED_OUT"] + s["MEMORY_ERROR"] + s["RUN_ERROR"]
+              k = s["KILLED"] + s["TIMED_OUT"] + s["MEMORY_ERROR"] + s["RUN_ERROR"] + s["NON_VIABLE"]
               printf "Мутации PIT на %s: убито **%d из %d (%.0f%%)**; выжили — %d, без покрытия тестами — %d.\n",
                 scope, k, n, 100 * k / n, s["SURVIVED"], s["NO_COVERAGE"]
               if (rows) printf "\n| класс | строка | метод | мутация | итог |\n|---|---|---|---|---|\n%s", rows

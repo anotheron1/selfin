@@ -513,6 +513,7 @@ test('ожидаемые проверки — по настоящим файла
   const dir = new URL('../.github/workflows/', import.meta.url);
   const files = readdirSync(dir).map((f) => ({ path: f, text: readFileSync(new URL(f, dir), 'utf8') }));
   assert.deepEqual(requiredChecks({ base: files, pr: files }), [
+    need('CI', 'Бэк — мутации PIT на изменённых классах'),
     need('CI', 'Бэк — юниты и интеграционные'),
     need('CI', 'Инструменты — тесты'),
     need('CI', 'Миграции на данных — main → PR'),
