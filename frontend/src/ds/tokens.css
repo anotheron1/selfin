@@ -2,9 +2,9 @@
  * Дизайн-система Selfin — токены лица «Ж2. Пейзаж» (веха «Дизайн», этап 3; решения 34–36).
  *
  * Два набора цветов с самого начала (решение 36): светлый — на :root, ночной — [data-theme="dark"].
- * Когда включать ночную тему — не решено: экраны срезов рисуются и проверяются в светлой.
+ * Тема — data-theme на <html>: «как в системе · светлая · ночная» в «Настройках» (решение 85, lib/theme.ts).
  * Имена и состав двух наборов совпадают — это сторожит ds/tokens.test.ts.
- * Старые наборы (--color-* и shadcn в index.css) не тронуты: экраны переходят на --sf-* в своих срезах.
+ * Старые наборы в index.css берут значения отсюда: --color-* — ссылками, shadcn — тройками HSL обеих тем.
  * Комментарий в строке токена — его назначение; из него же собирается дизайн-система в Claude Design.
  */
 @import url('https://fonts.googleapis.com/css2?family=Geologica:wght@300..600&display=swap');
@@ -120,19 +120,19 @@
   --sf-kind-hot: #9CC3F0;
   --sf-kind-hot-bg: #2C3846;
 
-  /* Пейзаж ночью: луна, звёзды, синие холмы (доска Zh2-390n) */
-  --sf-sky-top: #0D1520;
-  --sf-sky-mid: #152334;
-  --sf-sky-bottom: #213549;
+  /* Пейзаж ночью — N1 (канон пейзажа, раздел 5 п. 7; доска T5-N1): луна со свечением, даль сине-серым, склон зеленью Zh2 */
+  --sf-sky-top: #0F1823;
+  --sf-sky-mid: #1B2939;
+  --sf-sky-bottom: #2A3C4F;
   --sf-orb: #F2E8CE;
   --sf-orb-spot: #DCD1B4;
   --sf-sun-disc: #F2E8CE;
   --sf-sun-glow: #BFD0DE;
-  --sf-land-far: #2B4157;
+  --sf-land-far: #2E4255;
   --sf-land-far-air: #3D5367;
-  --sf-land-mid: #243B49;
+  --sf-land-mid: #25384A;
   --sf-land-mid-air: #33485C;
-  --sf-land-near: #1E353D;
+  --sf-land-near: #1A2832;
   --sf-land-near-air: #2C3E51;
   --sf-land-label: #E6ECE6;
   --sf-slope: #4F957C;

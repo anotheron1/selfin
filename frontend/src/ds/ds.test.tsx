@@ -130,3 +130,20 @@ describe('детали называют себя для экранного ди�
         expect(renderToStaticMarkup(<KindMark kind="hot" icon="·" fact />)).toContain('aria-hidden="true"');
     });
 });
+
+describe('пейзаж ночью — N1 (канон пейзажа, раздел 5 п. 7; доска T5-N1)', () => {
+    it('даль, гребень, склон и небо — цвета, которые выбрал владелец', () => {
+        const n1 = {
+            '--sf-sky-top': '#0F1823', '--sf-sky-mid': '#1B2939', '--sf-sky-bottom': '#2A3C4F',
+            '--sf-land-far': '#2E4255', '--sf-land-far-air': '#3D5367', '--sf-land-mid': '#25384A', '--sf-land-mid-air': '#33485C',
+            '--sf-land-near': '#1A2832', '--sf-land-near-air': '#2C3E51', '--sf-land-label': '#E6ECE6',
+            '--sf-sun-disc': '#F2E8CE', '--sf-sun-glow': '#BFD0DE',
+            '--sf-slope': '#4F957C', '--sf-usual': '#2A5F50',
+        };
+        for (const [name, value] of Object.entries(n1)) expect(resolve(dark, name).toUpperCase(), name).toBe(value);
+    });
+
+    it('подписи дат на склоне ночью читаются: 6,1 : 1 на «с обычными», как на доске', () => {
+        expect(contrast(resolve(dark, '--sf-land-label'), resolve(dark, '--sf-usual'))).toBeGreaterThanOrEqual(6);
+    });
+});
