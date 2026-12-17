@@ -14,7 +14,7 @@ import { ScrollArea } from '../components/ui/scroll-area';
 import { AmountInput, amountValue } from '../components/ui/amount-input';
 import { Choices, Field, IconButton, Plate } from '@/ds';
 import { latestAllowedIso } from '../lib/factDate';
-import { chooseTheme, readChoice, THEME_CHOICES, type ThemeChoice } from '../lib/theme';
+import { chooseTheme, onOtherTabChoice, readChoice, THEME_CHOICES, type ThemeChoice } from '../lib/theme';
 
 /** Сумма с калькулятором (ANO-33) видом поля Field: та же высота, плашка и кольцо фокуса. */
 const AMOUNT = 'h-sf-tile rounded-sf-field border-0 bg-sf-plate px-3.5 font-sf text-sf-body text-sf-ink ring-offset-0 placeholder:text-sf-muted focus-visible:ring-0 focus-visible:shadow-[inset_0_0_0_2px_var(--sf-accent)]';
@@ -40,6 +40,8 @@ export default function Settings() {
 
     // --- Тема (решение 85): у браузера, не у учётной записи ---
     const [theme, setTheme] = useState<ThemeChoice>(readChoice);
+    // Сменили в другой вкладке — отметка здесь та же, иначе нажатие на уже отмеченное ничего не меняло бы.
+    useEffect(() => onOtherTabChoice(setTheme), []);
 
     // --- Toast ---
     const [toastMsg, setToastMsg] = useState<string | null>(null);

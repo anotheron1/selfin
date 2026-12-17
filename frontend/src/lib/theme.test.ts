@@ -4,7 +4,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { chooseTheme, followTheme, readChoice, resolveTheme, THEME_CHOICES, THEME_KEY, type ThemeChoice } from './theme';
+import { chooseTheme, followTheme, onOtherTabChoice, readChoice, resolveTheme, THEME_CHOICES, THEME_KEY, type ThemeChoice } from './theme';
 
 type Listener = (e: { key?: string | null }) => void;
 
@@ -25,10 +25,14 @@ function browser(stored: string | null, dark: boolean, { broken = false } = {}) 
         },
         matchMedia: (q: string) => ({
             get matches() { return q === '(prefers-color-scheme: dark)' && env.dark; },
-            addEventListener: (_: string, l: Listener) => system.push(l),
+            // Имя события — часть проверки: подписка не на то событие молчала бы.
+            addEventListener: (type: string, l: Listener) => { if (type === 'change') system.push(l); },
         }),
         document: { documentElement: html },
-        window: { addEventListener: (_: string, l: Listener) => tabs.push(l) },
+        window: {
+            addEventListener: (type: string, l: Listener) => { if (type === 'storage') tabs.push(l); },
+            removeEventListener: (type: string, l: Listener) => { if (type === 'storage') tabs.splice(tabs.indexOf(l), 1); },
+        },
         dark,
         /** Система сменила тему. */
         flip(next: boolean) { env.dark = next; system.forEach(l => l({})); },
@@ -113,6 +117,32 @@ describe('выбор в «Настройках»', () => {
 });
 
 describe('система и другие вкладки', () => {
+    it('тему по выбору ставит и приложение — не только скрипт index.html', () => {
+        const b = browser('dark', false);
+        followTheme();
+        expect(b.html.dataset.theme).toBe('dark');
+    });
+
+    it('хранилище закрыто — выбор держится и при смене темы системы', () => {
+        const b = browser(null, false, { broken: true });
+        followTheme();
+        chooseTheme('dark');
+        b.flip(true);
+        b.flip(false);
+        expect(b.html.dataset.theme).toBe('dark');
+    });
+
+    it('«Настройки» узнают о выборе в другой вкладке и могут отписаться', () => {
+        const b = browser(null, false);
+        const seen: ThemeChoice[] = [];
+        const off = onOtherTabChoice(c => seen.push(c));
+        b.otherTab(THEME_KEY, 'light');
+        b.otherTab('selfin.sandbox.v1.x', null);
+        off();
+        b.otherTab(THEME_KEY, 'dark');
+        expect(seen).toEqual(['light']);
+    });
+
     it('«как в системе» идёт за системой без перезагрузки', () => {
         const b = browser(null, false);
         followTheme();
@@ -190,7 +220,10 @@ describe('проводка', () => {
         const checked = (html.match(/<input[^>]*name="theme"[^>]*>/g) ?? []).filter(i => i.includes("checked"));
         expect(checked).toHaveLength(1);
         expect(checked[0]).toContain('value="dark"');
-        expect(source('../pages/Settings.tsx')).toMatch(/onChange=\{v => \{ chooseTheme\(v as ThemeChoice\); setTheme\(v as ThemeChoice\); \}\}/);
+        const settings = source('../pages/Settings.tsx');
+        expect(settings).toMatch(/onChange=\{v => \{ chooseTheme\(v as ThemeChoice\); setTheme\(v as ThemeChoice\); \}\}/);
+        // Выбор в другой вкладке — и отметка здесь; отписка — при уходе с экрана.
+        expect(settings).toMatch(/useEffect\(\(\) => onOtherTabChoice\(setTheme\), \[\]\)/);
     });
 
     it('приложение следит за системой и другими вкладками с запуска', () => {

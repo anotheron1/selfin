@@ -36,7 +36,11 @@ export function readChoice(): ThemeChoice {
 
 const systemDark = () => matchMedia('(prefers-color-scheme: dark)');
 
+/** Выбор этой вкладки. Не перечитывается из хранилища: закрытое хранилище вернуло бы «как в системе» вместо выбора. */
+let current: ThemeChoice = 'system';
+
 function apply(choice: ThemeChoice): void {
+    current = choice;
     document.documentElement.dataset.theme = resolveTheme(choice, systemDark().matches);
 }
 
@@ -46,16 +50,24 @@ export function chooseTheme(choice: ThemeChoice): void {
         if (choice === 'system') localStorage.removeItem(THEME_KEY);
         else localStorage.setItem(THEME_KEY, choice);
     } catch {
-        /* хранилище закрыто — тема меняется до перезагрузки */
+        /* хранилище закрыто — выбор держится до перезагрузки */
     }
     apply(choice);
 }
 
+/** Выбор сменили в другой вкладке — отдаёт новый; возвращает отписку. */
+export function onOtherTabChoice(fn: (choice: ThemeChoice) => void): () => void {
+    const on = (e: { key: string | null }) => { if (e.key === THEME_KEY) fn(readChoice()); };
+    window.addEventListener('storage', on);
+    return () => window.removeEventListener('storage', on);
+}
+
 /**
- * Тема идёт за системой, пока выбрано «как в системе», — без перезагрузки; выбор в одной вкладке — сразу
- * и в остальных, как записи (срез 3, п. 8).
+ * С запуска: тема по выбору — и без скрипта index.html; «как в системе» идёт за системой без перезагрузки;
+ * выбор в одной вкладке — сразу и в остальных, как записи (срез 3, п. 8).
  */
 export function followTheme(): void {
-    systemDark().addEventListener('change', () => apply(readChoice()));
-    window.addEventListener('storage', e => { if (e.key === THEME_KEY) apply(readChoice()); });
+    apply(readChoice());
+    systemDark().addEventListener('change', () => apply(current));
+    onOtherTabChoice(apply);
 }
