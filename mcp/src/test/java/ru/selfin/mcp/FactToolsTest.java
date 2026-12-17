@@ -120,6 +120,20 @@ class FactToolsTest {
     }
 
     @Test
+    void explainsQuotaRejectionWithoutWritingAndAllowsLaterRetry() throws Exception {
+        UUID draft = id(facts.prepare(lunch(false)));
+        api.quotaExceeded = true;
+        var rejected = entries.save(draft, true, lines -> ACCEPT);
+        assertEquals("rejected", rejected.get("status"));
+        assertEquals(McpText.HTTP_WRITE_QUOTA, rejected.get("message"));
+        assertEquals(0, api.writes.get());
+
+        assertEquals(rejected, entries.save(draft, true, lines -> ACCEPT));
+        assertEquals(2, api.commits.get());
+        assertEquals(0, api.writes.get());
+    }
+
+    @Test
     void targetsTheSelectedOccurrenceAndPreservesLegacyNameLimit() throws Exception {
         api.link = link();
         var request = new FactTools.Request("А".repeat(255), new BigDecimal("2500"), "today",

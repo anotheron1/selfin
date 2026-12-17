@@ -45,7 +45,7 @@ class MoneyPathServiceTest {
     final Category cafe = category("Кафе", CategoryType.EXPENSE);
 
     {
-        service = new FinancialEventService(events, categories, mock(TargetFundRepository.class),
+        service = new FinancialEventService(events, mock(McpWriteQuota.class), categories, mock(TargetFundRepository.class),
                 mock(CategoryService.class), Clock.fixed(TODAY.atStartOfDay(ZoneId.systemDefault()).toInstant(),
                 ZoneId.systemDefault()), mock(RecurringRuleService.class), mock(WishlistArtifactService.class));
         try {

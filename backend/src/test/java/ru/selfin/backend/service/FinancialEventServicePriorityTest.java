@@ -24,7 +24,7 @@ class FinancialEventServicePriorityTest {
     private final FinancialEventService service;
     {
         service = new FinancialEventService(
-                eventRepository, categoryRepository, targetFundRepository,
+                eventRepository, mock(McpWriteQuota.class), categoryRepository, targetFundRepository,
                 categoryService, Clock.systemDefaultZone(), ruleService,
                 mock(WishlistArtifactService.class));
     }

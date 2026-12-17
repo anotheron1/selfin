@@ -19,9 +19,9 @@ import java.time.LocalDate;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * П4 (решение 84, ANO-266): пропуски, сделанные до {@code V46}, миграция помечает датой правила.
+ * П4 (решение 84, ANO-266): пропуски, сделанные до {@code V47}, миграция помечает датой правила.
  *
- * <p>Своим прогоном не проверить: на базе Testcontainers {@code V46} наступает на пустых таблицах. Поэтому столбец
+ * <p>Своим прогоном не проверить: на базе Testcontainers {@code V47} наступает на пустых таблицах. Поэтому столбец
  * снимается, строки заводятся, и исполняется <b>сам файл миграции</b> — как в {@code CreditPaymentBookingMigrationIT}.
  */
 @SpringBootTest
@@ -85,7 +85,7 @@ class SeriesMemoryMigrationIT {
     private void applyMigration() {
         jdbc.execute("ALTER TABLE financial_events DROP COLUMN rule_date");
         try {
-            jdbc.execute(new String(new ClassPathResource("db/migration/V46__series_remembers_own_rows.sql")
+            jdbc.execute(new String(new ClassPathResource("db/migration/V47__series_remembers_own_rows.sql")
                     .getInputStream().readAllBytes(), StandardCharsets.UTF_8));
         } catch (IOException e) {
             throw new IllegalStateException(e);

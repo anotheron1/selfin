@@ -269,7 +269,7 @@ public interface FinancialEventRepository extends JpaRepository<FinancialEvent, 
     Set<LocalDate> findExecutedDatesByRule(@Param("ruleId") UUID ruleId);
 
     /**
-     * Строки серии, которые человек сам пропустил (снятые) или сдвинул (живые): у них есть дата правила (П4, V46).
+     * Строки серии, которые человек сам пропустил (снятые) или сдвинул (живые): у них есть дата правила (П4, V47).
      */
     @Query("SELECT e FROM FinancialEvent e WHERE e.recurringRule.id = :ruleId AND e.ruleDate IS NOT NULL")
     List<FinancialEvent> findOwnByRule(@Param("ruleId") UUID ruleId);

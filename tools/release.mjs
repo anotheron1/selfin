@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Кнопка «Выкатить на сервер» (ANO-246, шаг 1 плана спринта 7): ветка release — то, что работает на сервере. Кнопка
-// двигает её только вперёд, к коммиту из main, когда опубликованы оба образа, и ждёт, пока сервер ответит этим коммитом.
+// двигает её только вперёд, к коммиту из main, когда опубликованы образы выбранной версии, и ждёт ответ сервера.
 // Сервер забирает версию сам — deploy/release.sh по таймеру: ключей к серверу у GitHub нет.
 // Спека: docs/superpowers/specs/2026-10-27-release-button-design.md
 //
@@ -14,6 +14,7 @@ import { pathToFileURL } from 'node:url';
 
 /** Образы, которые публикует publish-images.yml по вливанию в main: тег — sha-<7 знаков коммита>. */
 export const IMAGES = ['ghcr.io/anotheron1/selfin-backend', 'ghcr.io/anotheron1/selfin-frontend'];
+const MCP_IMAGE = 'ghcr.io/anotheron1/selfin-mcp';
 
 const MINUTE = 60_000;
 
@@ -51,8 +52,11 @@ export async function release({ commit, git, published, serverVersion, sleep, lo
     throw new Error(`сервер уже на ${running.slice(0, 7)}, а ${short} старше: назад кнопка не ходит — откат делает `
       + 'сервер сам, если новая версия не встала, или копия (deploy/RESTORE.md)');
   }
-  // Пара latest разъезжается, когда одна из двух публикаций упала (ревью Codex на #171): проверяем оба тега коммита.
-  for (const image of IMAGES) {
+  // У коммитов до подключения MCP свой состав образов, даже если кнопка уже обновилась в main.
+  const compose = git(['show', `${target}:deploy/docker-compose.yml`]);
+  if (!compose.ok) throw new Error(`не удалось прочитать deploy/docker-compose.yml коммита ${short}`);
+  const images = compose.out.includes(`${MCP_IMAGE}:`) ? [...IMAGES, MCP_IMAGE] : IMAGES;
+  for (const image of images) {
     if (!published(`${image}:sha-${short}`)) {
       throw new Error(`образа ${image}:sha-${short} ещё нет — подожди публикации (Publish images) и нажми снова`);
     }

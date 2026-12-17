@@ -52,7 +52,7 @@ class FinancialEventServiceWishlistTest {
     // ====== ANO-162: «Что с капиталом» пишет только параметры примерки ======
 
     private FinancialEventService service() {
-        return new FinancialEventService(eventRepository, categoryRepository, targetFundRepository,
+        return new FinancialEventService(eventRepository, mock(McpWriteQuota.class), categoryRepository, targetFundRepository,
                 categoryService, clock, ruleService, mock(WishlistArtifactService.class));
     }
 
