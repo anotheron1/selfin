@@ -175,3 +175,31 @@ describe('index.html: тема до первой отрисовки', () => {
         expect(html).not.toMatch(/<html[^>]*class=/);
     });
 });
+
+describe('проводка', () => {
+    const source = (file: string) => readFileSync(new URL(file, import.meta.url), 'utf8');
+
+    it('«Настройки» показывают то, что выбрано, и нажатие ставит тему, а не только отметку', async () => {
+        browser('dark', false);
+        const { renderToStaticMarkup } = await import('react-dom/server');
+        const { createElement } = await import('react');
+        const { MemoryRouter } = await import('react-router-dom');
+        const { default: Settings } = await import('../pages/Settings');
+        const html = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(Settings)));
+        for (const c of THEME_CHOICES) expect(html).toContain(c.label);
+        const checked = (html.match(/<input[^>]*name="theme"[^>]*>/g) ?? []).filter(i => i.includes("checked"));
+        expect(checked).toHaveLength(1);
+        expect(checked[0]).toContain('value="dark"');
+        expect(source('../pages/Settings.tsx')).toMatch(/onChange=\{v => \{ chooseTheme\(v as ThemeChoice\); setTheme\(v as ThemeChoice\); \}\}/);
+    });
+
+    it('приложение следит за системой и другими вкладками с запуска', () => {
+        expect(source('../main.tsx')).toMatch(/^followTheme\(\)/m);
+    });
+
+    it('родные поля и списки — в цвет темы: color-scheme у обеих', () => {
+        const css = source('../index.css');
+        expect(css).toMatch(/:root \{ color-scheme: light; \}/);
+        expect(css).toMatch(/\[data-theme="dark"\] \{ color-scheme: dark; \}/);
+    });
+});

@@ -107,7 +107,8 @@ export default function Settings() {
                 {/* Тема (решение 85) и подсказки первого дня на «Сегодня» (срез 2, п. 12) — как выглядит selfin. */}
                 <Plate className="flex flex-col gap-2 py-3">
                     <span className="text-sf-body">Тема</span>
-                    <Choices name="theme" label="Тема" options={THEME_CHOICES} value={theme}
+                    {/* Чипами, а не сегментом: «Как в системе» в треть плашки на 390 не влезает одной строкой. */}
+                    <Choices name="theme" label="Тема" look="chip" options={THEME_CHOICES} value={theme}
                         onChange={v => { chooseTheme(v as ThemeChoice); setTheme(v as ThemeChoice); }} />
                     <div className="mt-1 border-t border-sf-rule" />
                     <HintsSection />

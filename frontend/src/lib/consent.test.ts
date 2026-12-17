@@ -34,7 +34,8 @@ describe('согласие: версия текста одна на экране
 describe('согласие: проводка экрана', () => {
     it('без галочки кнопка Telegram неактивна; галочка уходит на сервер до перехода на вход', () => {
         const signIn = source('../pages/SignIn.tsx');
-        expect(signIn).toMatch(/disabled=\{!agreed/);
+        // Своей кнопке — не кнопке стенда: у неё то же условие (stand.test.ts).
+        expect(signIn).toMatch(/disabled=\{!agreed \|\| busy\} onClick=\{\(\) => signIn\(SIGN_IN_WITH_TELEGRAM\)\}/);
         // Адрес перехода — параметром: тем же путём идёт кнопка стенда (stand.test.ts). Адрес сверяется вместе с
         // подписью кнопки — иначе перепутанные адреса двух кнопок сторож бы пропустил.
         expect(signIn).toMatch(/onClick=\{\(\) => signIn\(SIGN_IN_WITH_TELEGRAM\)\}>Войти через Telegram</);
