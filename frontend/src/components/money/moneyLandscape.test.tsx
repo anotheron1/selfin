@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { StaticRouter } from 'react-router-dom/server';
 import { MoneyScene, type Open } from './MoneyLandscape';
-import { MoneyPage } from '../../pages/Capital';
+import Capital, { MoneyPage } from '../../pages/Capital';
 import { buildMoneyLandscape, type MoneyData } from '../../lib/moneyLandscape';
 import type { Account, CapitalItem, PocketResponse } from '../../types/api';
 
@@ -115,6 +115,12 @@ describe('опись шапки «Денег» (было в каркасе — �
     });
     it('10. ширина содержимого на 1440 — 1180 по центру, и у шапки, и у списка', () => {
         expect(html.match(/max-w-\[1180px\]/g)).toHaveLength(2);
+    });
+    it('экран при загрузке — в той же шапке: небо и профиль, «Загрузка…» под ними', () => {
+        const html = renderToStaticMarkup(<StaticRouter location="/capital"><Capital /></StaticRouter>);
+        expect(html).toContain('var(--sf-sky-top)_0%');
+        expect(html).toContain('href="/settings"');
+        expect(html).toMatch(/rounded-t-sf-page[^>]*>.*Загрузка…/);
     });
     it('пока данных нет — небо, «Свободно до …» и профиль без гор', () => {
         const empty = page(null);
