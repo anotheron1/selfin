@@ -227,4 +227,59 @@
 		</plugins>
 	</build>
 
+	<profiles>
+		<!-- Мутационное тестирование PIT, только юниты: *IT на Testcontainers PIT гонял бы на каждого мутанта.
+		     Локально, из backend/:  ./mvnw -Pmutation test-compile pitest:mutationCoverage
+		     Свои классы:            ... -DtargetClasses=ru.selfin.backend.service.Foo,ru.selfin.backend.service.Foo$*
+		     Отчёт: target/pit-reports/index.html. История прогонов — target/pit-history.bin:
+		     повторный прогон не перепроверяет мутантов, у которых не менялись ни класс, ни тесты.
+		     Порога нет — оценка только показывается. В CI — джоба «Мутации PIT» на изменённых классах PR. -->
+		<profile>
+			<id>mutation</id>
+			<properties>
+				<!-- По умолчанию — чистое ядро расчёта; -DtargetClasses=… заменяет список целиком. -->
+				<targetClasses>ru.selfin.backend.service.PocketEngine*,ru.selfin.backend.service.SandboxLayout*,ru.selfin.backend.service.AnchorWindow*,ru.selfin.backend.service.RecurringEventGenerator*</targetClasses>
+			</properties>
+			<build>
+				<plugins>
+					<plugin>
+						<groupId>org.pitest</groupId>
+						<artifactId>pitest-maven</artifactId>
+						<version>1.31.0</version>
+						<dependencies>
+							<dependency>
+								<groupId>org.pitest</groupId>
+								<artifactId>pitest-junit5-plugin</artifactId>
+								<version>1.2.3</version>
+							</dependency>
+							<!-- История вынесена из PIT в плагин с 1.23.0 (hcoles/pitest#1455). -->
+							<dependency>
+								<groupId>org.pitest</groupId>
+								<artifactId>pitest-history-plugin</artifactId>
+								<version>0.0.1</version>
+							</dependency>
+						</dependencies>
+						<configuration>
+							<targetTests>
+								<param>ru.selfin.backend.*</param>
+							</targetTests>
+							<excludedTestClasses>
+								<param>*IT</param>
+							</excludedTestClasses>
+							<threads>4</threads>
+							<timestampedReports>false</timestampedReports>
+							<outputFormats>
+								<param>HTML</param>
+								<param>CSV</param>
+							</outputFormats>
+							<failWhenNoMutations>false</failWhenNoMutations>
+							<historyInputFile>${project.build.directory}/pit-history.bin</historyInputFile>
+							<historyOutputFile>${project.build.directory}/pit-history.bin</historyOutputFile>
+						</configuration>
+					</plugin>
+				</plugins>
+			</build>
+		</profile>
+	</profiles>
+
 </project>
