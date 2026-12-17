@@ -12,7 +12,6 @@
   --color-surface-2: var(--sf-chip);
   --color-border: var(--sf-rule);
   --color-accent: var(--sf-accent);
-  --color-accent-glow: rgba(47, 107, 85, 0.25);
   --color-success: var(--sf-accent);
   --color-warning: var(--sf-kind-ozh);
   --color-danger: var(--sf-error);
@@ -38,8 +37,36 @@ body {
   min-height: 100dvh;
 }
 
-/* shadcn красит через hsl(var(--…)), поэтому здесь тройки HSL светлых значений --sf-* (в скобках).
-   ponytail: ночью не перекрашиваются — к включению ночной темы (решение 36) старых экранов не останется или их переведут тогда. */
+/* Тема браузера для родных деталей — поле даты, выпадающий список, полосы прокрутки (П7, решение 85). */
+:root { color-scheme: light; }
+[data-theme="dark"] { color-scheme: dark; }
+
+/* shadcn красит через hsl(var(--…)), поэтому здесь тройки HSL значений --sf-* своей темы (в скобках).
+   Ночной набор — :root[data-theme="dark"]: селектор сильнее :root, поэтому порядок блоков не важен. */
+@layer base {
+  :root[data-theme="dark"] {
+    --background: 210 27% 10%;          /* page */
+    --foreground: 86 18% 92%;           /* ink */
+    --card: 210 25% 14%;                /* plate */
+    --card-foreground: 86 18% 92%;      /* ink */
+    --popover: 210 27% 10%;             /* page */
+    --popover-foreground: 86 18% 92%;   /* ink */
+    --primary: 152 45% 69%;             /* accent */
+    --primary-foreground: 157 30% 8%;   /* on-accent */
+    --secondary: 208 23% 16%;           /* chip */
+    --secondary-foreground: 86 18% 92%; /* ink */
+    --muted: 208 23% 16%;               /* chip */
+    --muted-foreground: 199 9% 64%;     /* muted */
+    --accent: 207 17% 20%;              /* chip-hover */
+    --accent-foreground: 86 18% 92%;    /* ink */
+    --destructive: 12 77% 75%;          /* error */
+    --destructive-foreground: 210 27% 10%; /* page: ночная ошибка светлая, белое на ней не читается */
+    --border: 210 19% 20%;              /* rule */
+    --input: 210 19% 20%;               /* rule */
+    --ring: 152 45% 69%;                /* accent */
+  }
+}
+
 @layer base {
   :root {
     --background: 40 100% 98%;          /* page */
