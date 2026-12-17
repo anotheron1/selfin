@@ -12,13 +12,12 @@ import SignOutSection from '../components/SignOutSection';
 import { Plus, Pencil, Trash2, Check, X } from 'lucide-react';
 import { ScrollArea } from '../components/ui/scroll-area';
 import { AmountInput, amountValue } from '../components/ui/amount-input';
+import { Choices, Field, IconButton, Plate } from '@/ds';
 import { latestAllowedIso } from '../lib/factDate';
+import { chooseTheme, readChoice, THEME_CHOICES, type ThemeChoice } from '../lib/theme';
 
-const inputStyle = {
-    background: 'var(--color-surface-2)',
-    border: '1px solid var(--color-border)',
-    color: 'var(--color-text)',
-};
+/** Сумма с калькулятором (ANO-33) видом поля Field: та же высота, плашка и кольцо фокуса. */
+const AMOUNT = 'h-sf-tile rounded-sf-field border-0 bg-sf-plate px-3.5 font-sf text-sf-body text-sf-ink ring-offset-0 placeholder:text-sf-muted focus-visible:ring-0 focus-visible:shadow-[inset_0_0_0_2px_var(--sf-accent)]';
 const today = () => latestAllowedIso(new Date());
 
 export default function Settings() {
@@ -38,6 +37,9 @@ export default function Settings() {
     const [editingId, setEditingId] = useState<string | null>(null);
     const [editDate, setEditDate] = useState('');
     const [editAmount, setEditAmount] = useState('');
+
+    // --- Тема (решение 85): у браузера, не у учётной записи ---
+    const [theme, setTheme] = useState<ThemeChoice>(readChoice);
 
     // --- Toast ---
     const [toastMsg, setToastMsg] = useState<string | null>(null);
@@ -99,52 +101,43 @@ export default function Settings() {
     return (
         <>
         <ScrollArea>
-            <div className="pl-4 pr-5 py-6 space-y-6">
-                <h1 className="text-xl font-bold">Настройки</h1>
+            <div className="flex flex-col gap-7 px-5 py-6 font-sf text-sf-ink">
+                <h1 className="text-[22px] font-medium leading-tight">Настройки</h1>
 
-                {/* Подсказки первого дня на «Сегодня» (срез 2, п. 12): выключатель и «Скрыть все» — одно. */}
-                <HintsSection />
+                {/* Тема (решение 85) и подсказки первого дня на «Сегодня» (срез 2, п. 12) — как выглядит selfin. */}
+                <Plate className="flex flex-col gap-2 py-3">
+                    <span className="text-sf-body">Тема</span>
+                    <Choices name="theme" label="Тема" options={THEME_CHOICES} value={theme}
+                        onChange={v => { chooseTheme(v as ThemeChoice); setTheme(v as ThemeChoice); }} />
+                    <div className="mt-1 border-t border-sf-rule" />
+                    <HintsSection />
+                </Plate>
 
                 {/* Баланс счёта */}
-                <div className="rounded-2xl p-5 space-y-4"
-                    style={{ background: 'var(--color-surface)', border: '1px solid var(--color-border)' }}>
-                    <h2 className="font-semibold text-sm" style={{ color: 'var(--color-text-muted)' }}>💰 БАЛАНС СЧЁТА</h2>
-                    <p className="text-xs" style={{ color: 'var(--color-text-muted)' }}>
+                <section className="flex flex-col gap-2.5">
+                    <h2 className="text-sf-button font-semibold">Баланс счёта</h2>
+                    <p className="text-sf-note text-sf-muted">
                         Зафиксируй реальный остаток на счёте — от этой точки считается текущий баланс и прогноз
                     </p>
 
                     {/* Форма добавления */}
-                    <form onSubmit={handleCreateCheckpoint} className="space-y-2">
-                        <div className="flex gap-2">
-                            <input
-                                type="date"
-                                value={cpDate}
-                                onChange={e => setCpDate(e.target.value)}
-                                max={today()}
-                                className="rounded-lg px-3 py-2 text-sm"
-                                style={inputStyle}
-                            />
-                            <AmountInput
-                                value={cpAmount}
-                                onChange={setCpAmount}
-                                placeholder="Сумма, ₽"
-                                className="flex-1 rounded-lg px-3 py-2 text-sm h-auto border-0"
-                                style={inputStyle}
-                            />
-                            <button type="submit"
-                                className="rounded-lg px-3 py-2"
-                                style={{ background: 'var(--color-accent)', color: '#fff' }}>
-                                <Plus size={18} />
-                            </button>
+                    <form onSubmit={handleCreateCheckpoint} className="flex flex-col gap-2">
+                        <div className="flex items-start gap-2">
+                            <Field type="date" aria-label="Дата остатка" value={cpDate} max={today()}
+                                onChange={e => setCpDate(e.target.value)} className="w-[150px] shrink-0 px-3" />
+                            <div className="min-w-0 flex-1">
+                                <AmountInput value={cpAmount} onChange={setCpAmount} placeholder="Сумма, ₽" aria-label="Сумма, ₽"
+                                    className={AMOUNT} />
+                            </div>
+                            <IconButton type="submit" variant="accent" aria-label="Сохранить остаток">
+                                <Plus size={20} />
+                            </IconButton>
                         </div>
                         {/* Счёт спрашиваем только когда их больше одного: с одним выбирать нечего,
                             и лишнее поле сломало бы обещание «ввод остатка — один клик». */}
                         {accounts.length > 1 && (
-                            <select
-                                value={cpAccountId}
-                                onChange={e => setCpAccountId(e.target.value)}
-                                className="w-full rounded-lg px-3 py-2 text-sm"
-                                style={inputStyle}>
+                            <select value={cpAccountId} onChange={e => setCpAccountId(e.target.value)} aria-label="Счёт"
+                                className="h-sf-tile w-full rounded-sf-field bg-sf-plate px-3 text-sf-body text-sf-ink outline-none focus-visible:shadow-[inset_0_0_0_2px_var(--sf-accent)]">
                                 <option value="">Счёт по умолчанию</option>
                                 {accounts.map(a => (
                                     <option key={a.id} value={a.id}>
@@ -157,92 +150,55 @@ export default function Settings() {
 
                     {/* История */}
                     {checkpoints.length === 0 ? (
-                        <p className="text-sm py-1" style={{ color: 'var(--color-text-muted)' }}>
-                            Записей пока нет
-                        </p>
-                    ) : checkpoints.map(cp => (
-                        <div key={cp.id}>
-                            {editingId === cp.id ? (
-                                /* Inline-редактирование */
-                                <div className="flex gap-2 py-1.5">
-                                    <input
-                                        type="date"
-                                        value={editDate}
-                                        onChange={e => setEditDate(e.target.value)}
-                                        max={today()}
-                                        className="rounded-lg px-3 py-1.5 text-sm"
-                                        style={inputStyle}
-                                    />
-                                    <input
-                                        type="number"
-                                        value={editAmount}
-                                        onChange={e => setEditAmount(e.target.value)}
-                                        min="0"
-                                        step="0.01"
-                                        className="flex-1 rounded-lg px-3 py-1.5 text-sm"
-                                        style={inputStyle}
-                                    />
-                                    <button onClick={() => handleUpdate(cp.id)}
-                                        className="p-1.5 rounded-lg"
-                                        style={{ background: 'var(--color-accent)', color: '#fff' }}>
-                                        <Check size={16} />
-                                    </button>
-                                    <button onClick={cancelEdit}
-                                        className="p-1.5 rounded-lg"
-                                        style={{ background: 'var(--color-surface-2)', color: 'var(--color-text-muted)' }}>
-                                        <X size={16} />
-                                    </button>
-                                </div>
+                        <p className="py-1 text-sf-note text-sf-muted">Записей пока нет</p>
+                    ) : (
+                        <ul className="flex flex-col">
+                            {checkpoints.map(cp => editingId === cp.id ? (
+                                /* Правка на месте */
+                                <li key={cp.id} className="flex items-center gap-2 border-b border-sf-rule py-2">
+                                    <Field type="date" aria-label="Дата остатка" value={editDate} max={today()}
+                                        onChange={e => setEditDate(e.target.value)} className="w-[150px] shrink-0 px-3" />
+                                    <Field type="number" aria-label="Сумма, ₽" value={editAmount} min="0" step="0.01"
+                                        onChange={e => setEditAmount(e.target.value)} className="flex-1" />
+                                    <IconButton variant="accent" aria-label="Сохранить" onClick={() => handleUpdate(cp.id)}>
+                                        <Check size={18} />
+                                    </IconButton>
+                                    <IconButton aria-label="Отменить" onClick={cancelEdit} className="text-sf-muted">
+                                        <X size={18} />
+                                    </IconButton>
+                                </li>
                             ) : (
                                 /* Строка просмотра */
-                                <div className="flex items-center justify-between py-2.5 px-1"
-                                    style={{ borderBottom: '1px solid var(--color-border)' }}>
-                                    <div>
-                                        <span className="text-sm font-medium">
-                                            {fmtAmount(cp.amount)} ₽
-                                        </span>
-                                        <span className="text-xs ml-2" style={{ color: 'var(--color-text-muted)' }}>
-                                            на {fmtDate(cp.date)}
-                                        </span>
+                                <li key={cp.id} className="flex min-h-[52px] items-center gap-1 border-b border-sf-rule">
+                                    <span className="min-w-0 flex-1 py-2">
+                                        <span className="text-sf-body tabular-nums">{fmtAmount(cp.amount)} ₽</span>
+                                        <span className="ml-2 text-sf-label text-sf-muted">на {fmtDate(cp.date)}</span>
                                         {/* Имя счёта — только когда счетов больше одного:
                                             иначе это шум, повторяющий одно и то же в каждой строке. */}
                                         {accounts.length > 1 && (
-                                            <span className="text-xs ml-2" style={{ color: 'var(--color-text-muted)' }}>
-                                                · {cp.accountName}
-                                            </span>
+                                            <span className="ml-2 text-sf-label text-sf-muted">· {cp.accountName}</span>
                                         )}
                                         {/* Дрейф интервала (ANO-15): незаписанные потоки с прошлого якоря */}
                                         {cp.drift != null && (
-                                            <span className="text-xs ml-2 px-1.5 py-0.5 rounded-full"
-                                                title={`selfin насчитал ${fmtAmount(cp.computedBalance ?? 0)} ₽ от прошлого якоря`}
-                                                style={{
-                                                    // ANO-123: дрейф — мера учёта, а не приговор; красный
-                                                    // на нём говорил бы «ты не записал» (правила 5, 12).
-                                                    color: 'var(--color-text-muted)',
-                                                    background: 'var(--color-surface-2)',
-                                                    fontSize: '10px',
-                                                }}>
+                                            <span className="ml-2 whitespace-nowrap rounded-sf-pill bg-sf-chip px-1.5 py-0.5 text-[10px] text-sf-muted"
+                                                // ANO-123: дрейф — мера учёта, а не приговор; красный
+                                                // на нём говорил бы «ты не записал» (правила 5, 12).
+                                                title={`selfin насчитал ${fmtAmount(cp.computedBalance ?? 0)} ₽ от прошлого якоря`}>
                                                 дрейф {cp.drift > 0 ? '+' : ''}{fmtAmount(cp.drift)} ₽
                                             </span>
                                         )}
-                                    </div>
-                                    <div className="flex gap-1">
-                                        <button onClick={() => startEdit(cp)}
-                                            className="p-1.5 rounded-lg"
-                                            style={{ color: 'var(--color-text-muted)' }}>
-                                            <Pencil size={14} />
-                                        </button>
-                                        <button onClick={() => handleDelete(cp.id)}
-                                            className="p-1.5 rounded-lg"
-                                            style={{ color: 'var(--color-danger)' }}>
-                                            <Trash2 size={14} />
-                                        </button>
-                                    </div>
-                                </div>
-                            )}
-                        </div>
-                    ))}
-                </div>
+                                    </span>
+                                    <IconButton aria-label="Изменить" onClick={() => startEdit(cp)} className="size-9 text-sf-muted">
+                                        <Pencil size={15} />
+                                    </IconButton>
+                                    <IconButton aria-label="Удалить" onClick={() => handleDelete(cp.id)} className="size-9 text-sf-muted">
+                                        <Trash2 size={15} />
+                                    </IconButton>
+                                </li>
+                            ))}
+                        </ul>
+                    )}
+                </section>
 
                 {/* Категории (срез 3, п. 15): «Расходы | Доходы», прогноз галочкой, правило у «Новая категория». */}
                 <CategoriesSection categories={categories} readiness={readiness} onChanged={load} showToast={showToast} />
@@ -251,10 +207,9 @@ export default function Settings() {
             </div>
         </ScrollArea>
 
-        {/* Toast */}
+        {/* Строка после записи — видом строки «Отменить» (UndoToast), без кнопки. */}
         {toastMsg && (
-            <div className="fixed bottom-24 left-1/2 -translate-x-1/2 px-4 py-2 rounded-xl text-sm font-medium text-white z-[200] animate-pulse"
-                style={{ background: 'var(--color-accent)', boxShadow: '0 4px 16px rgba(0,0,0,0.4)' }}>
+            <div role="status" className="fixed inset-x-4 bottom-[98px] z-40 mx-auto w-fit max-w-[480px] rounded-[18px] bg-sf-ink px-4 py-3 font-sf text-sf-note text-sf-page shadow-sf-raised lg:bottom-6">
                 {toastMsg}
             </div>
         )}
