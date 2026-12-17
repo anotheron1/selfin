@@ -58,6 +58,17 @@ describe('горы «Денег»', () => {
         expect(v).toContain('aria-label="Машина 850 000 — открыть"');
         expect(v).toContain('>Долги<');   // долги не раскрыты
     });
+    it('пока раскрыто, остальные подписи гаснут — строки шире одной суммы; свёрнуто — все в полную силу', () => {
+        expect(html).not.toContain('opacity="0.2"');
+        const v = scene('village');
+        expect(v).toMatch(/<g opacity="0.2"><g><path[^>]*><\/path><text[^>]*>Основная</);
+        expect(v).toMatch(/<g opacity="0.2"><g><path[^>]*><\/path><text[^>]*>Долги</);
+    });
+    it('долг без строк «из чего» — просто подпись, не кнопка', () => {
+        const d = scene(null, 'narrow', { ...DATA, debts: [] });
+        expect(d).toContain('>Долги<');
+        expect(d).not.toContain('aria-label="Долги 335 000 — из чего"');
+    });
     it('нажатие на долги — из чего они: кредитка и долг', () => {
         const d = scene('debts');
         expect(d).toContain('aria-label="Кредит на машину 320 000 — открыть"');

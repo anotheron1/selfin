@@ -75,13 +75,16 @@ export function MoneyScene({ m, id, open, onOpen, onAccount, onItem }: {
                         {t.window && <rect x={t.window.x} y={t.window.y} width={t.window.w} height={t.window.h} fill={C.window} />}
                     </g>
                 ))}
-                {m.peaks.map(l => <Label key={`${l.name}${l.x}`} l={l} />)}
+                <g opacity={open ? DIM : 1}>{m.peaks.map(l => <Label key={`${l.name}${l.x}`} l={l} />)}</g>
             </g>
             {m.village && <Group g={m.village} name="village" open={open} onOpen={onOpen} onAccount={onAccount} onItem={onItem} />}
             {m.debts && <Group g={m.debts} name="debts" open={open} onOpen={onOpen} onAccount={onAccount} onItem={onItem} />}
         </svg>
     );
 }
+
+/** Пока посёлок или долги раскрыты, остальные подписи гаснут: строки «из чего» шире одной суммы и легли бы на них. */
+const DIM = 0.2;
 
 /** Подписи — пунктиром к полупрозрачной сумме, мелко и в тон, без флажков и обводок (решение 61, П10). */
 const TEXT = { fill: C.text, stroke: C.halo, strokeWidth: 3, strokeLinejoin: 'round', paintOrder: 'stroke' } as const;
@@ -110,16 +113,18 @@ function Group({ g, name, open, onOpen, onAccount, onItem }: {
     g: MoneyGroup; name: 'village' | 'debts'; open: Open; onOpen: (o: Open) => void;
     onAccount: (a: Account) => void; onItem: (i: CapitalItem) => void;
 }) {
-    const expanded = open === name && g.lines.length > 0;
+    const expanded = open === name;
     const toggle = () => onOpen(expanded ? null : name);
+    // Не из чего раскрывать (долг без строк) — просто подпись.
+    if (!g.lines.length) return <g data-group={name} opacity={open ? DIM : 1}><Label l={g} /></g>;
     const bottom = g.y + 14;
     return (
         <g data-group={name}>
-            <g role="button" tabIndex={0} aria-expanded={expanded} className="cursor-pointer outline-none"
-                aria-label={`${g.name} ${g.sum}${g.lines.length ? ' — из чего' : ''}`}
+            <g role="button" tabIndex={0} aria-expanded={expanded} className="cursor-pointer"
+                aria-label={`${g.name} ${g.sum} — из чего`}
                 onClick={e => { e.stopPropagation(); toggle(); }} onKeyDown={onKeys(toggle)}>
                 <rect x={g.hit.x} y={g.hit.y} width={g.hit.w} height={g.hit.h} fill="transparent" />
-                {!expanded && <Label l={g} />}
+                {!expanded && <g opacity={open ? DIM : 1}><Label l={g} /></g>}
             </g>
             {expanded && <>
                 <Lead l={g} />
