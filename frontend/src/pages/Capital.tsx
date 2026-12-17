@@ -1,27 +1,58 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
     addCapitalRevaluation, fetchAccounts, fetchCapitalSummary, fetchCapitalTrajectory, fetchCategories, fetchCheckpoints, fetchFunds,
+    fetchPocket,
 } from '../api';
 import type {
-    Account, AccountPurpose, BalanceCheckpoint, CapitalItem, CapitalSummary, CapitalTrajectory, Category, TargetFund,
+    Account, AccountPurpose, BalanceCheckpoint, CapitalItem, CapitalSummary, CapitalTrajectory, Category, PocketResponse, TargetFund,
 } from '../types/api';
 import { Button } from '@/ds';
 import MoneyView from '../components/money/MoneyView';
+import { MoneyLandscape } from '../components/money/MoneyLandscape';
 import CapitalItemSheet, { type ItemSheetMode } from '../components/money/CapitalItemSheet';
 import CardSheet, { type RecordPreset } from '../components/money/CardSheet';
 import AddCardSheet from '../components/money/AddCardSheet';
 import QuickAddModal from '../components/Fab';
-import { openUpdateBalances } from '../components/frame/AppFrame';
+import { FrameHeader, openUpdateBalances } from '../components/frame/AppFrame';
 import { CHANGED } from '../api/client';
 import { todayIso } from '../lib/factDate';
 import { cardHistory, creditCheckItems, liveCheckItems } from '../lib/moneyCard';
+import { moneyData, type MoneyData } from '../lib/moneyLandscape';
 import { writeFailure } from '../lib/writeFailure';
 
 /**
  * «Деньги» (срез 4, п. 9). Адрес /capital прежний, страница новая: группы карт, капитал, имущество и долги, график.
  * Вид — components/money/MoneyView; здесь чтения и листы. «Обновить остатки» — лист каркаса (`openUpdateBalances`,
  * AppFrame), тот же, что у плитки «на картах». Лист карты — CardSheet, «Добавить карту» — AddCardSheet (PR 4).
+ * Шапку — небо, «Свободно до …», профиль и горы «Денег» — рисует экран, как «Сегодня» (П6 спринта 9, решение 64).
  */
+
+/** Ширина каркаса на компьютере — как `WIDTH` в AppFrame: поля 130 px на 1440. */
+const WIDTH = 'mx-auto w-full max-w-[1180px]';
+
+/**
+ * Небо с горами «Денег»: «Свободно до …» и профиль поверх — та же `FrameHeader` каркаса, без плитки «на картах» (решение 55).
+ * Пока данных нет — небо без гор. Ниже — лист со списком, заходит на небо скруглением.
+ */
+export function MoneyPage({ pocket, mountains, onAccount, onItem, children }: {
+    pocket: PocketResponse | null; mountains: MoneyData | null;
+    onAccount: (a: Account) => void; onItem: (i: CapitalItem) => void; children: ReactNode;
+}) {
+    return <>
+        <section className="relative bg-[linear-gradient(180deg,var(--sf-sky-top)_0%,var(--sf-sky-mid)_52%,var(--sf-sky-bottom)_100%)]">
+            {mountains ? <>
+                <div className="lg:hidden"><MoneyLandscape data={mountains} size="narrow" onAccount={onAccount} onItem={onItem} /></div>
+                <div className="hidden lg:block"><MoneyLandscape data={mountains} size="wide" onAccount={onAccount} onItem={onItem} /></div>
+            </> : <div className="h-[118px]" />}
+            <div className={`${WIDTH} pointer-events-none absolute inset-x-0 top-0 px-sf-gutter [&_a]:pointer-events-auto`}>
+                <FrameHeader pocket={pocket} onReanchor={openUpdateBalances} cards={false} />
+            </div>
+        </section>
+        <div className="relative -mt-3.5 rounded-t-sf-page bg-sf-page">
+            <div className={WIDTH}>{children}</div>
+        </div>
+    </>;
+}
 interface Data {
     summary: CapitalSummary;
     accounts: Account[];
@@ -43,6 +74,8 @@ export default function Capital({ refreshSignal }: { refreshSignal?: number }) {
     /** «Не та же ли это кредитка?» — новая кредитка и живые ручные долги, о которых ещё не спросили. */
     const [check, setCheck] = useState<{ accountId: string; items: CapitalItem[]; busy: boolean } | null>(null);
     const [toast, setToast] = useState<string | null>(null);
+    /** Число шапки «Свободно до …» — тот же `/pocket`, что читал каркас; не прочлось — шапка без числа, как в каркасе. */
+    const [pocket, setPocket] = useState<PocketResponse | null>(null);
 
     // Две записи подряд — два перечитывания; ответ первого может прийти последним (ревью #241).
     const seq = useRef(0);
@@ -50,6 +83,7 @@ export default function Capital({ refreshSignal }: { refreshSignal?: number }) {
     const reload = useCallback(() => {
         const n = ++seq.current;
         setLoadFailed(false);
+        fetchPocket().then(p => { if (n === seq.current) setPocket(p); }).catch(() => { if (n === seq.current) setPocket(null); });
         Promise.all([fetchCapitalSummary(), fetchAccounts(), fetchFunds(), fetchCapitalTrajectory(), fetchCategories(), fetchCheckpoints()])
             .then(([summary, accounts, funds, trajectory, categories, checkpoints]) => {
                 if (n !== seq.current) return;
@@ -75,14 +109,18 @@ export default function Capital({ refreshSignal }: { refreshSignal?: number }) {
         return () => clearTimeout(t);
     }, [toast]);
 
+    const page = (mountains: MoneyData | null, children: ReactNode) => (
+        <MoneyPage pocket={pocket} mountains={mountains} onAccount={account => setCardId(account.id)}
+            onItem={item => setItemSheet({ type: 'view', item })}>{children}</MoneyPage>
+    );
     // ANO-245: «Ошибка: Error: API error: …» — текст сервера по-английски; что сделать, не говорил.
-    if (loadFailed) return (
+    if (loadFailed) return page(null,
         <div className="p-6 text-center font-sf text-sf-ink">
             <p className="mb-3 text-sf-body">Не удалось загрузить капитал</p>
             <Button size="s" onClick={() => reload()}>Повторить</Button>
-        </div>
+        </div>,
     );
-    if (!data) return <div className="p-4 font-sf text-sf-note text-sf-muted">Загрузка…</div>;
+    if (!data) return page(null, <div className="p-4 font-sf text-sf-note text-sf-muted">Загрузка…</div>);
 
     const today = todayIso(new Date());
     // Удалённой карты в свежем списке нет — лист закрывается сам.
@@ -92,7 +130,7 @@ export default function Capital({ refreshSignal }: { refreshSignal?: number }) {
 
     return (
         <>
-            <MoneyView summary={data.summary} accounts={data.accounts} funds={data.funds} points={data.points}
+            {page(moneyData(data.accounts, data.funds, data.summary), <MoneyView summary={data.summary} accounts={data.accounts} funds={data.funds} points={data.points}
                 today={today}
                 onUpdate={openUpdateBalances}
                 onAddCard={purpose => setAdding(purpose ?? 'ask')}
@@ -109,7 +147,7 @@ export default function Capital({ refreshSignal }: { refreshSignal?: number }) {
                             .catch(e => { setCheck({ ...check, busy: false }); setToast(writeFailure(e)); });
                     },
                     onOther: () => setCheck(asked.length > 1 ? { ...check, items: asked.slice(1) } : null),
-                } : null} />
+                } : null} />)}
 
             {itemSheet && <CapitalItemSheet key={itemSheet.type === 'view' ? itemSheet.item.id : 'new'} mode={itemSheet}
                 onClose={() => setItemSheet(null)} />}

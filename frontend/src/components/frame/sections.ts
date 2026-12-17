@@ -21,16 +21,16 @@ export const SECTIONS = [
 
 export type Section = (typeof SECTIONS)[number];
 
-export const sectionOf = (path: string): Section | null => {
-    const normalized = path.length > 1 ? path.replace(/\/+$/, '') : path;
-    return SECTIONS.find(s => s.screens.some(x => x.to === normalized)) ?? null;
-};
+const normalize = (path: string) => (path.length > 1 ? path.replace(/\/+$/, '') : path);
 
-/** На «Сегодня» число уже на карточке; раскрытая шапка там — срез 2. */
-export const showsHeader = (path: string) => path !== '/';
+export const sectionOf = (path: string): Section | null =>
+    SECTIONS.find(s => s.screens.some(x => x.to === normalize(path))) ?? null;
 
-/** Плитка «на картах» в шапке — не на «Деньгах»: она вела бы туда же (срез 4, п. 9, решение 55). */
-export const showsCards = (path: string) => path !== '/capital';
+/**
+ * Шапку на мини-пейзаже рисует каркас — кроме «Сегодня» (число уже на карточке, раскрытая шапка — срез 2) и «Денег»:
+ * там над списком горы «Денег», шапку с ними рисует экран (решение 64, П6 спринта 9).
+ */
+export const showsHeader = (path: string) => !['/', '/capital'].includes(normalize(path));
 
 const shortDate = fmtDayShort;
 
