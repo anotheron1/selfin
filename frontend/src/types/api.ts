@@ -90,7 +90,7 @@ export interface FinancialEvent {
     /** Серия целиком в карточке плана (п. 18): с какой даты и до какой; null — без конца. */
     recurringStartDate?: string | null;
     recurringEndDate?: string | null;
-    /** Дата правила строки, которую человек снял или сдвинул «Изменить этот» (П4, V46); null — строка на своей дате. */
+    /** Дата правила строки, которую человек снял или сдвинул «Изменить этот» (П4, V47); null — строка на своей дате. */
     ruleDate?: string | null;
     /** Статус хотелки у строки с экрана «Хотелки», null у обычной (ANO-183). */
     wishlistStatus?: WishlistStatus | null;
