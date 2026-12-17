@@ -99,6 +99,88 @@ jobs:
             backend/target/failsafe-reports/
           retention-days: 7
 
+  # Мутации PIT на классах бэка, изменённых в PR, — только юниты. Не блокирует: порога нет, падение PIT джобу
+  # не валит, оценка пишется в сводку прогона. Цели по умолчанию и локальный запуск — профиль mutation в backend/pom.xml.
+  # Джоба на PR идёт всегда, пропускаются только шаги: пропущенную джобу pr-ready считает непройденной.
+  mutation:
+    name: Бэк — мутации PIT на изменённых классах
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # backend/src/main/java/ru/selfin/X.java → ru.selfin.X и ru.selfin.X$* (вложенные классы).
+      # Классы не менялись, а менялась настройка PIT (pom бэка или этот файл) — прогон по ядру из профиля,
+      # чтобы правка настройки показала, что PIT ещё работает.
+      - name: Изменённые классы
+        id: changed
+        run: |
+          range="origin/${{ github.base_ref }}...HEAD"
+          classes=$(git diff --name-only --diff-filter=d "$range" -- src/main/java \
+            | sed -n 's|^backend/src/main/java/\(.*\)\.java$|\1|p' | tr / . | sed 's/.*/&,&$*/' | paste -sd, -)
+          if [ -n "$classes" ]; then
+            echo "scope=изменённых классах" >> "$GITHUB_OUTPUT"
+          elif ! git diff --quiet "$range" -- :/backend/pom.xml :/.github/workflows/ci.yml; then
+            echo "scope=ядре расчёта (классы не менялись, менялась настройка PIT)" >> "$GITHUB_OUTPUT"
+          else
+            echo "Мутации PIT: классы бэка в PR не менялись — прогона нет." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "classes=$classes" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-java@v4
+        if: steps.changed.outputs.scope != ''
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: maven
+      # История PIT: на следующем пуше в PR не перепроверяются мутанты, у которых не менялись ни класс, ни тесты.
+      - name: История PIT
+        if: steps.changed.outputs.scope != ''
+        uses: actions/cache@v4
+        with:
+          path: backend/target/pit-history.bin
+          key: pit-history-${{ github.event.pull_request.number }}-${{ github.sha }}
+          restore-keys: pit-history-${{ github.event.pull_request.number }}-
+      # Зависание тоже не держит PR: шаг обрывается по времени и считается неудачным, джоба остаётся зелёной.
+      - name: PIT
+        id: pit
+        if: steps.changed.outputs.scope != ''
+        continue-on-error: true
+        timeout-minutes: 45
+        env:
+          TARGETS: ${{ steps.changed.outputs.classes }}
+        run: >
+          ./mvnw -B -ntp -Pmutation test-compile pitest:mutationCoverage -Dverbosity=NO_SPINNER
+          ${TARGETS:+"-DtargetClasses=$TARGETS"}
+      - name: Оценка мутаций — в сводку прогона
+        if: steps.changed.outputs.scope != ''
+        run: |
+          csv=target/pit-reports/mutations.csv
+          if [ "${{ steps.pit.outcome }}" != success ] || [ ! -f "$csv" ]; then
+            echo "Мутации PIT: прогон не удался — лог в шаге «PIT». PR это не валит." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          # Столбцы mutations.csv: файл, класс, мутатор, метод, строка, итог, убивший тест.
+          # Убитыми PIT считает и зависания, и падения процесса, и мутантов, что не загрузились, — так же и здесь.
+          # Класс и метод — в обратных кавычках: <init> без них GitHub примет за тег и вырежет.
+          awk -F, -v scope="${{ steps.changed.outputs.scope }}" '
+            { n++; s[$6]++ }
+            ($6 == "SURVIVED" || $6 == "NO_COVERAGE") && shown++ < 100 {
+              m = $3; sub(/.*\./, "", m); sub(/Mutator$/, "", m)
+              rows = rows sprintf("| `%s` | %s | `%s` | %s | %s |\n", $2, $5, $4, m, $6 == "SURVIVED" ? "выжил" : "без покрытия")
+            }
+            END {
+              if (!n) { print "Мутации PIT: на " scope " мутировать нечего."; exit }
+              k = s["KILLED"] + s["TIMED_OUT"] + s["MEMORY_ERROR"] + s["RUN_ERROR"] + s["NON_VIABLE"]
+              printf "Мутации PIT на %s: убито **%d из %d (%.0f%%)**; выжили — %d, без покрытия тестами — %d.\n",
+                scope, k, n, 100 * k / n, s["SURVIVED"], s["NO_COVERAGE"]
+              if (rows) printf "\n| класс | строка | метод | мутация | итог |\n|---|---|---|---|---|\n%s", rows
+              if (shown > 100) printf "\nПоказаны первые 100 из %d — остальные покажет локальный запуск, профиль mutation в backend/pom.xml.\n", shown
+            }' "$csv" >> "$GITHUB_STEP_SUMMARY"
+
   image-frontend:
     name: Образ фронта собирается
     runs-on: ubuntu-latest
