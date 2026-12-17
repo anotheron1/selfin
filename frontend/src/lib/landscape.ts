@@ -1,5 +1,6 @@
 /**
  * Пейзаж «Сегодня» (лицо «Ж2», доски Zh2-390, Zh2-1440-7t, Zh2-G7b) — геометрия из ряда остатков `/pocket`.
+ * Горы над склоном — языком Ж (канон 2026-11-19-landscape-language.md): `LAND_ART`, мини-пейзаж шапки — `MINI_ART`.
  *
  * Склон — остаток по дням на шкале от нуля; тёмный слой — тот же остаток с обычными тратами; ниже нуля — вода,
  * ниже НЗ — туман, после конца срока — дымка. Солнце — доход, которым кончается срок, с его именем (ANO-96);
@@ -20,21 +21,126 @@ export interface LandFrame {
     /** Верх самого большого остатка, ноль без воды, нижняя видимая кромка (ниже — лист). */
     topY: number; zeroBase: number; floorY: number;
     labelY: number; maxLabels: number;
-    sunY: number; sunR: [number, number, number]; sunInset: number; smallSunR: number;
+    /** Солнце — диск радиуса sunR со свечением, за плечом дальней горы (язык Ж, доски T4-1 и T5-W). */
+    sunY: number; sunR: number; sunInset: number; smallSunR: number;
     dotR: number; lowR: number;
 }
 
-/** Размеры — с досок: 390 × 270 (Zh2-390) и 1440 × 300 (Zh2-1440-7t). */
+/** Размеры — с досок: 390 × 270 (Zh2-390) и 1440 × 300 (Zh2-1440-7t); солнце — с T4-1 и T5-W. */
 export const LAND_FRAMES: Record<LandSize, LandFrame> = {
     narrow: {
         w: 390, h: 270, x0: 20, x1: 370, topY: 112, zeroBase: 222, floorY: 240, labelY: 234, maxLabels: 3,
-        sunY: 76, sunR: [60, 42, 25], sunInset: 48, smallSunR: 7, dotR: 4, lowR: 5,
+        sunY: 60, sunR: 22, sunInset: 70, smallSunR: 7, dotR: 4, lowR: 5,
     },
     wide: {
         w: 1440, h: 300, x0: 130, x1: 1310, topY: 120, zeroBase: 250, floorY: 268, labelY: 258, maxLabels: 7,
-        sunY: 86, sunR: [76, 53, 31], sunInset: 72, smallSunR: 10, dotR: 4.5, lowR: 6,
+        sunY: 92, sunR: 24, sunInset: 72, smallSunR: 10, dotR: 4.5, lowR: 6,
     },
 };
+
+// ---------- Язык Ж: горы — рисунок, не данные ----------
+// Канон — 2026-11-19-landscape-language.md, раздел 5: формы Ж, палитра 1 (цвета Zh2). Горы «Денег» (П6) и ночь N1 (П7)
+// берут формы и цвета отсюда; значения цветов — в ds/tokens.css, днём и ночью.
+
+type Pt = [number, number];
+
+const r1 = (n: number) => Math.round(n * 10) / 10;
+
+/** Какой слой каким цветом. Даль серее, ближе — насыщеннее; дымка у низа слоя — цвет воздуха (П2, П8). */
+export const LAND_COLORS = {
+    far: 'var(--sf-land-far)', farAir: 'var(--sf-land-far-air)',
+    mid: 'var(--sf-land-mid)', midAir: 'var(--sf-land-mid-air)',
+    near: 'var(--sf-land-near)', nearAir: 'var(--sf-land-near-air)',
+    sun: 'var(--sf-sun-disc)', glow: 'var(--sf-sun-glow)',
+    /** Даты на тёмном слое склона — тише белого (П10). */
+    label: 'var(--sf-land-label)',
+} as const;
+
+const g = (x: number, c: number, w: number) => Math.exp(-(((x - c) / w) ** 2));
+
+/** Дальние массивы — прямые грани, острые вершины (П3); средний хребет мягче. Доска T4-1, 390 × 270. */
+export const FAR_RIDGE: Pt[] = [[0, 90], [44, 70], [70, 76], [112, 40], [128, 50], [150, 58], [182, 48], [206, 38], [236, 14],
+    [252, 26], [266, 30], [300, 62], [330, 56], [360, 74], [390, 66]];
+export const MID_RIDGE: Pt[] = [[0, 106], [34, 92], [58, 98], [96, 74], [118, 90], [160, 102], [196, 86], [214, 94], [244, 104],
+    [284, 82], [300, 90], [334, 106], [364, 96], [390, 102]];
+
+/** Ближний гребень: до 390 — T4-1, до 1208 — T5-W, последняя волна — хвост до 1440. */
+export const nearRidge = (x: number) => 128 - 6 * g(x, 300, 50) + 4 * g(x, 120, 60)
+    - 5 * g(x, 690, 80) + 4 * g(x, 930, 90) - 4 * g(x, 1110, 60) - 5 * g(x, 1330, 70);
+
+/** Отдельные ели на гребне — [x, высота, ширина]: рощи и поляны, не ровным шагом (П5). До 390 — T4-1, до 1208 — T5-W. */
+const FIRS: [number, number, number][] = [[214, 26, 8], [226, 18, 7], [238, 32, 9], [276, 20, 7], [290, 36, 9.5], [304, 22, 7.5],
+    [352, 30, 8.5], [366, 17, 7]];
+const FIRS_WIDE: [number, number, number][] = [...FIRS,
+    ...FIRS.slice(2, 6).map(([x, h, w]): [number, number, number] => [x + 382, h * 0.8, w]),
+    ...FIRS.map(([x, h, w], i): [number, number, number] => [x + 744 + (i % 3) * 4, h * (0.85 + 0.15 * (i % 2)), w]),
+    ...FIRS.slice(4, 7).map(([x, h, w]): [number, number, number] => [x + 1060, h * 0.9, w])];
+
+/**
+ * Хребет шире 390 — кусками: как есть, зеркально и шире, ниже — по кругу (T5-W). Высоты меняются от прямой между концами
+ * куска, стыки совпадают. Не растягивается: растянутая гора становится «холмиком».
+ */
+const PIECES: [number, number][] = [[1, 1], [1.1, 0.7], [1, 0.85]];
+export function ridgeTo(pts: Pt[], width: number): Pt[] {
+    const a = pts[0][1], b = pts[pts.length - 1][1];
+    const out: Pt[] = [];
+    for (let i = 0, x0 = 0; x0 < width; i++) {
+        const [kx, ky] = PIECES[i % PIECES.length];
+        const flip = i % 2 === 1;
+        const piece = pts.map(([x, y]): Pt => {
+            const base = a + (b - a) * x / 390;
+            return [flip ? x0 + (390 - x) * kx : x0 + x * kx, base - (base - y) * ky];
+        });
+        if (flip) piece.reverse();
+        out.push(...(i ? piece.slice(1) : piece));
+        x0 += 390 * kx;
+    }
+    return out;
+}
+
+export interface ArtLayer {
+    points: string; fill: string;
+    /** Дымка у низа слоя: от прозрачного на y0 до opacity на y1 и ниже, цветом воздуха. */
+    haze: { y0: number; y1: number; air: string; opacity: number };
+}
+export interface LandArt { w: number; h: number; layers: ArtLayer[]; firs: string }
+
+/**
+ * Горы Ж шириной w и высотой h: три слоя с дымкой и ёлки на ближнем гребне. `y` переносит высоту доски T4-1 в свою рамку;
+ * `firW` — ширина ёлок к высоте (в мини-пейзаже горы ниже, ёлки уже).
+ */
+function art(w: number, h: number, y: (v: number) => number, firW = 1): LandArt {
+    const Y = (v: number) => r1(y(v));
+    const pts = (list: Pt[]) => [`${r1(list[0][0])},${h}`, ...list.map(([px, py]) => `${r1(px)},${Y(py)}`),
+        `${r1(list[list.length - 1][0])},${h}`].join(' ');
+    const near: Pt[] = Array.from({ length: w / 5 + 1 }, (_, i): Pt => [i * 5, nearRidge(i * 5)]);   // 390 и 1440 делятся на 5
+    const firs = (w > 390 ? FIRS_WIDE : FIRS).map(([x, hh, ww]) => {
+        const b = nearRidge(x);
+        return `M${r1(x - ww * firW / 2)},${Y(b + 2)} L${r1(x)},${Y(b - hh)} L${r1(x + ww * firW / 2)},${Y(b + 2)} Z`;
+    }).join(' ');
+    const C = LAND_COLORS;
+    return {
+        w, h, firs,
+        layers: [
+            { points: pts(ridgeTo(FAR_RIDGE, w)), fill: C.far, haze: { y0: Y(30), y1: Y(120), air: C.farAir, opacity: 0.95 } },
+            { points: pts(ridgeTo(MID_RIDGE, w)), fill: C.mid, haze: { y0: Y(80), y1: Y(130), air: C.midAir, opacity: 0.9 } },
+            { points: pts(near), fill: C.near, haze: { y0: Y(118), y1: Y(150), air: C.nearAir, opacity: 0.35 } },
+        ],
+    };
+}
+
+/** Горы «Сегодня» и первого входа: 390 — доска T4-1 как есть; 1440 — куски хребта, на 34 ниже, как T5-W. */
+export const LAND_ART: Record<LandSize, LandArt> = {
+    narrow: art(390, 270, v => v),
+    wide: art(1440, 300, v => v + 34),
+};
+
+/**
+ * Мини-пейзаж шапки Ш1 (решение 42): те же горы Ж без склона и солнца, сжатые втрое, ближний гребень — на 84 из 104: над листом экрана (он заходит на 14).
+ * Ширина 1440 рисуется от левого края без растяжения: на 390 видна доска T4-1, на 1440 — куски хребта.
+ * ponytail: шире 1440 горы растут вместе с шириной, с 2560 верх массивов срезается — тогда рисовать MINI_ART шире.
+ */
+export const MINI_ART = art(1440, 104, v => 84 + (v - 128) / 3, 0.55);
 
 export interface LandPoint { date: string; x: number; y: number; yUsual: number | null }
 
@@ -51,14 +157,12 @@ export interface LandscapeModel {
     water: boolean;
     /** Начало дымки после срока; null — хвоста нет. */
     hazeX: number | null;
-    sun: { x: number; y: number; r: [number, number, number]; caption: string; captionY: number } | null;
+    sun: { x: number; y: number; r: number; caption: string; captionY: number } | null;
     smallSuns: { x: number; y: number; r: number }[];
     today: { x: number; y: number; r: number };
     low: { x: number; y: number; r: number } | null;
     labels: { x: number; text: string; anchor: 'start' | 'middle' | 'end' }[];
 }
-
-const r1 = (n: number) => Math.round(n * 10) / 10;
 
 /**
  * Монотонная кубическая кривая (Фриче — Карлсон) через точки, начиная с первой: «L x,y C …».
@@ -146,7 +250,7 @@ export function buildLandscape(p: PocketResponse, size: LandSize): LandscapeMode
     const sun = sunPoint ? {
         x: f.x1 - f.sunInset, y: f.sunY, r: f.sunR,
         caption: sunName ? `${sunName} · ${fmtDayShort(sunPoint.date)}` : fmtDayShort(sunPoint.date),
-        captionY: f.sunY + f.sunR[1] + 4,
+        captionY: f.sunY + f.sunR + 15,
     } : null;
     const smallSuns = traj.flatMap((t, i) => (t.income > 0 && i !== endIdx && i > 0)
         ? [{ x: points[i].x, y: r1(points[i].y - f.smallSunR - 8), r: f.smallSunR }] : []);
