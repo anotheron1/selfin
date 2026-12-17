@@ -129,14 +129,14 @@ function Group({ g, name, open, onOpen, onAccount, onItem }: {
             {expanded && <>
                 <Lead l={g} />
                 {g.lines.map((ln, i) => {
-                    const open = () => { if (ln.account) onAccount(ln.account); else if (ln.item) onItem(ln.item); };
+                    const show = () => { if (ln.account) onAccount(ln.account); else if (ln.item) onItem(ln.item); };
                     const y = bottom - (g.lines.length - 1 - i) * 15;
                     const target = ln.account ?? ln.item;
                     return (
                         <text key={i} x={g.x} y={y} textAnchor={g.anchor} fontSize="12" {...TEXT}
                             {...(target ? {
                                 role: 'button', tabIndex: 0, className: 'cursor-pointer', 'aria-label': `${ln.name} ${ln.sum} — открыть`,
-                                onClick: (e: MouseEvent) => { e.stopPropagation(); open(); }, onKeyDown: onKeys(open),
+                                onClick: (e: MouseEvent) => { e.stopPropagation(); show(); }, onKeyDown: onKeys(show),
                             } : {})}>
                             <tspan fontWeight="500" fillOpacity=".72">{ln.name} </tspan>
                             <tspan fontWeight="600" fillOpacity=".78">{ln.sum}</tspan>
