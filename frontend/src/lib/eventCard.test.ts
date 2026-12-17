@@ -96,6 +96,12 @@ describe('endSeriesDto', () => {
         expect(endSeriesDto(series({ recurringFrequency: 'YEARLY', recurringMonthOfYear: 4, date: '2026-03-01' })).recurring?.endDate)
             .toBe('2026-04-12');
     });
+    it('строка перенесена в соседний месяц — конец по дате правила, которую отдаёт бэк (П4)', () => {
+        // Февральский платёж перенесён на 2 марта: мартовский после «последнего» не встаёт.
+        expect(endSeriesDto(series({ date: '2026-03-02', ruleDate: '2026-02-12' })).recurring?.endDate).toBe('2026-03-02');
+        // Мартовский перенесён на 27 февраля: конец 12 марта, иначе пропадёт сам перенесённый платёж.
+        expect(endSeriesDto(series({ date: '2026-02-27', ruleDate: '2026-03-12' })).recurring?.endDate).toBe('2026-03-12');
+    });
 });
 
 /** «Ещё раз сегодня» (п. 17, ANO-254): поля образца сегодняшним числом, без связи с бронью. */
