@@ -48,6 +48,36 @@ describe('Landscape', () => {
     });
 });
 
+describe('Landscape — язык Ж', () => {
+    const html = renderToStaticMarkup(<Landscape data={pocket([48_800, 30_000, 17_000, 107_000])} size="narrow" />);
+
+    it('солнце — бледный диск со свечением, без колец мишенью (П9)', () => {
+        expect(html).toContain('<circle cx="300" cy="60" r="132" fill="url(#sf-glow-narrow)" mask="url(#sf-glow-narrow-mask)">');
+        expect(html).toMatch(/<linearGradient id="sf-glow-narrow-fade" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="60">/);
+        expect(html).toContain('<circle cx="300" cy="60" r="22" fill="var(--sf-sun-disc)">');
+        expect(html).not.toContain('fill-opacity=".12"');
+    });
+
+    it('у каждого слоя гор — дымка у низа цветом воздуха', () => {
+        for (const i of [0, 1, 2]) expect(html).toContain(`fill="url(#sf-land-narrow-air-${i})"`);
+        expect(html).toContain('stop-color="var(--sf-land-far-air)"');
+        expect(html).toContain('fill="var(--sf-land-near)"></path>');   // ёлки — цветом гребня
+    });
+
+    it('пунктирное солнце первого входа — поверх гор, чтобы «доход» читался', () => {
+        const first = renderToStaticMarkup(<Landscape data={pocket([48_800, 30_000, 17_000, 107_000])} size="narrow" dashedSun />);
+        expect(first.indexOf('stroke-dasharray="3 5"')).toBeGreaterThan(first.indexOf('fill="var(--sf-land-near)"></path>'));
+    });
+
+    it('даты на тёмном слое «с обычными» — тише белого (П10); без него, на светлом склоне, — белым, как было', () => {
+        const usual = pocket([48_800, 30_000, 17_000, 107_000]);
+        usual.trajectory = usual.trajectory.map(t => ({ ...t, balanceWithForecast: t.balance - 1_000 }));
+        const quiet = renderToStaticMarkup(<Landscape data={usual} size="narrow" />);
+        expect(quiet).toMatch(/font-weight="500" letter-spacing=".02em" text-anchor="start" fill="var\(--sf-land-label\)">сегодня</);
+        expect(html).toMatch(/font-weight="600" text-anchor="start" fill="#FFFFFF">сегодня</);
+    });
+});
+
 describe('Cells', () => {
     it('клетка на каждый день срока, «сегодня» и самый низкий отмечены, ниже нуля — вода', () => {
         const html = renderToStaticMarkup(<Cells data={pocket([48_800, -20_000, 5_000, 95_000])} size="narrow" />);
