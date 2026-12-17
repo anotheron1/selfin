@@ -1,10 +1,19 @@
 <!DOCTYPE html>
-<html lang="ru" class="dark">
+<html lang="ru">
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/vite.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Selfin</title>
+    <!-- Тема до первой отрисовки, иначе ночью мигнёт светлый лист: повторяет readChoice и resolveTheme из src/lib/theme.ts. -->
+    <script>
+      (function () {
+        var v = null;
+        try { v = localStorage.getItem('selfin.theme'); } catch (e) {}
+        document.documentElement.dataset.theme = v === 'light' || v === 'dark' ? v
+          : matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

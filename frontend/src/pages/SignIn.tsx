@@ -1,9 +1,7 @@
 import { useState } from 'react';
 import { giveConsent, SIGN_IN_ON_STAND, SIGN_IN_WITH_TELEGRAM } from '../api/client';
-import { Button } from '../components/ui/button';
+import { Button, Mark } from '@/ds';
 import { isOwnMachine } from '../lib/stand';
-
-const muted = { color: 'var(--color-text-muted)' };
 
 /**
  * Свой экран входа (ANO-152): на него уводит 401. «Войти через Telegram» ведёт на наш сервер с подсказкой
@@ -37,15 +35,15 @@ export default function SignIn() {
     };
 
     return (
-        <div className="min-h-dvh flex flex-col items-center justify-center gap-6 px-6">
-            <h1 className="text-2xl font-bold">Selfin</h1>
-            <div className="w-full max-w-xs space-y-3">
-                <label className="flex items-start gap-2 text-sm">
-                    <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0" checked={agreed}
+        <div className="flex min-h-dvh flex-col items-center justify-center gap-7 bg-sf-page px-6 font-sf text-sf-ink">
+            <h1><Mark size={36} withName className="text-[26px]" /></h1>
+            <div className="flex w-full max-w-xs flex-col gap-3">
+                <label className="flex cursor-pointer items-start gap-2.5 text-sf-body">
+                    <input type="checkbox" className="mt-px size-[18px] shrink-0 accent-[var(--sf-accent)]" checked={agreed}
                            onChange={e => setAgreed(e.target.checked)} />
                     <span>
                         Согласен на{' '}
-                        <a href="/consent" target="_blank" rel="noopener" className="underline">обработку персональных данных</a>
+                        <a href="/consent" target="_blank" rel="noopener" className="underline underline-offset-2">обработку персональных данных</a>
                     </span>
                 </label>
                 <Button className="w-full" disabled={!agreed || busy} onClick={() => signIn(SIGN_IN_WITH_TELEGRAM)}>Войти через Telegram</Button>
@@ -54,14 +52,14 @@ export default function SignIn() {
                 {stand && (
                     <>
                         <Button variant="outline" className="w-full" disabled={!agreed || busy} onClick={() => signIn(SIGN_IN_ON_STAND)}>Войти без Telegram</Button>
-                        <p className="text-xs text-center" style={muted}>Только на стенде: тестовый человек или регистрация нового.</p>
+                        <p className="text-center text-sf-note text-sf-muted">Только на стенде: тестовый человек или регистрация нового.</p>
                     </>
                 )}
-                {failed && <p className="text-xs text-center" style={muted}>Не получилось — обновите страницу и попробуйте ещё раз.</p>}
+                {failed && <p className="text-center text-sf-note text-sf-muted">Не получилось — обновите страницу и попробуйте ещё раз.</p>}
             </div>
-            <p className="text-xs text-center max-w-xs" style={muted}>
+            <p className="max-w-xs text-center text-sf-note text-sf-muted">
                 Из Telegram Selfin сохранит только имя и ник. Телефон не получит.{' '}
-                <a href="/privacy" target="_blank" rel="noopener" className="underline">Политика обработки данных</a>
+                <a href="/privacy" target="_blank" rel="noopener" className="underline underline-offset-2">Политика обработки данных</a>
             </p>
         </div>
     );

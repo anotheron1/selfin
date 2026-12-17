@@ -7,20 +7,18 @@ import { CONSENT_VERSION, OPERATOR } from '../lib/consent';
  * (152-ФЗ, ст. 9, в редакции 156-ФЗ с 01.09.2025). Спека — 2026-10-18-consent-design.md.
  */
 
-const muted = { color: 'var(--color-text-muted)' };
-
 function Page({ title, edition, children }: { title: string; edition: string; children: ReactNode }) {
     return (
-        <article className="max-w-2xl mx-auto px-6 py-8 space-y-4 text-sm leading-relaxed">
-            <a href="/login" className="text-xs underline" style={muted}>← Ко входу</a>
-            <h1 className="text-2xl font-bold">{title}</h1>
-            <p className="text-xs" style={muted}>{edition}</p>
+        <article className="mx-auto max-w-2xl space-y-4 bg-sf-page px-6 py-8 font-sf text-sf-body leading-relaxed text-sf-ink [&_a]:underline-offset-2">
+            <a href="/login" className="text-sf-note text-sf-muted underline">← Ко входу</a>
+            <h1 className="text-[24px] font-semibold leading-tight">{title}</h1>
+            <p className="text-sf-note text-sf-muted">{edition}</p>
             {children}
         </article>
     );
 }
 
-const H = ({ children }: { children: ReactNode }) => <h2 className="text-lg font-semibold pt-2">{children}</h2>;
+const H = ({ children }: { children: ReactNode }) => <h2 className="pt-2 text-[18px] font-semibold">{children}</h2>;
 const List = ({ children }: { children: ReactNode }) => <ul className="list-disc pl-5 space-y-1">{children}</ul>;
 
 export function Privacy() {

@@ -12,7 +12,6 @@
   --color-surface-2: var(--sf-chip);
   --color-border: var(--sf-rule);
   --color-accent: var(--sf-accent);
-  --color-accent-glow: rgba(47, 107, 85, 0.25);
   --color-success: var(--sf-accent);
   --color-warning: var(--sf-kind-ozh);
   --color-danger: var(--sf-error);
@@ -38,30 +37,56 @@ body {
   min-height: 100dvh;
 }
 
-/* shadcn красит через hsl(var(--…)), поэтому здесь тройки HSL светлых значений --sf-* (в скобках).
-   ponytail: ночью не перекрашиваются — к включению ночной темы (решение 36) старых экранов не останется или их переведут тогда. */
+/* Тема браузера для родных деталей — поле даты, выпадающий список, полосы прокрутки (П7, решение 85). */
+:root { color-scheme: light; }
+[data-theme="dark"] { color-scheme: dark; }
+
+/* shadcn красит через hsl(var(--…)), поэтому здесь тройки HSL значений --sf-* своей темы — имя токена в комментарии.
+   Совпадение тройки с токеном держит frameColors.test.ts. Ночь — :root[data-theme="dark"], сильнее :root. */
 @layer base {
   :root {
-    --background: 40 100% 98%;          /* page */
-    --foreground: 90 11% 15%;           /* ink */
-    --card: 41 58% 92%;                 /* plate */
-    --card-foreground: 90 11% 15%;
-    --popover: 40 100% 98%;             /* page */
-    --popover-foreground: 90 11% 15%;
-    --primary: 158 39% 30%;             /* accent */
-    --primary-foreground: 0 0% 100%;    /* on-accent */
-    --secondary: 41 44% 90%;            /* chip */
-    --secondary-foreground: 90 11% 15%;
-    --muted: 41 44% 90%;                /* chip */
-    --muted-foreground: 77 8% 36%;      /* muted */
-    --accent: 40 29% 86%;               /* chip-hover */
-    --accent-foreground: 90 11% 15%;
-    --destructive: 10 56% 42%;          /* error */
-    --destructive-foreground: 0 0% 100%;
-    --border: 40 38% 82%;               /* rule */
-    --input: 40 38% 82%;                /* rule */
-    --ring: 158 39% 30%;                /* accent */
+    --background: 40 100% 98%;            /* page */
+    --foreground: 90 11% 15%;             /* ink */
+    --card: 41 58% 92%;                   /* plate */
+    --card-foreground: 90 11% 15%;        /* ink */
+    --popover: 40 100% 98%;               /* page */
+    --popover-foreground: 90 11% 15%;     /* ink */
+    --primary: 158 39% 30%;               /* accent */
+    --primary-foreground: 0 0% 100%;      /* on-accent */
+    --secondary: 41 44% 90%;              /* chip */
+    --secondary-foreground: 90 11% 15%;   /* ink */
+    --muted: 41 44% 90%;                  /* chip */
+    --muted-foreground: 77 8% 36%;        /* muted */
+    --accent: 40 29% 86%;                 /* chip-hover */
+    --accent-foreground: 90 11% 15%;      /* ink */
+    --destructive: 10 56% 42%;            /* error */
+    --destructive-foreground: 0 0% 100%;  /* on-accent */
+    --border: 40 38% 82%;                 /* rule */
+    --input: 40 38% 82%;                  /* rule */
+    --ring: 158 39% 30%;                  /* accent */
     --radius: 0.75rem;
+  }
+
+  :root[data-theme="dark"] {
+    --background: 210 27% 10%;            /* page */
+    --foreground: 86 18% 92%;             /* ink */
+    --card: 210 25% 14%;                  /* plate */
+    --card-foreground: 86 18% 92%;        /* ink */
+    --popover: 210 27% 10%;               /* page */
+    --popover-foreground: 86 18% 92%;     /* ink */
+    --primary: 152 45% 69%;               /* accent */
+    --primary-foreground: 157 30% 8%;     /* on-accent */
+    --secondary: 208 23% 16%;             /* chip */
+    --secondary-foreground: 86 18% 92%;   /* ink */
+    --muted: 208 23% 16%;                 /* chip */
+    --muted-foreground: 199 9% 64%;       /* muted */
+    --accent: 207 17% 20%;                /* chip-hover */
+    --accent-foreground: 86 18% 92%;      /* ink */
+    --destructive: 12 77% 75%;            /* error */
+    --destructive-foreground: 210 27% 10%; /* page: ночная ошибка светлая, белое на ней не читается */
+    --border: 210 19% 20%;                /* rule */
+    --input: 210 19% 20%;                 /* rule */
+    --ring: 152 45% 69%;                  /* accent */
   }
 }
 

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { fetchMe } from '../api';
 import { signOut } from '../api/client';
-import { Button } from './ui/button';
+import { Button } from '@/ds';
 
 /**
  * Кто вошёл и выход — внизу «Настроек» (ANO-152; решение владельца 15.10 — навигацию не трогаем).
@@ -20,21 +20,16 @@ export default function SignOutSection() {
     };
 
     return (
-        <div className="rounded-2xl p-5 space-y-3"
-            style={{ background: 'var(--color-surface)', border: '1px solid var(--color-border)' }}>
-            <h2 className="font-semibold text-sm" style={{ color: 'var(--color-text-muted)' }}>ВХОД</h2>
-            {name && <p className="text-sm">Вы вошли как {name}</p>}
+        <section className="flex flex-col items-start gap-2.5">
+            <h2 className="text-sf-button font-semibold">Вход</h2>
+            {name && <p className="text-sf-body">Вы вошли как {name}</p>}
             {/* Политика — и после входа (ANO-196): в ней — что хранится и как удалить учётную запись. */}
-            <p className="text-xs" style={{ color: 'var(--color-text-muted)' }}>
+            <p className="text-sf-note text-sf-muted">
                 <a href="/privacy" target="_blank" rel="noopener" className="underline">Политика обработки данных</a>
                 {' '}— что хранится и как удалить учётную запись
             </p>
-            <Button variant="outline" onClick={leave}>Выйти</Button>
-            {failed && (
-                <p className="text-xs" style={{ color: 'var(--color-danger)' }}>
-                    Не получилось выйти. Попробуйте ещё раз.
-                </p>
-            )}
-        </div>
+            <Button variant="outline" size="m" onClick={leave}>Выйти</Button>
+            {failed && <p className="text-sf-label text-sf-error">Не получилось выйти. Попробуйте ещё раз.</p>}
+        </section>
     );
 }
