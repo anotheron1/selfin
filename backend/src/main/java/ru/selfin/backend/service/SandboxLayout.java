@@ -8,6 +8,7 @@ import ru.selfin.backend.model.enums.EventType;
 import ru.selfin.backend.model.enums.Priority;
 
 import java.math.BigDecimal;
+import java.math.MathContext;
 import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.YearMonth;
@@ -132,17 +133,16 @@ public final class SandboxLayout {
     /**
      * Аннуитетный платёж — единственная формула PMT в проекте
      * ({@link WishlistSimulationService#computeCreditDelta} делегирует сюда).
+     *
+     * <p>В {@code BigDecimal}: ставка месяца и степень — с точностью {@link MathContext#DECIMAL128} (34 знака), платёж —
+     * до копеек по правилам математики, как проценты месяца ({@link DebtPaydown#monthlyInterest}) и взносы ({@link #share}).
+     * Ставка 0 — сумма на срок.
      */
     public static BigDecimal monthlyPmt(BigDecimal amount, BigDecimal annualRatePct, int termMonths) {
-        double monthlyRate = annualRatePct.doubleValue() / 100.0 / 12.0;
-        double pmtRaw;
-        if (monthlyRate == 0.0) {
-            pmtRaw = amount.doubleValue() / termMonths;
-        } else {
-            double f = Math.pow(1 + monthlyRate, termMonths);
-            pmtRaw = amount.doubleValue() * monthlyRate * f / (f - 1);
-        }
-        return BigDecimal.valueOf(pmtRaw).setScale(2, RoundingMode.HALF_UP);
+        if (annualRatePct.signum() == 0) return share(amount, termMonths);
+        BigDecimal r = annualRatePct.divide(DebtPaydown.MONTHS_PERCENT, MathContext.DECIMAL128);
+        BigDecimal f = BigDecimal.ONE.add(r).pow(termMonths, MathContext.DECIMAL128);
+        return amount.multiply(r).multiply(f).divide(f.subtract(BigDecimal.ONE), 2, RoundingMode.HALF_UP);
     }
 
     /**

@@ -417,27 +417,25 @@ public class WishlistSimulationService {
         if (termMonths <= 0) return new CreditResult(List.of(), BigDecimal.ZERO);
 
         // Единственная формула PMT в проекте — SandboxLayout.monthlyPmt (ANO-16 §5).
-        double monthlyRate = annualRatePct.doubleValue() / 100.0 / 12.0;
         BigDecimal pmt = SandboxLayout.monthlyPmt(amount, annualRatePct, termMonths);
-        double pmtRaw = pmt.doubleValue();
 
         List<MonthDeltaDto> out = new ArrayList<>();
         // purchaseIdx is guaranteed in [0, horizonMonths) by the guard above.
         out.add(new MonthDeltaDto(purchaseIdx, amount, BigDecimal.ZERO, null, amount));
-        double remaining = amount.doubleValue();
+        BigDecimal left = amount;
         for (int p = 1; p <= termMonths; p++) {
             int idx = purchaseIdx + p;
             if (idx >= horizonMonths) break;
-            double interest = remaining * monthlyRate;
-            double principal = pmtRaw - interest;
-            remaining -= principal;
-            BigDecimal principalBd = BigDecimal.valueOf(principal).setScale(2, java.math.RoundingMode.HALF_UP);
+            // Тело — платёж без процентов месяца; последний платёж гасит остаток: долг закрывается в ноль.
+            BigDecimal principal = p == termMonths ? left
+                    : pmt.subtract(DebtPaydown.monthlyInterest(left, annualRatePct));
+            left = left.subtract(principal);
             out.add(new MonthDeltaDto(
                     idx,
                     pmt.negate(),
-                    principalBd,                 // capital grows as debt shrinks
+                    principal,                   // capital grows as debt shrinks
                     null,
-                    principalBd.negate()         // liability shrinks
+                    principal.negate()           // liability shrinks
             ));
         }
         return new CreditResult(out, pmt);
