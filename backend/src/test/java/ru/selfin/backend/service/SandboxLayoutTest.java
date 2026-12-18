@@ -175,10 +175,10 @@ class SandboxLayoutTest {
     }
 
     @Test
-    @DisplayName("ставка с экспонентой (1.2E+1, отрицательный масштаб) — как 12")
+    @DisplayName("ставка с экспонентой (1E+1 — масштаб −1) — как 10")
     void monthlyPmt_rateWithExponent() {
-        assertThat(SandboxLayout.monthlyPmt(new BigDecimal("120000"), new BigDecimal("1.2E+1"), 12))
-                .isEqualByComparingTo("10661.85");
+        assertThat(SandboxLayout.monthlyPmt(new BigDecimal("120000"), new BigDecimal("1E+1"), 12))
+                .isEqualByComparingTo(SandboxLayout.monthlyPmt(new BigDecimal("120000"), new BigDecimal("10"), 12));
     }
 
     @Test
