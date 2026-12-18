@@ -312,6 +312,59 @@ class RecurringRuleServiceTest {
         verify(eventRepo, never()).saveAll(any());
     }
 
+    // ── Сбой продления (спека 2026-12-18-recurring-extend-fallback-design.md) ──
+
+    /** Бессрочная серия 15-го числа, расставленная до 15.06.2026. */
+    private UUID laidThroughJune() {
+        UUID ruleId = UUID.randomUUID();
+        RecurringRule rule = RecurringRule.builder().id(ruleId).category(category).eventType(EventType.EXPENSE)
+                .plannedAmount(new BigDecimal("80000")).frequency(RecurringFrequency.MONTHLY).dayOfMonth(15)
+                .startDate(LocalDate.of(2026, 5, 15)).build();
+        when(ruleRepo.findById(ruleId)).thenReturn(java.util.Optional.of(rule));
+        when(ruleRepo.findForUpdate(ruleId)).thenReturn(java.util.Optional.of(rule));
+        when(eventRepo.findMaxActiveDateByRule(ruleId)).thenReturn(java.util.Optional.of(LocalDate.of(2026, 6, 15)));
+        return ruleId;
+    }
+
+    @Test
+    void extendIndefiniteRules_failure_isNotSwallowed() {
+        // После ошибки базы транзакция продления отменена целиком: продолжать по другим сериям нечего, сбой — наружу.
+        UUID broken = UUID.randomUUID();
+        UUID fine = laidThroughJune();
+        when(ruleRepo.findIndefiniteActiveIds()).thenReturn(List.of(broken, fine));
+        when(ruleRepo.findForUpdate(broken)).thenThrow(new IllegalStateException("сбой серии"));
+
+        assertThatThrownBy(() -> service.extendIndefiniteRules(LocalDate.of(2026, 8, 15))).hasMessage("сбой серии");
+    }
+
+    @Test
+    void unsavedOccurrences_missingRows_withoutWritingOrLocking() {
+        UUID ruleId = laidThroughJune();
+        when(ruleRepo.findIndefiniteActiveIds()).thenReturn(List.of(ruleId));
+
+        List<FinancialEvent> rows = service.unsavedOccurrences(LocalDate.of(2026, 8, 15));
+
+        assertThat(rows).extracting("date").containsExactly(LocalDate.of(2026, 7, 15), LocalDate.of(2026, 8, 15));
+        assertThat(rows).extracting(FinancialEvent::getId).as("id из серии и даты — по нему строку узнают погашение долга и примерка")
+                .containsExactly(RecurringRuleService.unsavedId(ruleId, LocalDate.of(2026, 7, 15)),
+                        RecurringRuleService.unsavedId(ruleId, LocalDate.of(2026, 8, 15)));
+        verify(eventRepo, never()).saveAll(any());
+        // Зовётся в транзакции чтения: SELECT … FOR UPDATE там — ошибка Postgres.
+        verify(ruleRepo, never()).findForUpdate(any());
+    }
+
+    @Test
+    void unsavedOccurrences_skipsDatesTakenByLiveRows() {
+        // Оплаченная наперёд строка в счёт последней расставленной не идёт (findMaxActiveDateByRule — только PLANNED),
+        // а дату держит: продление упёрлось бы в uq_events_rule_date_active, память посчитала бы платёж дважды.
+        UUID ruleId = laidThroughJune();
+        when(ruleRepo.findIndefiniteActiveIds()).thenReturn(List.of(ruleId));
+        when(eventRepo.findLiveDatesByRule(ruleId)).thenReturn(java.util.Set.of(LocalDate.of(2026, 7, 15)));
+
+        assertThat(service.unsavedOccurrences(LocalDate.of(2026, 8, 15))).extracting("date")
+                .containsExactly(LocalDate.of(2026, 8, 15));
+    }
+
     @Test
     void deleteScope_FOLLOWING_setsEndDate_and_softDeletesPlan() {
         UUID ruleId = UUID.randomUUID();

@@ -38,18 +38,21 @@ public class FundPlannerService {
      * @return DTO с помесячной разбивкой плановых доходов и расходов
      */
     public FundPlannerDto getPlanner() {
-        // Ленивое расширение бессрочных правил (REQUIRES_NEW; см. spec Секция 2).
-        // Errors must NOT fail the read — log and continue with whatever events exist.
+        // Ленивое расширение бессрочных правил (REQUIRES_NEW; см. spec Секция 2). Сбой не роняет чтение и не прячет
+        // платежи: недописанное считается в памяти (спека 2026-12-18-recurring-extend-fallback-design.md).
+        LocalDate through = LocalDate.now(clock).plusMonths(36);
+        List<FinancialEvent> unsaved = List.of();
         try {
-            recurringRuleService.extendIndefiniteRules(LocalDate.now(clock).plusMonths(36));
+            recurringRuleService.extendIndefiniteRules(through);
         } catch (Exception e) {
-            log.warn("Lazy-extend of indefinite rules failed; continuing with current events: {}",
-                    e.getMessage());
+            log.error("Lazy-extend of indefinite rules failed; planner counts unsaved occurrences", e);
+            unsaved = recurringRuleService.unsavedOccurrences(through);
         }
 
         // PLANы (для плановых агрегатов)
-        List<FinancialEvent> plans =
-                eventRepository.findAllByDeletedFalseAndStatusNot(EventStatus.CANCELLED);
+        List<FinancialEvent> plans = new ArrayList<>(
+                eventRepository.findAllByDeletedFalseAndStatusNot(EventStatus.CANCELLED));
+        plans.addAll(unsaved);
 
         YearMonth current = YearMonth.now(clock);
         LocalDate today = LocalDate.now(clock);
