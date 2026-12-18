@@ -527,6 +527,32 @@ class PocketInputAssemblerTest {
     }
 
     @Test
+    @DisplayName("Сбой продления: цель, чьи переводы остались только в памяти, своих взносов не получает (ревью Codex на #303)")
+    void extendFailure_goalWithOnlyUnsavedTransfers_notReservedTwice() {
+        TargetFund goal = fund("Отпуск", 64_000, 0, LocalDate.of(2026, 8, 10), FundPurchaseType.SAVINGS);
+        fixedFunds(goal);
+        ru.selfin.backend.model.FinancialEvent past = transfer(goal, TODAY.minusDays(1), EventStatus.PLANNED);
+        ru.selfin.backend.model.FinancialEvent ahead = transfer(goal, LocalDate.of(2026, 4, 5), EventStatus.PLANNED);
+        extendFails(past, ahead);
+
+        PocketInputAssembler.Assembled a = assembler.build(MONTHS_6, TODAY);
+
+        assertThat(contributions(a)).isEmpty();
+        assertThat(a.baselineRefs().get(SandboxRef.fund(goal.getId()))).extracting(EventSnapshot::id)
+                .containsExactly(ahead.getId());
+    }
+
+    @Test
+    @DisplayName("Сбой продления: прошедший перевод в памяти цель взносами не считает — как запрос (ревью Codex на #303)")
+    void extendFailure_pastUnsavedTransfer_doesNotMarkGoal() {
+        TargetFund goal = fund("Отпуск", 64_000, 0, LocalDate.of(2026, 8, 10), FundPurchaseType.SAVINGS);
+        fixedFunds(goal);
+        extendFails(transfer(goal, TODAY.minusDays(1), EventStatus.PLANNED));
+
+        assertThat(contributions(assembler.build(MONTHS_6, TODAY))).hasSize(5);
+    }
+
+    @Test
     @DisplayName("Сбой продления: доход серии в памяти ставит горизонт «до дохода»; расход и сегодняшний доход — нет")
     void extendFailure_unsavedIncomeAnchorsHorizon() {
         extendFails(unsaved(TODAY, ru.selfin.backend.model.enums.EventType.INCOME, 50_000, null),

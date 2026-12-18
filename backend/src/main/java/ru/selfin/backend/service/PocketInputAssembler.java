@@ -217,7 +217,12 @@ public class PocketInputAssembler {
         List<LocalDate> allIncomes = plannedIncomeDates(asOfDate, trajectoryEnd, onlyPrimary, Pageable.unpaged(), unsaved);
         // Срез 6, п. 3 (ловушка ANO-207): у цели стоят плановые переводы вперёд — взносы уже в плане, ядро держит
         // их строками; своих поверх — «Свободно» уменьшилось бы дважды. Старые решённые без переводов — как раньше.
-        Set<UUID> plannedByTransfers = eventRepository.findFundIdsWithPlannedTransfersFrom(asOfDate);
+        Set<UUID> plannedByTransfers = new java.util.HashSet<>(eventRepository.findFundIdsWithPlannedTransfersFrom(asOfDate));
+        // Строки в памяти (сбой продления) — условием того же запроса: план-перевод не раньше сегодня. Иначе цель, чьи
+        // переводы остались только в памяти, получила бы свои взносы поверх них (ревью Codex на #303).
+        unsaved.stream()
+                .filter(e -> e.getType() == ru.selfin.backend.model.enums.EventType.FUND_TRANSFER && !e.getDate().isBefore(asOfDate))
+                .forEach(e -> plannedByTransfers.add(e.getTargetFundId()));
         // Ревью #270: взносы такой цели — её строки и в примерке, как платежи кредита в 2б: исключить цель — убрать
         // их, примерить — только с парным исключением. Иначе цель выпадала из основы: исключить — 400, примерить —
         // синтетика поверх переводов.
