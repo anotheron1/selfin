@@ -51,15 +51,19 @@ class AnnuityRegressionTest {
             "1000000, 12,   60,  22024.01",
             "100000,  0,    7,   14285.74",
     })
-    @DisplayName("долг перед последним платежом — как у калькулятора банка, а последний платёж гасит его в ноль")
+    @DisplayName("долг перед последним платежом — как у калькулятора банка; последний месяц гасит его в ноль, платёж — равный")
     void debtClosesToZero(BigDecimal amount, BigDecimal rate, int term, BigDecimal beforeLast) {
         List<MonthDeltaDto> delta = credit(amount, rate, term);
+        BigDecimal pmt = SandboxLayout.monthlyPmt(amount, rate, term);
 
         assertThat(delta).hasSize(term + 1);
         BigDecimal debt = BigDecimal.ZERO;
         for (MonthDeltaDto d : delta.subList(0, term)) debt = debt.add(d.liabilityDelta());
         assertThat(debt).as("долг после предпоследнего платежа").isEqualByComparingTo(beforeLast);
         assertThat(debt.add(delta.get(term).liabilityDelta())).as("долг после последнего").isZero();
+        // Вариант Б спеки (3.4): платежи со счёта равные до конца, как в графике, — хвост остаётся в теле последнего.
+        assertThat(delta.subList(1, term + 1)).extracting(MonthDeltaDto::accountDelta)
+                .allSatisfy(a -> assertThat(a).isEqualByComparingTo(pmt.negate()));
     }
 
     @Test

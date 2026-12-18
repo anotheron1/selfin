@@ -157,6 +157,13 @@ class SandboxLayoutTest {
     }
 
     @Test
+    @DisplayName("исчезающе малая ставка — как 0, а не деление на ноль: (1+r)ⁿ в 34 знаках — ровно 1")
+    void monthlyPmt_vanishingRate() {
+        assertThat(SandboxLayout.monthlyPmt(new BigDecimal("1200.00"), new BigDecimal("1E-40"), 12))
+                .isEqualByComparingTo("100.00");
+    }
+
+    @Test
     @DisplayName("кредит: PMT-серия с месяца после покупки, в день числа покупки")
     void credit_pmtSeriesFromMonthAfterPurchase() {
         List<EventSnapshot> out = SandboxLayout.layoutCredit("Машина",

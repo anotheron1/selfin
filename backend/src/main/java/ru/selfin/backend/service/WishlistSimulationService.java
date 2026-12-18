@@ -426,7 +426,8 @@ public class WishlistSimulationService {
         for (int p = 1; p <= termMonths; p++) {
             int idx = purchaseIdx + p;
             if (idx >= horizonMonths) break;
-            // Тело — платёж без процентов месяца; последний платёж гасит остаток: долг закрывается в ноль.
+            // Тело — платёж без процентов месяца. Последний месяц гасит остаток, и долг закрывается в ноль; платёж —
+            // равный, как в графике: хвост округления платежа до копеек остаётся в теле (спека 2026-12-18, 3.4).
             BigDecimal principal = p == termMonths ? left
                     : pmt.subtract(DebtPaydown.monthlyInterest(left, annualRatePct));
             left = left.subtract(principal);

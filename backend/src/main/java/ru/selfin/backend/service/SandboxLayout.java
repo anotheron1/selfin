@@ -136,12 +136,12 @@ public final class SandboxLayout {
      *
      * <p>В {@code BigDecimal}: ставка месяца и степень — с точностью {@link MathContext#DECIMAL128} (34 знака), платёж —
      * до копеек по правилам математики, как проценты месяца ({@link DebtPaydown#monthlyInterest}) и взносы ({@link #share}).
-     * Ставка 0 — сумма на срок.
+     * Ставка 0 — сумма на срок; так же исчезающе малая, у которой (1+r)ⁿ в 34 знаках — ровно 1: делить на ноль нельзя.
      */
     public static BigDecimal monthlyPmt(BigDecimal amount, BigDecimal annualRatePct, int termMonths) {
-        if (annualRatePct.signum() == 0) return share(amount, termMonths);
         BigDecimal r = annualRatePct.divide(DebtPaydown.MONTHS_PERCENT, MathContext.DECIMAL128);
         BigDecimal f = BigDecimal.ONE.add(r).pow(termMonths, MathContext.DECIMAL128);
+        if (f.compareTo(BigDecimal.ONE) == 0) return share(amount, termMonths);
         return amount.multiply(r).multiply(f).divide(f.subtract(BigDecimal.ONE), 2, RoundingMode.HALF_UP);
     }
 
