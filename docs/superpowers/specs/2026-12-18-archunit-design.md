@@ -8,7 +8,7 @@
 
 | правило | чем держалось | дыры |
 |---|---|---|
-| «сегодня» только из `Clock` (ANO-39) | `ClockInjectionGuardTest`, регулярка | только десять перечисленных типов; только `Тип.now()` в одной строке — `java.time.LocalDate.now()`, статический импорт, `LocalDate::now` и `now(зона)` проходят; в комментариях нельзя писать `Тип.now()` — уронит сборку |
+| «сегодня» только из `Clock` (ANO-39) | `ClockInjectionGuardTest`, регулярка | только десять перечисленных типов; только `Тип.now()` без аргументов в одной строке — статический импорт, `LocalDate::now`, `now(зона)`, `now(Clock.systemUTC())` и вызов с переносом строки проходят; в комментариях нельзя писать `Тип.now()` — уронит сборку |
 | ядро расчёта без Spring и JPA | ничем | о «без Spring» и «на плоских снимках без JPA» говорят только javadoc и README |
 | контроллер не ходит в репозиторий | ничем | — |
 | деньги не уходят в `double` | ничем | — |
@@ -23,14 +23,14 @@ Spring Boot 4.0.3 тянет JUnit 6.0.3. `archunit-junit5` 1.5.1 (послед�
 
 ## 3. Правила
 
-Один класс `backend/src/test/java/ru/selfin/backend/architecture/ArchitectureRulesTest.java`, классы продукта без тестов (`ImportOption.DoNotIncludeTests`). Пустой выбор классов ArchUnit считает ошибкой по умолчанию — переименованный пакет не превратит правило в молчащее.
+Один класс `backend/src/test/java/ru/selfin/backend/architecture/ArchitectureRulesTest.java`, классы продукта без тестов (`ImportOption.DoNotIncludeTests`). Пустой выбор классов ArchUnit считает ошибкой по умолчанию — переименованный пакет не превратит правило в молчащее. Поэтому правило «сегодня из `Clock`» заведено на каждый пакет отдельно: на объединение `service` и `controller` пустым стал бы только случай, когда исчезли оба, — а старый сторож проверял каждый каталог.
 
 | правило | что запрещает | нарушений на 18.12 |
 |---|---|---|
-| `todayOnlyFromClock` | в `service` и `controller` — любой `now(…)` из `java.time`, кроме `now(clock)`; вызов и ссылку на метод | 0 |
-| `coreWithoutSpringAndJpa` | ядру — зависимость от `org.springframework..`, `jakarta.persistence..`, `ru.selfin.backend.repository..` и от классов с `@Entity` | 0 |
+| `todayOnlyFromClockInService`, `…InController` | любой `now(…)` из `java.time`, кроме `now(clock)`, и системные часы `Clock.system…`, `Clock.tick…(зона)`; вызов и ссылку на метод | 0 |
+| `coreWithoutSpringAndJpa` | ядру — зависимость от `org.springframework..`, `org.hibernate..`, `jakarta.persistence..`, `ru.selfin.backend.repository..`, от классов с `@Entity` и от бинов (`@Component` и производные) | 0 |
 | `controllerDoesNotUseRepository` | контроллеру — зависимость от `ru.selfin.backend.repository..` | 0 |
-| `doubleValueOnlyInStatistics` | `BigDecimal.doubleValue()` везде, кроме веера «Диапазон» | 2 метода аннуитета — временное исключение, 4.3 |
+| `doubleValueOnlyInStatistics` | `BigDecimal.doubleValue()` и `floatValue()` везде, кроме веера «Диапазон»; вызов и ссылку на метод | 2 метода аннуитета — временное исключение, 4.3 |
 
 ## 4. Решения
 
@@ -48,7 +48,9 @@ Spring Boot 4.0.3 тянет JUnit 6.0.3. `archunit-junit5` 1.5.1 (послед�
 
 Классы заданы литералами `.class`: переименование ломает компиляцию теста, а не тихо выводит класс из-под правила. Вложенные классы (записи входа и выхода движка) входят сами.
 
-Кроме пакетов Spring и JPA запрещены сущности и пакет репозиториев. Класс ядра, принявший `FinancialEvent`, прямой зависимости от `jakarta.persistence` не имеет, но «плоских снимков» уже нет — запрет только на пакеты такую дыру оставил бы.
+Кроме пакетов Spring, Hibernate и JPA запрещены сущности, пакет репозиториев и бины. Класс ядра, принявший `FinancialEvent` или `AccountBalanceService`, прямой зависимости от `jakarta.persistence` не имеет, но «плоских снимков» уже нет — запрет только на пакеты такую дыру оставил бы.
+
+Проверяются прямые зависимости. `PocketEngine` зовёт `PlanRemainder`, у которого в сигнатурах есть `FinancialEvent` и `FactAggregateProjection`; на этот уровень вглубь правило не смотрит. Транзитивный запрет уронил бы ядро на этом же `PlanRemainder` — ввести его под правило можно отдельной задачей, если понадобится.
 
 ### 4.2. Слои
 
@@ -74,7 +76,7 @@ Spring Boot 4.0.3 тянет JUnit 6.0.3. `archunit-junit5` 1.5.1 (послед�
 
 | сторож | что делаем | почему |
 |---|---|---|
-| `architecture/ClockInjectionGuardTest` | заменяем правилом `todayOnlyFromClock`, файл удаляем | правило строже: весь `java.time` вместо десяти типов, `now(зона)`, ссылка на метод, полное имя и статический импорт; комментарии не мешают — снята плата «пиши `now()` без префикса». Основания (ANO-39, счётчик 31 → 36 → 38, «исключений нет — это условие смысла», сущности и DTO вне запрета) перенесены в javadoc правила. Комментарий в `CategoryService`, ссылавшийся на сторожа, ведёт теперь на правило |
+| `architecture/ClockInjectionGuardTest` | заменяем правилом «сегодня из `Clock`» (по правилу на пакет), файл удаляем | правило строже: весь `java.time` вместо десяти типов, `now(зона)`, `Clock.system…`, ссылка на метод, статический импорт, перенос строки; комментарии не мешают — снята плата «пиши `now()` без префикса». Основания (ANO-39, счётчик 31 → 36 → 38, «исключений нет — это условие смысла», сущности и DTO вне запрета) перенесены в javadoc правила. Комментарий в `CategoryService`, ссылавшийся на сторожа, ведёт теперь на правило |
 | `architecture/RegressionTestExplainsNumbersGuardTest` | оставляем | правило о javadoc эталонов; в байткоде javadoc нет |
 | `service/ForecastThresholdSingleSourceTest` | оставляем | запрет второй копии константы по имени. ArchUnit выразил бы то же по полям, но проверка была бы та же — менять нечего |
 | `service/PlanRemainderSingleSourceTest` | оставляем | ловит форму арифметики в тексте — `plannedAmount().subtract(…)`, `merge(…ParentEventId())`; в байткоде её не отличить от любого другого вычитания |
@@ -110,19 +112,25 @@ Spring Boot 4.0.3 тянет JUnit 6.0.3. `archunit-junit5` 1.5.1 (послед�
 
 | мутация | где | роняет |
 |---|---|---|
-| M1a `LocalDate.now()` | `HelloController` | `todayOnlyFromClock` |
-| M1b `YearMonth::now` | `HelloController` | `todayOnlyFromClock` |
-| M1c `LocalDate.now(ZoneId.systemDefault())` | `VisitService` | `todayOnlyFromClock` |
+| M1a `LocalDate.now()` | `HelloController` | `todayOnlyFromClockInController` |
+| M1b `YearMonth::now` | `HelloController` | `todayOnlyFromClockInController` |
+| M1c `LocalDate.now(ZoneId.systemDefault())` | `VisitService` | `todayOnlyFromClockInService` |
+| M1d `LocalDate.now(Clock.systemDefaultZone())` | `VisitService` | `todayOnlyFromClockInService` |
 | M2a `@Component` | `AnchorWindow` | `coreWithoutSpringAndJpa` |
 | M2b метод с параметром `FinancialEvent` | `PocketEngine` | `coreWithoutSpringAndJpa` |
 | M2c поле `FactAggregateProjection` | `FutureForecastCalculator` | `coreWithoutSpringAndJpa` |
+| M2d поле `AccountBalanceService` | `PocketEngine` | `coreWithoutSpringAndJpa` |
 | M3 поле `AccountRepository` | `HelloController` | `controllerDoesNotUseRepository` |
 | M4a `doubleValue()` | `CategoryService` | `doubleValueOnlyInStatistics` |
 | M4b `doubleValue()` вне `monthlyPmt` | `SandboxLayout` | `doubleValueOnlyInStatistics` |
 | M4c `doubleValue()` вне веера | `BaselineTimelineBuilder` | `doubleValueOnlyInStatistics` |
+| M4d `mapToDouble(BigDecimal::doubleValue)` | `CategoryService` | `doubleValueOnlyInStatistics` |
+| M5 пакет контроллеров в тесте переименован в несуществующий | `ArchitectureRulesTest` | `todayOnlyFromClockInController` и `controllerDoesNotUseRepository` — пустой выбор |
 
 ## 8. Не закрывает
 
 * Исключение для аннуитета — до вливания сессии аннуитета (4.3).
 * `RecurringEventGenerator` вне ядра: чтобы ввести его под правило, его надо снять с `@Component` и отвязать от сущностей — отдельная задача, если понадобится.
-* `Clock.systemDefaultZone()`, `System.currentTimeMillis()` и `new Date()` правило не ловит, как не ловил и сторож; в коде их нет.
+* `System.currentTimeMillis()` и `new Date()` правило не ловит, как не ловил и сторож; в `service` и `controller` их нет.
+* Контроллеру запрещён пакет репозиториев, а не `EntityManager` и `JdbcTemplate`; в контроллерах их нет.
+* Ядро проверяется только на прямые зависимости (4.1).
