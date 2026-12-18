@@ -9,11 +9,13 @@ import ru.selfin.backend.model.enums.EventStatus;
 import ru.selfin.backend.model.enums.EventType;
 
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 /**
  * Табличные тесты раскладки «item → дневные события» (спека sandbox §5).
@@ -157,10 +159,26 @@ class SandboxLayoutTest {
     }
 
     @Test
-    @DisplayName("исчезающе малая ставка — как 0, а не деление на ноль: (1+r)ⁿ в 34 знаках — ровно 1")
+    @DisplayName("исчезающе малая ставка — почти сумма на срок, а не деление на ноль")
     void monthlyPmt_vanishingRate() {
         assertThat(SandboxLayout.monthlyPmt(new BigDecimal("1200.00"), new BigDecimal("1E-40"), 12))
                 .isEqualByComparingTo("100.00");
+    }
+
+    @Test
+    @DisplayName("срок сверх точной дроби — DECIMAL128 и быстро: платёж — почти одни проценты, P·r = 12,3456 → 12,35")
+    void monthlyPmt_hugeTermFallsBackToDecimal128() {
+        // Точной дробью 1212^10 000 000 — сто миллионов бит: поток занят на минуты (примерка и «Что с капиталом» срок не ограничивают).
+        BigDecimal pmt = assertTimeoutPreemptively(Duration.ofSeconds(2), () ->
+                SandboxLayout.monthlyPmt(new BigDecimal("1234.56"), new BigDecimal("12"), 10_000_000));
+        assertThat(pmt).isEqualByComparingTo("12.35");
+    }
+
+    @Test
+    @DisplayName("ставка с экспонентой (1.2E+1, отрицательный масштаб) — как 12")
+    void monthlyPmt_rateWithExponent() {
+        assertThat(SandboxLayout.monthlyPmt(new BigDecimal("120000"), new BigDecimal("1.2E+1"), 12))
+                .isEqualByComparingTo("10661.85");
     }
 
     @Test
