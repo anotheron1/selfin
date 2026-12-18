@@ -164,6 +164,8 @@ public final class SandboxLayout {
     private static BigDecimal monthlyPmtDecimal128(BigDecimal amount, BigDecimal annualRatePct, int termMonths) {
         BigDecimal r = annualRatePct.divide(DebtPaydown.MONTHS_PERCENT, MathContext.DECIMAL128);
         BigDecimal f = BigDecimal.ONE.add(r).pow(termMonths, MathContext.DECIMAL128);
+        // Ставка 0 или исчезающе малая — (1+r)ⁿ в 34 знаках ровно 1: сумма на срок, делить на ноль нельзя (ревью Codex на #304).
+        if (f.compareTo(BigDecimal.ONE) == 0) return share(amount, termMonths);
         return amount.multiply(r).multiply(f).divide(f.subtract(BigDecimal.ONE), 2, RoundingMode.HALF_UP);
     }
 

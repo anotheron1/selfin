@@ -175,6 +175,15 @@ class SandboxLayoutTest {
     }
 
     @Test
+    @DisplayName("ставка 0 и исчезающе малая на огромном сроке — сумма на срок, а не деление на ноль (ревью Codex на #304)")
+    void monthlyPmt_zeroAndVanishingRateHugeTerm() {
+        assertThat(SandboxLayout.monthlyPmt(new BigDecimal("100000"), BigDecimal.ZERO, 100_000))
+                .isEqualByComparingTo("1.00");
+        assertThat(SandboxLayout.monthlyPmt(new BigDecimal("100000"), new BigDecimal("1E-40"), 100_000))
+                .isEqualByComparingTo("1.00");
+    }
+
+    @Test
     @DisplayName("ставка с экспонентой (1E+1 — масштаб −1) — как 10")
     void monthlyPmt_rateWithExponent() {
         assertThat(SandboxLayout.monthlyPmt(new BigDecimal("120000"), new BigDecimal("1E+1"), 12))
