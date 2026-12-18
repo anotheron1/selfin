@@ -29,15 +29,15 @@ flowchart LR
 | Компонент | Что делает | Где |
 |---|---|---|
 | Внешний nginx | HTTPS с сертификатом Let's Encrypt; передаёт запросы nginx экранов на `127.0.0.1` | [`deploy/nginx/selfin.conf.template`](../../deploy/nginx/selfin.conf.template) |
-| nginx экранов | отдаёт сборку React; `/api/`, `/oauth2/`, `/login/oauth2/`, `/logout` — бэку, `/auth/` — Keycloak, `/mcp` — MCP-серверу | [`frontend/nginx.conf`](../../frontend/nginx.conf) |
+| nginx экранов | отдаёт сборку React; `/api/`, `/oauth2/`, `/login/oauth2/`, `/logout` — бэку, `/auth/` — Keycloak; `/mcp`, метаданные OAuth `/.well-known/oauth-protected-resource` и регистрацию OAuth-клиентов — MCP-серверу | [`frontend/nginx.conf`](../../frontend/nginx.conf) |
 | Фронт | React 18, TypeScript, Vite | [`frontend/package.json`](../../frontend/package.json) |
 | Бэк | Java 21, Spring Boot 4.0.3, Hibernate, Flyway | [`backend/pom.xml`](../../backend/pom.xml) |
-| Keycloak 26.8.0 | вход; Telegram подключён к нему как поставщик OIDC | [`keycloak/selfin-realm.json`](../../keycloak/selfin-realm.json) |
-| PostgreSQL 15 | две базы: `selfin` и база Keycloak | [`deploy/docker-compose.yml`](../../deploy/docker-compose.yml) |
+| Keycloak 26.8.0 | вход; Telegram подключён к нему как поставщик OIDC | [`keycloak/selfin-realm.json`](../../keycloak/selfin-realm.json), версия — [`deploy/docker-compose.yml`](../../deploy/docker-compose.yml) |
+| PostgreSQL 15 | два экземпляра: база `selfin` и база Keycloak | [`deploy/docker-compose.yml`](../../deploy/docker-compose.yml) |
 | MCP-сервер | пятнадцать инструментов для ИИ-ассистента; в бэк ходит по REST | [`mcp/`](../../mcp/) |
 | Копии | ночной `pg_dump` обеих баз | [`deploy/backup/`](../../deploy/backup/) |
 
-Всё стоит на одном хосте в Docker Compose. Наружу смотрит только внешний nginx: порт nginx экранов и консоль администратора Keycloak опубликованы на `127.0.0.1`, базы не опубликованы вовсе ([`deploy/docker-compose.yml`](../../deploy/docker-compose.yml)). Консоль администратора Keycloak, реалм `master` и консоль учётной записи снаружи закрыты: nginx отвечает на них 404 ([`frontend/nginx.conf`](../../frontend/nginx.conf)).
+Всё стоит на одном хосте. В Docker Compose — всё, кроме внешнего nginx и таймера выкатки: это службы самого хоста ([`deploy/nginx/selfin.conf.template`](../../deploy/nginx/selfin.conf.template), [`deploy/systemd/`](../../deploy/systemd/)). Наружу смотрит только внешний nginx: порт nginx экранов и консоль администратора Keycloak опубликованы на `127.0.0.1`, базы не опубликованы вовсе ([`deploy/docker-compose.yml`](../../deploy/docker-compose.yml)). Консоль администратора Keycloak, реалм `master` и консоль учётной записи снаружи закрыты: nginx отвечает на них 404 ([`frontend/nginx.conf`](../../frontend/nginx.conf)).
 
 ## 2. Путь запроса
 
@@ -59,7 +59,7 @@ flowchart LR
 * запрос с заголовком `Authorization` — скрипты, CI и MCP. Без сеанса и CSRF; Spring проверяет у токена подпись, срок, издателя и аудиторию `selfin`;
 * остальные запросы — браузер с сеансом.
 
-В обеих цепочках после авторизации стоит [`OwnerFilter`](../../backend/src/main/java/ru/selfin/backend/config/OwnerFilter.java). Он находит владельца запроса через [`OwnerService`](../../backend/src/main/java/ru/selfin/backend/service/OwnerService.java): `sub` из токена Keycloak сопоставляется со строкой `users` по `external_id`. Незнакомого человека без согласия бэк не заводит и отвечает 403 с кодом `CONSENT_REQUIRED`. Владелец лежит в `OwnerContext` до конца запроса, и по нему пул соединений настраивает базу (раздел 3.2).
+В обеих цепочках после авторизации стоит [`OwnerFilter`](../../backend/src/main/java/ru/selfin/backend/config/OwnerFilter.java). Он находит владельца запроса через [`OwnerService`](../../backend/src/main/java/ru/selfin/backend/service/OwnerService.java): `sub` из токена Keycloak сопоставляется со строкой `users` по `external_id`. Незнакомого человека без согласия бэк не заводит и отвечает 403 с кодом `CONSENT_REQUIRED`. Исключение одно — `sub` из настройки `selfin.owner-sub`: он без согласия привязывается к синтетическому владельцу, хозяину данных, заведённых до входа ([`V31`](../../backend/src/main/resources/db/migration/V31__owner_in_data.sql)). Владелец лежит в `OwnerContext` до конца запроса, и по нему пул соединений настраивает базу (раздел 3.2).
 
 ### 2.3. ИИ-ассистент через MCP
 
@@ -84,6 +84,8 @@ flowchart LR
 * приложение ходит ролью `selfin_app`, и политики на неё действуют. Суперпользователь и владелец таблиц RLS обходят, поэтому владелец таблиц — это роль миграций, а не приложения. `FORCE ROW LEVEL SECURITY` не ставится: миграция данных должна видеть все строки;
 * таблица `users` — без RLS: в ней бэк ищет владельца запроса, ещё его не зная.
 
+Намеренное исключение одно: функция `expire_entry_drafts()` объявлена `SECURITY DEFINER` и работает в обход RLS ([`V43`](../../backend/src/main/resources/db/migration/V43__entry_drafts.sql)). Бэк вызывает её раз в минуту без владельца (`EntryDraftService.expireStoredDrafts`): она помечает истёкшими черновики MCP всех людей и стирает их снимки.
+
 Таблицы, добавленные позже, заводятся с той же политикой — например, `visit_days` ([`V36`](../../backend/src/main/resources/db/migration/V36__visit_days.sql)), `entry_drafts` ([`V43`](../../backend/src/main/resources/db/migration/V43__entry_drafts.sql)), `mcp_write_usage` ([`V46`](../../backend/src/main/resources/db/migration/V46__mcp_write_quota.sql)). Что политика есть у каждой таблицы с владельцем, проверяет [`RowLevelSecurityIT`](../../backend/src/test/java/ru/selfin/backend/RowLevelSecurityIT.java), тест `everyOwnerTableIsGuarded`.
 
 ### 3.2. Две роли и владелец на каждом соединении
@@ -91,7 +93,7 @@ flowchart LR
 Всё это — в [`DatabaseRolesConfig.java`](../../backend/src/main/java/ru/selfin/backend/config/DatabaseRolesConfig.java):
 
 * миграции Flyway идут отдельным источником данных под учётной записью из `spring.datasource.*` — это владелец таблиц;
-* пул приложения получает роль `selfin_app` (`selfin.db.app-username`). Пароль этой роли бэк ставит сам после каждой миграции (`appRolePassword`), значение берёт из `selfin.db.app-password`;
+* пул приложения получает роль `selfin_app` (`selfin.db.app-username`). Пароль этой роли бэк ставит сам после каждого прогона миграций при старте (`appRolePassword`), значение берёт из `selfin.db.app-password`;
 * пул обёрнут в `OwnerAwareDataSource`. При **каждой выдаче** соединения он выполняет `set_config('selfin.user_id', <владелец>, false)`, а без владельца ставит пустую строку. Каждая выдача перезаписывает прежнее значение, и соединение, вернувшееся в пул, не унесёт владельца в чужой запрос. Значение ставится при выдаче, а не при открытии транзакции: ленивые загрузки после транзакции идут на соединении вне её.
 
 **Проверка роли при старте** (`appRoleGuard` → `requireRowLevelSecurityRole`). После миграций и до старта веб-сервера бэк смотрит, под какой ролью на самом деле работает пул. Если это суперпользователь, роль с `BYPASSRLS` или владелец таблицы с `user_id` (в том числе через членство в роли-владельце), приложение не стартует. Выключателя у проверки нет: при такой ошибке настройки политики на месте, а защиты нет, и ни один тест этого не увидит — CI проверяет свою настройку, а не серверную.
@@ -111,7 +113,7 @@ flowchart LR
 
 ### 3.4. Как проверяется
 
-[`TwoPeopleIsolationIT`](../../backend/src/test/java/ru/selfin/backend/TwoPeopleIsolationIT.java): двое заводят через API одинаковые данные, и тест проверяет, что ни одна ручка не отдаёт и не меняет чужое, а по чужому id отвечает 404. Список ручек тест сверяет с картой маршрутов Spring: новая ручка без такой проверки тест не проходит.
+[`TwoPeopleIsolationIT`](../../backend/src/test/java/ru/selfin/backend/TwoPeopleIsolationIT.java): двое заводят через API одинаковые данные, и тест проверяет, что ни одна ручка не отдаёт и не меняет чужое, а на чужой id отвечает как на несуществующий: обычно 404, на ссылку на чужую строку в теле запроса — 409 от составного ключа. Список ручек тест сверяет с картой маршрутов Spring: новая ручка без такой проверки тест не проходит.
 
 ## 4. Данные
 
@@ -120,40 +122,43 @@ flowchart LR
 * Удаление мягкое: столбец `is_deleted`, в сущностях — поле `deleted` (например, [`FinancialEvent.java`](../../backend/src/main/java/ru/selfin/backend/model/FinancialEvent.java)).
 * «Сегодня» бэк берёт из бина `Clock` ([`AppConfig.java`](../../backend/src/main/java/ru/selfin/backend/config/AppConfig.java)), зона контейнера бэка — `Europe/Moscow` ([`deploy/docker-compose.yml`](../../deploy/docker-compose.yml)).
 * Журнал удалений людей — таблица `ops.deletions` в отдельной схеме ([`V35__deletion_journal.sql`](../../backend/src/main/resources/db/migration/V35__deletion_journal.sql)). Права `selfin_app` есть только на схему `public`, поэтому приложению журнал недоступен. Зачем он — раздел 7.
-* Таблица `budget_snapshots` осталась без кода. Снимки плана убраны 29.09.2026 (ANO-121, [`2026-09-29-budget-snapshots-removed-design.md`](../superpowers/specs/2026-09-29-budget-snapshots-removed-design.md)), а таблицу и её строки владелец решил оставить. Владельца строк у неё нет ([`V31`](../../backend/src/main/resources/db/migration/V31__owner_in_data.sql)), у `selfin_app` к ней нет доступа ([`V32`](../../backend/src/main/resources/db/migration/V32__row_level_security.sql)).
+* Таблица `budget_snapshots` осталась без кода. «Снимки бюджета» убраны 29.09.2026 (ANO-121, [`2026-09-29-budget-snapshots-removed-design.md`](../superpowers/specs/2026-09-29-budget-snapshots-removed-design.md)), а таблицу и её строки владелец решил оставить. Владельца строк у неё нет ([`V31`](../../backend/src/main/resources/db/migration/V31__owner_in_data.sql)), у `selfin_app` к ней нет доступа ([`V32`](../../backend/src/main/resources/db/migration/V32__row_level_security.sql)).
 
 ## 5. Остатки, прогноз и «Свободно»
 
 ### 5.1. Остаток выводится из журнала
 
-Счётчика остатка нет: у счёта нет столбца с балансом ([`Account.java`](../../backend/src/main/java/ru/selfin/backend/model/Account.java)). Остаток считается при каждом чтении: последняя сверка с банком плюс записи после неё. Правило «остаток счёта на дату» живёт в одном месте — [`AccountBalanceService.java`](../../backend/src/main/java/ru/selfin/backend/service/AccountBalanceService.java). Какие записи уже вошли в число из банка, решает [`AnchorWindow.java`](../../backend/src/main/java/ru/selfin/backend/service/AnchorWindow.java) — по дате записи и по времени, когда её внесли: трата, записанная после ввода сверки, в то число попасть не могла и прибавляется к нему.
+Счётчика остатка нет: у счёта нет столбца с балансом ([`Account.java`](../../backend/src/main/java/ru/selfin/backend/model/Account.java)). Остаток считается при каждом чтении: последняя сверка с банком плюс записи после неё. Правило «остаток счёта на дату» живёт в одном месте — [`AccountBalanceService.java`](../../backend/src/main/java/ru/selfin/backend/service/AccountBalanceService.java). Какие записи уже вошли в число из банка, решает [`AnchorWindow.java`](../../backend/src/main/java/ru/selfin/backend/service/AnchorWindow.java): записи с датой после сверки прибавляются всегда, с датой раньше неё — никогда. Записи, датированные днём сверки, прибавляются, только если внесены после её ввода: в число из банка они попасть не могли.
 
 Что это даёт:
 
 * одновременные записи не теряют деньги: общего счётчика, который читают, меняют и пишут обратно, нет — каждая запись остаётся своей строкой;
 * правка или удаление старой записи сами меняют остаток, пересчитывать нечего.
 
-Записи без счёта относятся к основному счёту. Остальные счета двигаются сверками и переводами в свою копилку ([`AccountBalanceService.java`](../../backend/src/main/java/ru/selfin/backend/service/AccountBalanceService.java)).
+У записей журнала нет поля счёта. Они двигают основной счёт — кроме расходов «в кредит» и переводов в копилку, у которой нет своего счёта (`AnchorWindow.balanceEffect`). Остальные счета двигаются сверками и переводами в свою копилку ([`AccountBalanceService.java`](../../backend/src/main/java/ru/selfin/backend/service/AccountBalanceService.java)).
+
+Исключение — копилка без своего счёта: её остаток хранится в столбце `target_funds.current_balance` ([`TargetFund.java`](../../backend/src/main/java/ru/selfin/backend/model/TargetFund.java)). При каждом движении поле пересчитывается заново суммой её движений (`TargetFundService.settleEnvelope`, [`TargetFundService.java`](../../backend/src/main/java/ru/selfin/backend/service/TargetFundService.java)), а сами движения — отдельные строки `fund_transactions`.
 
 ### 5.2. «Свободно» — чистое ядро
 
-[`PocketEngine.java`](../../backend/src/main/java/ru/selfin/backend/service/PocketEngine.java) не обращается ни к базе, ни к Spring: данные на входе, расчёт на выходе. Формула: «Свободно» — минимум прогнозной траектории остатка за горизонт минус буфер. Буфер — неприкосновенный запас, если он лежит на основной карте; запас на своём счёте с карт не вычитается ([`PocketInputAssembler.java`](../../backend/src/main/java/ru/selfin/backend/service/PocketInputAssembler.java), шаг 5). К результату прилагается разбивка по строкам расчёта, и она сходится с минимумом — инвариант записан в описании класса `PocketEngine`.
+[`PocketEngine.java`](../../backend/src/main/java/ru/selfin/backend/service/PocketEngine.java) не обращается ни к базе, ни к Spring: данные на входе, расчёт на выходе. Формула: «Свободно» — минимум прогнозной траектории остатка за горизонт минус буфер. Буфер — сумма «сколько держать» у неприкосновенного запаса, если запас лежит на основной карте; запас на своём счёте с карт не вычитается ([`PocketInputAssembler.java`](../../backend/src/main/java/ru/selfin/backend/service/PocketInputAssembler.java), шаг 5). К результату прилагается разбивка по строкам расчёта, и она сходится с минимумом — инвариант записан в описании класса `PocketEngine`.
 
-Горизонт выбирает [`PocketInputAssembler.java`](../../backend/src/main/java/ru/selfin/backend/service/PocketInputAssembler.java): до следующего дохода, до второго дохода, на N месяцев или до даты, но не дальше конца 36-го месяца ([`PocketScope.java`](../../backend/src/main/java/ru/selfin/backend/dto/pocket/PocketScope.java)). Если дохода впереди не нашлось (ищется на 92 дня вперёд), горизонт — 30 дней, и в ответе есть пометка об этом.
+Горизонт выбирает [`PocketInputAssembler.java`](../../backend/src/main/java/ru/selfin/backend/service/PocketInputAssembler.java): до следующего дохода, до второго дохода, на N месяцев или до даты, но не дальше конца 36-го месяца ([`PocketScope.java`](../../backend/src/main/java/ru/selfin/backend/dto/pocket/PocketScope.java)). Доход ищется на 92 дня вперёд. Не нашлось ни одного — горизонт 30 дней; не нашлось второго — горизонт до первого дохода, но не короче 30 дней. В обоих случаях в ответе есть пометка.
 
-Вход для движка собирает один код, и им пользуются все:
+Вход для движка собирает один код:
 
 * `GET /api/v1/pocket` — [`PocketService.java`](../../backend/src/main/java/ru/selfin/backend/service/PocketService.java): сборка входа и движок;
-* `POST /api/v1/pocket/sandbox`, «Примерка» — [`PocketSandboxService.java`](../../backend/src/main/java/ru/selfin/backend/service/PocketSandboxService.java): тот же вход плюс примеряемые строки, движок дважды — до и после. Своей математики у примерки нет, транзакция только на чтение;
+* `POST /api/v1/pocket/sandbox`, «Примерка» — [`PocketSandboxService.java`](../../backend/src/main/java/ru/selfin/backend/service/PocketSandboxService.java): тот же вход плюс примеряемые строки, движок дважды — до и после. Своей математики у примерки нет, её транзакция — только на чтение;
+* `GET /api/v1/strategy/timeline`, прогноз на годы вперёд, — [`BaselineTimelineBuilder.java`](../../backend/src/main/java/ru/selfin/backend/service/BaselineTimelineBuilder.java): тот же сборщик и движок с горизонтом до даты;
 * черновики MCP считают «Свободно» до и после записи через тот же `PocketService` ([`EntryDraftPocket.java`](../../backend/src/main/java/ru/selfin/backend/service/EntryDraftPocket.java)).
 
-Перед расчётом сборщик продлевает бессрочные повторяющиеся платежи до конца 36-го месяца (шаг 0 в `PocketInputAssembler.build`). Это известное ограничение — раздел 9.
+Перед расчётом сборщик продлевает бессрочные повторяющиеся платежи до конца 36-го месяца (шаг 0 в `PocketInputAssembler.build`). Продление пишет в базу в своей транзакции (`REQUIRES_NEW`, [`RecurringRuleService.java`](../../backend/src/main/java/ru/selfin/backend/service/RecurringRuleService.java)) — и при чтении «Свободно», и при примерке. Это известное ограничение — раздел 9.
 
 ## 6. Запись
 
 ### 6.1. Идемпотентность
 
-Ручки, которые создают записи, требуют заголовок `Idempotency-Key` (UUID): `POST /api/v1/events`, `/events/facts`, `/events/{planId}/facts` ([`FinancialEventController.java`](../../backend/src/main/java/ru/selfin/backend/controller/FinancialEventController.java)) и `POST /api/v1/funds/{id}/transfer` ([`TargetFundController.java`](../../backend/src/main/java/ru/selfin/backend/controller/TargetFundController.java)). Повтор с тем же ключом возвращает уже записанное, второй записи нет: сервис ищет запись по ключу до вставки ([`FinancialEventService.java`](../../backend/src/main/java/ru/selfin/backend/service/FinancialEventService.java)).
+Заголовок `Idempotency-Key` (UUID) требуют ручки, которые пишут в журнал планы, траты, доходы и переводы в копилки: `POST /api/v1/events`, `/events/facts`, `/events/{planId}/facts` ([`FinancialEventController.java`](../../backend/src/main/java/ru/selfin/backend/controller/FinancialEventController.java)) и `POST /api/v1/funds/{id}/transfer` ([`TargetFundController.java`](../../backend/src/main/java/ru/selfin/backend/controller/TargetFundController.java)), а также черновики MCP (раздел 6.2). Повтор с тем же ключом возвращает уже записанное, второй записи нет: сервис ищет запись по ключу до вставки ([`FinancialEventService.java`](../../backend/src/main/java/ru/selfin/backend/service/FinancialEventService.java), для перевода — [`TargetFundService.java`](../../backend/src/main/java/ru/selfin/backend/service/TargetFundService.java)). Сверки, хотелки, счета, категории, копилки и предметы капитала создаются без ключа.
 
 От гонки двух одинаковых запросов страхует база: уникальность `(user_id, idempotency_key)` у `financial_events` и `fund_transactions` с миграции [`V31`](../../backend/src/main/resources/db/migration/V31__owner_in_data.sql). Второй из пары упирается в неё, и бэк отвечает 409; ключ не той формы — 400 ([`GlobalExceptionHandler.java`](../../backend/src/main/java/ru/selfin/backend/config/GlobalExceptionHandler.java)).
 
@@ -179,7 +184,7 @@ flowchart LR
 * на человека — 60 вызовов инструментов в минуту, 12 новых сессий в минуту, 8 открытых сессий;
 * инструменты записи — только с разрешением `selfin-mcp:write`;
 * записать можно не больше 300 строк в день на человека (таблица `mcp_write_usage`, [`V46`](../../backend/src/main/resources/db/migration/V46__mcp_write_quota.sql)); квота считается только для токенов удалённого MCP (`azp = selfin-mcp`);
-* регистрацию OAuth-клиентов nginx пропускает через проверку в MCP и ограничивает: 3 запроса в минуту с одного адреса и 12 со всех.
+* регистрацию OAuth-клиентов nginx пропускает через проверку в MCP и ограничивает: 3 запроса в минуту с одного адреса (всплеск — до 4 сверх) и 12 со всех (всплеск — до 8), сверх — 429.
 
 Входные схемы всех пятнадцати инструментов запрещают лишние поля — `additionalProperties: false` ([`SelfinMcp.java`](../../mcp/src/main/java/ru/selfin/mcp/SelfinMcp.java)).
 
@@ -190,7 +195,7 @@ flowchart LR
 Режим задаётся явно переменной `SELFIN_BACKUP_MODE`, без неё скрипт отказывает:
 
 * `local` — копии только на сервере, открытым текстом, до 7 дней. С этим режимом сервер запускается ([`deploy/RESTORE.md`](../../deploy/RESTORE.md));
-* `external` — каждый файл шифруется открытым ключом `age` и уходит во внешнее хранилище S3 через `rclone`, хранится 28 дней. Включить его — задача ANO-239; пока она не сделана, копии живут только на том же сервере.
+* `external` — каждый файл шифруется открытым ключом `age` и уходит во внешнее хранилище S3 через `rclone`, там хранится 28 дней; на сервере зашифрованные копии — до 7 дней. Включить его — задача ANO-239; пока она не сделана, копии живут только на том же сервере.
 
 Обновление сервера начинается с копии: не снялась копия — обновления нет ([`deploy/update.sh`](../../deploy/update.sh)).
 
@@ -224,7 +229,7 @@ flowchart LR
 
 Те же, что в README:
 
-* Продление повторяющихся платежей выполняется при чтении прогноза ([`PocketInputAssembler.java`](../../backend/src/main/java/ru/selfin/backend/service/PocketInputAssembler.java), шаг 0; [`EntryDraftPocket.java`](../../backend/src/main/java/ru/selfin/backend/service/EntryDraftPocket.java)). При росте нагрузки его стоит вынести в фоновую задачу.
+* Продление повторяющихся платежей выполняется при чтении прогноза ([`PocketInputAssembler.java`](../../backend/src/main/java/ru/selfin/backend/service/PocketInputAssembler.java), шаг 0; [`EntryDraftPocket.java`](../../backend/src/main/java/ru/selfin/backend/service/EntryDraftPocket.java); [`FundPlannerService.java`](../../backend/src/main/java/ru/selfin/backend/service/FundPlannerService.java)). При росте нагрузки его стоит вынести в фоновую задачу.
 * Измеренных SLO, RPO и RTO нет. Один хост на Docker Compose ([`deploy/docker-compose.yml`](../../deploy/docker-compose.yml)).
 
 ## 10. Где подробнее
