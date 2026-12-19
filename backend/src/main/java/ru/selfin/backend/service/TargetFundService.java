@@ -136,6 +136,8 @@ public class TargetFundService {
      */
     @Transactional
     public TargetFundDto update(UUID id, TargetFundCreateDto dto) {
+        // В очереди на копилку: правка пишет строку целиком и без неё вернула бы остаток, прочитанный до чужого перевода.
+        fundRepository.lockFund(id);
         TargetFund fund = fundRepository.findById(id)
                 .filter(f -> !f.isDeleted())
                 .orElseThrow(() -> new ResourceNotFoundException("TargetFund", id));
@@ -340,6 +342,9 @@ public class TargetFundService {
      */
     @Transactional
     public void delete(UUID id, FundMoneyDisposal disposal) {
+        // В очереди на копилку, первым делом, как правка: перевод, ждущий своей очереди, увидит копилку удалённой, а не
+        // ляжет в неё после списания.
+        fundRepository.lockFund(id);
         // Р2-Б: удалённая копилка-кредит не держит будущих платежей; прошедшие — история.
         creditPayments.unschedule(id);
         // Срез 6: и удалённая цель — взносов: перевод в удалённую цель держал бы «Свободно» и вёл в никуда.
@@ -581,6 +586,8 @@ public class TargetFundService {
     private TargetFundDto doTransfer(UUID fundId, UUID idempotencyKey, BigDecimal amount,
                                      boolean confirm, String scope, LocalDate date,
                                      String description, boolean audit) {
+        // В очереди на копилку: проверка «столько есть» ниже и сумма в settleEnvelope видят движения, записанные до нас.
+        fundRepository.lockFund(fundId);
         TargetFund fund = fundRepository.findById(fundId)
                 .filter(f -> !f.isDeleted())
                 .orElseThrow(() -> new ResourceNotFoundException("TargetFund", fundId));
@@ -743,7 +750,8 @@ public class TargetFundService {
         boolean dateMoved = oldDate != null && !date.equals(oldDate);
         if (delta.signum() == 0 && !dateMoved) return;
 
-        // Деньги уже лежат в копилке движения — она и двигается; копилка события — для нового.
+        // Деньги уже лежат в копилке движения — она и двигается; копилка события — для нового. В очереди, как перевод.
+        fundRepository.lockFund(tx != null ? tx.getFund().getId() : fundId);
         TargetFund fund = tx != null ? tx.getFund() : fundRepository.findById(fundId)
                 .orElseThrow(() -> new ResourceNotFoundException("TargetFund", fundId));
         // Срез 4, п. 6, решение владельца 22.11 (вариант А): дата перевода не переезжает ни с дня, ни на день копилки на
@@ -787,6 +795,9 @@ public class TargetFundService {
      * отвязки ({@code sumEnvelopeMovesByFundId}). Ушло бы в минус — отказ, и транзакция вызывающего откатывает
      * движение вместе с фактом (арифметика ANO-87). У копилки на счёте поле — не её деньги (§3.3): её остаток —
      * остаток счёта, а поле держит то, что ей вернёт отвязка; движения на счёте его не меняют.
+     *
+     * <p>Зовущий стоит в очереди на копилку ({@link TargetFundRepository#lockFund}): иначе сумма не видит чужого
+     * незакоммиченного движения, и поле получает число того, кто запишет последним.
      */
     private void settleEnvelope(TargetFund fund) {
         BigDecimal held = transactionRepository.sumEnvelopeMovesByFundId(fund.getId());
