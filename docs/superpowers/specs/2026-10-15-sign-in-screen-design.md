@@ -1,6 +1,6 @@
 # Экран входа, выход через Keycloak, сеанс (ANO-152)
 
-Шаг 11 спринта 5 (`2026-10-11-sprint-5-plan.md`, раздел 3). Спека и план — одним документом. Факультатив — блок 5, вне git: раздел 1 (CORS) уже написан с ANO-153, здесь — остальное.
+Шаг 11 спринта 5 (`2026-10-11-sprint-5-plan.md`, раздел 3). Спека и план — одним документом.
 
 Решения владельца 15.10:
 
@@ -98,7 +98,7 @@
 5. Сеанс — по ответу владельца (Б, 30 дней): тест — красный, cookie, обработчик входа, реалм — зелёный.
 6. Полный прогон, мутации на итоговом коде.
 7. Стенд до и после: реалм Admin API, образы фронта и бэка из ветки.
-8. PR, блок 5.
+8. PR.
 
 ## Не входит
 
@@ -139,7 +139,7 @@
 * **CSRF и форма** — `javap -c` класса `CsrfConfigurer$SpaCsrfTokenRequestHandler` из `spring-security-config-7.0.3.jar`.
 * **Сеансы** — `application.properties` (длина не задана), реалм стенда через Admin API: `ssoSessionIdleTimeout` 1 800 с, `ssoSessionMaxLifespan` 36 000 с, `rememberMe` false, `accessTokenLifespan` 300 с — столько живёт и ID token. Cookie — заголовки `Set-Cookie` на стенде: после входа `JSESSIONID=…; Path=/; HttpOnly; SameSite=Lax` — без срока; у Keycloak `KEYCLOAK_IDENTITY` — без срока, `KEYCLOAK_SESSION` — `Max-Age=36000`.
 * **Регистрация в коде** — `javap` `OAuth2ClientPropertiesMapper` (публичный, `asClientRegistrations()`) и `OAuth2ClientConfigurations$ClientRegistrationRepositoryConfiguration` (`@ConditionalOnMissingBean`) из `spring-boot-security-oauth2-client-4.0.3.jar`.
-* **Что Telegram присылает** — блок 2 факультатива: в ID token из `profile` — `name`, `preferred_username`, `picture`, `id`, телефона нет; мапперов у провайдера в реалме нет, токен Telegram Keycloak не хранит — остаются имя и ник.
+* **Что Telegram присылает** — в ID token из `profile` — `name`, `preferred_username`, `picture`, `id`, телефона нет; мапперов у провайдера в реалме нет, токен Telegram Keycloak не хранит — остаются имя и ник.
 * **Прокси** — `frontend/nginx.conf`, `frontend/vite.config.ts`: `/login` не проксируется.
 
 ---
@@ -195,7 +195,7 @@
 * Свободно −225 412, на счёте 59 900, капитал 2 668 177 — как до.
 * Вход через Telegram до конца — владельцем: подтверждение приходит в приложение Telegram.
 
-**Строка под кнопками поправлена по стенду.** Было «Selfin получит из Telegram только имя и ник — без телефона», а следующим экраном Telegram пишет: «Сайту будут известны Ваши имя, публичная ссылка и фотография». Ссылку на фото Telegram в ID token и правда присылает (блок 2), Keycloak её не сохраняет. Стало «Из Telegram Selfin сохранит только имя и ник. Телефон не получит.» — не спорит с экраном Telegram и верно по сути.
+**Строка под кнопками поправлена по стенду.** Было «Selfin получит из Telegram только имя и ник — без телефона», а следующим экраном Telegram пишет: «Сайту будут известны Ваши имя, публичная ссылка и фотография». Ссылку на фото Telegram в ID token и правда присылает, Keycloak её не сохраняет. Стало «Из Telegram Selfin сохранит только имя и ник. Телефон не получит.» — не спорит с экраном Telegram и верно по сути.
 
 ## Найдено по ходу
 
