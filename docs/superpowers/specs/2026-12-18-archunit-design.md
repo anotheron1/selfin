@@ -32,6 +32,8 @@ Spring Boot 4.0.3 тянет JUnit 6.0.3. `archunit-junit5` 1.5.1 (послед�
 | `controllerDoesNotUseRepository` | контроллеру — зависимость от `ru.selfin.backend.repository..` | 0 |
 | `doubleValueOnlyInStatistics` | `BigDecimal.doubleValue()` и `floatValue()` везде, кроме веера «Диапазон»; вызов и ссылку на метод | 2 метода аннуитета — временное исключение, 4.3 |
 
+Второй заход (раздел 9) заменил `controllerDoesNotUseRepository` правилом слоёв и добавил правила о сущностях в API, полях `double` и именах тестов.
+
 ## 4. Решения
 
 ### 4.1. Что такое ядро
@@ -134,3 +136,66 @@ Spring Boot 4.0.3 тянет JUnit 6.0.3. `archunit-junit5` 1.5.1 (послед�
 * `System.currentTimeMillis()` и `new Date()` правило не ловит, как не ловил и сторож; в `service` и `controller` их нет.
 * Контроллеру запрещён пакет репозиториев, а не `EntityManager` и `JdbcTemplate`; в контроллерах их нет.
 * Ядро проверяется только на прямые зависимости (4.1).
+
+## 9. Второй заход, 19.12
+
+Повод — вопрос владельца после #302: не слабо ли используем ArchUnit. По коду `main` (`c9a14ab`) прогнаны двадцать правил, которые обычно ставят в Spring-проектах, и посчитаны нарушения. Отбор: сейчас ноль нарушений, и правило ловит конкретную ошибку — из тех, где код компилируется, тесты зелёные, а нарушение видно только на ревью. Слово владельца 19.12: «делай второй заход».
+
+| правило | что запрещает | нарушений на 19.12 | какую ошибку ловит |
+|---|---|---|---|
+| `layers` (вместо `controllerDoesNotUseRepository`) | в контроллер ходит только `config`; в сервис — контроллер и `config`; в репозиторий — сервис и `config`; сущности (`model`) не зависят от контроллеров, сервисов, репозиториев и DTO | 0 | первый заход держал одну стрелку из трёх: сервис, зовущий контроллер, и сущность, зовущая сервис, проходили |
+| `controllerWithoutEntities` | контроллеру — зависимость от классов с `@Entity` | 0 | сущность в JSON: ленивые связи после закрытия сессии, служебные поля в ответе, контракт API меняется с каждой миграцией |
+| `noFloatingPointFieldsInModel`, `…InDto`, `…InController` | поле `double`, `Double`, `float`, `Float` в `model`, `dto` и `controller` | 0 | правило `doubleValue` ловит перевод, а поле `double amount` в DTO — нет: сумма теряет точность уже на входе. `controller` — потому что записи запросов живут и там (`TargetFundController.TransferRequest` с суммой) |
+| `TestNamingRulesTest.springAndDockerTestsAreIT` | тест с `@SpringBootTest` или `@Testcontainers` под именем не `*IT` | 0 | такой тест потащит Docker в `mvnw test`, а PIT, который исключает только `*IT`, поднимет контекст на каждого мутанта |
+
+Правило имён — в отдельном классе: ему нужны классы тестов (`ImportOption.OnlyIncludeTests`), а `ArchitectureRulesTest` смотрит только на код продукта — иначе его правила по пакетам задели бы тесты в тех же пакетах. Слой без классов `layeredArchitecture` считает ошибкой; поля — по правилу на пакет, как «сегодня из `Clock`» (раздел 3).
+
+### 9.1. Что не взято
+
+| кандидат | нарушений | почему не взят |
+|---|---|---|
+| самовызов `@Transactional` (`ProxyRules`) | 14 | все безвредны: перегрузка зовёт перегрузку в той же транзакции. Готовое правило — шум, своё даёт ложные тревоги через приватные помощники. Одна скрытая ловушка — `GoalContributionService.refresh` без транзакции зовёт `schedule` и `unschedule`; сейчас его зовут только из транзакции |
+| `@Transactional` только на public | 1 | Spring 6 оборачивает и package-private методы |
+| внедрение в поле | 1 | намеренный `@Lazy` против цикла `FinancialEventService` ↔ `TargetFundService`: правило било бы по обходу цикла, а не по циклу |
+| циклы между пакетами | 0 | циклы слоёв покрывает `layers` |
+| `GeneralCodingRules`: `System.out`, общие исключения, `java.util.logging` | 0 | защищают от того, чего у нас не бывает |
+| устаревший API | 4 × `new Locale("ru", "RU")` | правка в одну строку, не правило |
+| DTO не зависит от сущностей | 19 | снимки собираются из сущности осознанно (`EventSnapshot.from(FinancialEvent)`) |
+| `EntityManager` и `JdbcTemplate` только в репозиториях | 43 | черновики MCP и регистрация на JDBC — осознанно |
+| `@TenantId` у каждой сущности | 0 | держит `SecondLayerIT` по схеме базы — сильнее |
+| `@WritesData` у меняющих ручек | — | держит `VisitDaysIT` по живым маршрутам |
+| сверка с диаграммой PlantUML | — | схема в README — уровня контейнеров, а не пакетов |
+
+### 9.2. Как мерил
+
+Кандидаты — временным классом-пробой `ArchProbeTest` на `main` `c9a14ab`: число нарушений по каждому правилу; класс удалён, в PR его нет. Итоговые правила — первым прогоном на том же `main`: зелёные без исключений.
+
+### 9.3. Правила продукта — сверка
+
+Как в разделе 6: правка — тесты устройства кода; экранов, расчёта и данных пользователя не касается.
+
+### 9.4. Мутации
+
+Контроль без подмены, затем по одному подсаженному нарушению, после возврата — снова контроль. Прогоняются оба класса правил; каждая мутация роняет ровно своё правило.
+
+| мутация | где | роняет |
+|---|---|---|
+| M6a поле `HelloController` | `VisitService` | `layers` |
+| M6b поле `AccountRepository` | `HelloController` | `layers` |
+| M6c поле `VisitService` | сущность `Category` | `layers` |
+| M6d поле `BalanceCheckpointCreateDto` | сущность `Category` | `layers` |
+| M6e пакет сущностей в тесте переименован в несуществующий | `ArchitectureRulesTest` | `layers` и `noFloatingPointFieldsInModel` — пустой выбор |
+| M7 метод возвращает `Account` | `HelloController` | `controllerWithoutEntities` |
+| M8a новая запись `ProbeDto(double amount)` | `dto` | `noFloatingPointFieldsInDto` |
+| M8b новая запись `ProbeDto(float amount)` | `dto` | `noFloatingPointFieldsInDto` |
+| M8c поле `Double` | сущность `Category` | `noFloatingPointFieldsInModel` |
+| M8d поле `Float` | сущность `Category` | `noFloatingPointFieldsInModel` |
+| M8e запись запроса с `double amount` | `HelloController` | `noFloatingPointFieldsInController` |
+| M9a `@SpringBootTest` на `ProbeContextTest` | тесты | `springAndDockerTestsAreIT` |
+| M9b `@Testcontainers` на `ProbeDockerTest` | тесты | `springAndDockerTestsAreIT` |
+
+### 9.5. Не закрывает
+
+* Обратное направление имён: юнит-тест под именем `*IT` уходит из `mvnw test` и из PIT. Нарушений нет; правило — в одну строку, если понадобится.
+* Записи запросов и ответов вне `model`, `dto` и `controller` правило полей не видит; `List<Double>` и массивы — тоже.
+* Самовызов `@Transactional` — 9.1.
