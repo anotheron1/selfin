@@ -40,15 +40,16 @@ import static org.assertj.core.api.Assertions.fail;
 
 /**
  * Два одновременных движения одной копилки без счёта (найдено 19.12 при сверке {@code 02-system-design.md}, #301).
- * Остаток конверта хранится в {@code target_funds.current_balance} и пишется суммой движений. Без блокировки строки
+ * Остаток конверта хранится в {@code target_funds.current_balance} и пишется суммой движений. Без очереди на копилку
  * каждое движение считало сумму, не видя чужого незакоммиченного, и поле получало то, что записал последний: движения
  * на 300, в копилке 100. Тем же путём два снятия проходили проверку «столько есть» и уводили копилку в минус. Правка
  * копилки пишет строку целиком и возвращала остаток, прочитанный до чужого перевода; удаление «потрачено» списывало
  * накопленное до перевода, и перевод оставался в удалённой копилке.
  *
  * <p>Как воспроизводится детерминированно: тест держит строку копилки внешним {@code FOR NO KEY UPDATE} — так её
- * держит {@code UPDATE}. Внешний ключ движения ({@code KEY SHARE}) проходит, а запись поля и блокировка строки встают.
- * Оба движения доходят до строки, после этого тест её отпускает. Перед гонкой в копилку кладётся перевод по очереди:
+ * держит {@code UPDATE}. Внешний ключ движения ({@code KEY SHARE}) проходит, а запись поля встаёт. Без очереди оба
+ * действия доходят до записи поля, прочитав копилку порознь; с очередью первое встаёт на записи, второе — в очереди
+ * ({@code TargetFundRepository.lockFund}). После этого тест строку отпускает. Перед гонкой в копилку кладётся перевод:
  * первый перевод человека заводит системную категорию «Накопление», и два первых перевода встали бы друг за другом на
  * ней, а не на строке копилки.
  */
@@ -184,7 +185,7 @@ class ConcurrentFundMovesIT {
         }, threads);
     }
 
-    /** Все запросы ждут строку копилки — на записи поля или на её блокировке. */
+    /** Все запросы ждут — на записи поля копилки или в очереди на неё. */
     private void awaitWaitingOnFund(List<CompletableFuture<Throwable>> requests) throws InterruptedException {
         for (int attempt = 0; attempt < 400; attempt++) {
             for (CompletableFuture<Throwable> r : requests) {
@@ -192,7 +193,7 @@ class ConcurrentFundMovesIT {
             }
             Long waiting = jdbc.queryForObject("""
                     SELECT count(*) FROM pg_stat_activity
-                    WHERE wait_event_type = 'Lock' AND query ILIKE '%target_funds%'
+                    WHERE wait_event_type = 'Lock' AND (query ILIKE '%target_funds%' OR wait_event = 'advisory')
                     """, Long.class);
             if (waiting >= requests.size()) return;
             Thread.sleep(50);

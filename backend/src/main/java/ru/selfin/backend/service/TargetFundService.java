@@ -136,8 +136,9 @@ public class TargetFundService {
      */
     @Transactional
     public TargetFundDto update(UUID id, TargetFundCreateDto dto) {
-        // Под замком: правка пишет строку целиком и без него вернула бы остаток, прочитанный до чужого перевода.
-        TargetFund fund = fundRepository.findForUpdate(id)
+        // В очереди на копилку: правка пишет строку целиком и без неё вернула бы остаток, прочитанный до чужого перевода.
+        fundRepository.lockFund(id);
+        TargetFund fund = fundRepository.findById(id)
                 .filter(f -> !f.isDeleted())
                 .orElseThrow(() -> new ResourceNotFoundException("TargetFund", id));
         CreditTerms before = CreditTerms.of(fund);
@@ -341,14 +342,16 @@ public class TargetFundService {
      */
     @Transactional
     public void delete(UUID id, FundMoneyDisposal disposal) {
+        // В очереди на копилку, первым делом, как правка: перевод, ждущий своей очереди, увидит копилку удалённой, а не
+        // ляжет в неё после списания.
+        fundRepository.lockFund(id);
         // Р2-Б: удалённая копилка-кредит не держит будущих платежей; прошедшие — история.
         creditPayments.unschedule(id);
         // Срез 6: и удалённая цель — взносов: перевод в удалённую цель держал бы «Свободно» и вёл в никуда.
         // Оба снятия — до чтения цели: они очищают контекст, и прочитанная раньше цель, отсоединённая, при сохранении
         // затёрла бы то, что ниже пишет возврат денег (ревью #270). НЗ ниже — отказ, и снятия откатятся.
         contributions.unschedule(id);
-        // Под замком: перевод, ждущий своей очереди, увидит копилку удалённой, а не ляжет в неё после списания.
-        TargetFund fund = fundRepository.findForUpdate(id)
+        TargetFund fund = fundRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("TargetFund", id));
         // Срез 4, п. 7: НЗ не удаляется — «Свободно» держится по нему; убрать запас — «сколько держать» 0.
         if (fund.isReserve()) {
@@ -583,8 +586,9 @@ public class TargetFundService {
     private TargetFundDto doTransfer(UUID fundId, UUID idempotencyKey, BigDecimal amount,
                                      boolean confirm, String scope, LocalDate date,
                                      String description, boolean audit) {
-        // Под замком: проверка «столько есть» ниже и сумма в settleEnvelope видят движения, записанные до нас.
-        TargetFund fund = fundRepository.findForUpdate(fundId)
+        // В очереди на копилку: проверка «столько есть» ниже и сумма в settleEnvelope видят движения, записанные до нас.
+        fundRepository.lockFund(fundId);
+        TargetFund fund = fundRepository.findById(fundId)
                 .filter(f -> !f.isDeleted())
                 .orElseThrow(() -> new ResourceNotFoundException("TargetFund", fundId));
 
@@ -746,10 +750,10 @@ public class TargetFundService {
         boolean dateMoved = oldDate != null && !date.equals(oldDate);
         if (delta.signum() == 0 && !dateMoved) return;
 
-        // Деньги уже лежат в копилке движения — она и двигается; копилка события — для нового. Под замком, как перевод.
-        UUID movedFundId = tx != null ? tx.getFund().getId() : fundId;
-        TargetFund fund = fundRepository.findForUpdate(movedFundId)
-                .orElseThrow(() -> new ResourceNotFoundException("TargetFund", movedFundId));
+        // Деньги уже лежат в копилке движения — она и двигается; копилка события — для нового. В очереди, как перевод.
+        fundRepository.lockFund(tx != null ? tx.getFund().getId() : fundId);
+        TargetFund fund = tx != null ? tx.getFund() : fundRepository.findById(fundId)
+                .orElseThrow(() -> new ResourceNotFoundException("TargetFund", fundId));
         // Срез 4, п. 6, решение владельца 22.11 (вариант А): дата перевода не переезжает ни с дня, ни на день копилки на
         // счёте. Привязка помнит день, обновление счёта — минуту: перенос переписывал бы чужие остатки (ревью Codex
         // и Gemini на #240). Удалить и записать заново — можно.
@@ -792,7 +796,7 @@ public class TargetFundService {
      * движение вместе с фактом (арифметика ANO-87). У копилки на счёте поле — не её деньги (§3.3): её остаток —
      * остаток счёта, а поле держит то, что ей вернёт отвязка; движения на счёте его не меняют.
      *
-     * <p>Зовущий держит строку копилки ({@link TargetFundRepository#findForUpdate}): иначе сумма не видит чужого
+     * <p>Зовущий стоит в очереди на копилку ({@link TargetFundRepository#lockFund}): иначе сумма не видит чужого
      * незакоммиченного движения, и поле получает число того, кто запишет последним.
      */
     private void settleEnvelope(TargetFund fund) {
