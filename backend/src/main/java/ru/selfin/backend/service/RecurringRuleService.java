@@ -1,7 +1,6 @@
 package ru.selfin.backend.service;
 
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -31,7 +30,6 @@ import java.util.Set;
 
 @Service
 @RequiredArgsConstructor
-@Slf4j
 public class RecurringRuleService {
 
     private final RecurringRuleRepository ruleRepo;
@@ -172,18 +170,50 @@ public class RecurringRuleService {
         };
     }
 
+    /**
+     * Дописывает бессрочные серии до {@code requiredThrough}. Сбой — наружу, целиком: после ошибки базы Postgres отменяет
+     * транзакцию, и продолжать по другим сериям нечего. Вызывающий считает недописанное через {@link #unsavedOccurrences}
+     * (спека 2026-12-18-recurring-extend-fallback-design.md).
+     */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void extendIndefiniteRules(LocalDate requiredThrough) {
         for (java.util.UUID ruleId : ruleRepo.findIndefiniteActiveIds()) {
-            // Per spec section 2 "Lazy-расширение бессрочных" — error handling:
-            // "Если расширение упало — не заваливаем весь запрос планировщика,
-            // логируем и читаем то, что есть." So wrap each rule independently.
-            try {
-                extendRule(ruleId, requiredThrough);
-            } catch (Exception e) {
-                log.warn("Failed to extend indefinite rule {}: {}", ruleId, e.getMessage());
+            extendRule(ruleId, requiredThrough);
+        }
+    }
+
+    /**
+     * Строки, которые продление дописало бы, — в памяти, без записи и без блокировки правила: зовётся в транзакции
+     * чтения, когда продление упало. Без даты, которую уже держит живая строка серии: продление упёрлось бы в
+     * {@code uq_events_rule_date_active}, а память посчитала бы платёж дважды. Id — {@link #unsavedId}: по нему строку
+     * узнают там, где серию или цель ищут по id записи (погашение долга, ссылки примерки).
+     *
+     * <p>ponytail: занятые даты и события прогноза читаются разными запросами (READ COMMITTED). Закоммить параллельное
+     * чтение того же человека продление между ними — дальний конец этого ответа посчитается дважды; следующее чтение
+     * верно. Закрывать — общим снимком (REPEATABLE READ у чтения прогноза), если гонку увидят.
+     */
+    @Transactional(readOnly = true)
+    public List<FinancialEvent> unsavedOccurrences(LocalDate through) {
+        List<FinancialEvent> rows = new ArrayList<>();
+        for (java.util.UUID ruleId : ruleRepo.findIndefiniteActiveIds()) {
+            RecurringRule rule = ruleRepo.findById(ruleId)
+                    .orElseThrow(() -> new IllegalStateException("rule disappeared: " + ruleId));
+            Set<LocalDate> taken = eventRepo.findLiveDatesByRule(ruleId);
+            for (FinancialEvent e : missing(rule, through)) {
+                if (taken.contains(e.getDate())) continue;
+                e.setId(unsavedId(ruleId, e.getDate()));
+                rows.add(e);
             }
         }
+        return rows;
+    }
+
+    /**
+     * Id строки серии, которой нет в базе: из серии и даты, как у строк черновика MCP ({@code EntryDraftPocket}). Версия 3
+     * против случайной версии 4 у записей — с записанной строкой не совпадёт.
+     */
+    static java.util.UUID unsavedId(java.util.UUID ruleId, LocalDate date) {
+        return java.util.UUID.nameUUIDFromBytes((ruleId + "/" + date).getBytes(java.nio.charset.StandardCharsets.UTF_8));
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
@@ -195,14 +225,20 @@ public class RecurringRuleService {
     private List<FinancialEvent> extendRule(java.util.UUID ruleId, LocalDate through) {
         RecurringRule rule = ruleRepo.findForUpdate(ruleId)
                 .orElseThrow(() -> new IllegalStateException("rule disappeared: " + ruleId));
-        LocalDate maxExisting = eventRepo.findMaxActiveDateByRule(ruleId).orElse(null);
+        var extra = missing(rule, through);
+        return extra.isEmpty() ? List.of() : eventRepo.saveAll(extra);
+    }
+
+    /** Чего у серии нет до {@code through}: даты после последней расставленной, ещё не записанные. */
+    private List<FinancialEvent> missing(RecurringRule rule, LocalDate through) {
+        LocalDate maxExisting = eventRepo.findMaxActiveDateByRule(rule.getId()).orElse(null);
         LocalDate from = maxExisting != null ? maxExisting.plusDays(1) : rule.getStartDate();
         if (from.isAfter(through)) return List.of();
         var extra = generator.generate(rule, from, through);
         // Ревью Gemini #270: бессрочная серия перевода продлевается в ту же цель, как и при правке.
         java.util.UUID fundId = fundOf(rule);
         extra.forEach(e -> e.setTargetFundId(fundId));
-        return extra.isEmpty() ? List.of() : eventRepo.saveAll(extra);
+        return extra;
     }
 
     /** Цель серии перевода: её помнят строки серии, не правило; у других серий — нет. */
