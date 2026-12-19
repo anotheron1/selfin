@@ -19,6 +19,8 @@ import java.util.regex.Pattern;
 
 import static com.tngtech.archunit.base.DescribedPredicate.describe;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noFields;
+import static com.tngtech.archunit.library.Architectures.layeredArchitecture;
 
 /**
  * Правила устройства бэка, проверяемые по байткоду (ArchUnit): что от чего зависит и что откуда зовётся.
@@ -30,6 +32,8 @@ import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
  * <p>Правило, которому не досталось ни одного класса, ArchUnit считает упавшим: переименованный пакет не превратит
  * его в молчащее. Поэтому у каждого пакета под запретом — своё правило, а не одно на объединение.
  *
+ * <p>Имена тестов по фазе сборки проверяет {@link TestNamingRulesTest}: ему нужны классы тестов, а этому классу — нет.
+ *
  * <p>Спека: {@code docs/superpowers/specs/2026-12-18-archunit-design.md}.
  */
 @AnalyzeClasses(packages = "ru.selfin.backend", importOptions = ImportOption.DoNotIncludeTests.class)
@@ -37,6 +41,10 @@ class ArchitectureRulesTest {
 
     private static final String SERVICE = "ru.selfin.backend.service..";
     private static final String CONTROLLER = "ru.selfin.backend.controller..";
+    private static final String REPOSITORY = "ru.selfin.backend.repository..";
+    private static final String MODEL = "ru.selfin.backend.model..";
+    private static final String DTO = "ru.selfin.backend.dto..";
+    private static final String CONFIG = "ru.selfin.backend.config..";
 
     @ArchTest
     static final ArchRule todayOnlyFromClockInService = todayOnlyFromClock(SERVICE);
@@ -111,20 +119,45 @@ class ArchitectureRulesTest {
             .that().belongToAnyOf(PocketEngine.class, SandboxLayout.class, AnchorWindow.class,
                     FutureForecastCalculator.class)
             .should().dependOnClassesThat().resideInAnyPackage("org.springframework..", "org.hibernate..",
-                    "jakarta.persistence..", "ru.selfin.backend.repository..")
+                    "jakarta.persistence..", REPOSITORY)
             .orShould().dependOnClassesThat().areAnnotatedWith(Entity.class)
             .orShould().dependOnClassesThat().areMetaAnnotatedWith(Component.class)
             .because("ядро считает на плоских снимках — его зовут прогноз, «Примерка» и MCP");
 
     /**
-     * Контроллер ходит в базу только через сервис: там владелец, транзакция и правила записи. Нарушений на
-     * 18.12 нет — правило держит то, что есть.
+     * Слои: запрос идёт сверху вниз — контроллер → сервис → репозиторий, а сущность ({@code model}) не знает ни
+     * о ком из них. В базу — только через сервис: там владелец записи, транзакция и правила записи. {@code config}
+     * собирает приложение и вправе видеть любой слой; DTO и исключения — общие, их доступ не ограничен.
+     *
+     * <p>Заменило правило «контроллер не трогает репозиторий» из первого захода: из трёх стрелок держалась одна,
+     * а сервис, зовущий контроллер, или сущность, зовущая сервис, проходили. Нарушений на 19.12 нет — правило
+     * держит то, что есть. Слой, которому не досталось ни одного класса, ArchUnit считает ошибкой.
      */
     @ArchTest
-    static final ArchRule controllerDoesNotUseRepository = noClasses()
+    static final ArchRule layers = layeredArchitecture()
+            .consideringOnlyDependenciesInLayers()
+            .layer("Config").definedBy(CONFIG)
+            .layer("Controller").definedBy(CONTROLLER)
+            .layer("Service").definedBy(SERVICE)
+            .layer("Repository").definedBy(REPOSITORY)
+            .layer("Dto").definedBy(DTO)
+            .layer("Model").definedBy(MODEL)
+            .whereLayer("Controller").mayOnlyBeAccessedByLayers("Config")
+            .whereLayer("Service").mayOnlyBeAccessedByLayers("Controller", "Config")
+            .whereLayer("Repository").mayOnlyBeAccessedByLayers("Service", "Config")
+            .whereLayer("Model").mayNotAccessAnyLayer()
+            .because("запрос идёт сверху вниз: контроллер → сервис → репозиторий; в базу — через сервис");
+
+    /**
+     * API отдаёт DTO, а не сущность. JSON сущности тянет ленивые связи — исключение или лишние запросы уже после
+     * закрытия сессии, — служебные поля (владелец записи, мягкое удаление) и меняет контракт API с каждой
+     * миграцией. Нарушений на 19.12 нет.
+     */
+    @ArchTest
+    static final ArchRule controllerWithoutEntities = noClasses()
             .that().resideInAPackage(CONTROLLER)
-            .should().dependOnClassesThat().resideInAPackage("ru.selfin.backend.repository..")
-            .because("контроллер ходит в базу через сервис");
+            .should().dependOnClassesThat().areAnnotatedWith(Entity.class)
+            .because("API отдаёт и принимает DTO: сущность в JSON тянет ленивые связи и служебные поля");
 
     /** Веер «Диапазон» на прогнозе: полуразмах по истории и рост как √k — статистика, не деньги. */
     private static final String STATISTICS = "ru.selfin.backend.service.BaselineTimelineBuilder$Fan";
@@ -147,6 +180,29 @@ class ArchitectureRulesTest {
             .should().accessTargetWhere(describe("BigDecimal.doubleValue() или floatValue()",
                     ArchitectureRulesTest::moneyToFloatingPoint))
             .because("деньги считаются в BigDecimal; double — только в статистике");
+
+    @ArchTest
+    static final ArchRule noFloatingPointFieldsInModel = noFloatingPointFields(MODEL);
+
+    @ArchTest
+    static final ArchRule noFloatingPointFieldsInDto = noFloatingPointFields(DTO);
+
+    @ArchTest
+    static final ArchRule noFloatingPointFieldsInController = noFloatingPointFields(CONTROLLER);
+
+    /**
+     * Поле {@code double} в сущности или DTO правило {@code doubleValueOnlyInStatistics} не ловит: перевода из
+     * {@code BigDecimal} нет, а сумма, пришедшая в JSON как {@code double}, теряет точность уже на входе. Деньги и
+     * доли в {@code model}, {@code dto} и {@code controller} — {@code BigDecimal}: записи запросов живут и в
+     * контроллерах ({@code TargetFundController.TransferRequest}). Нарушений на 19.12 нет.
+     */
+    private static ArchRule noFloatingPointFields(String layer) {
+        return noFields()
+                .that().areDeclaredInClassesThat().resideInAPackage(layer)
+                .should().haveRawType(double.class).orShould().haveRawType(Double.class)
+                .orShould().haveRawType(float.class).orShould().haveRawType(Float.class)
+                .because("деньги и доли хранятся и ходят по API в BigDecimal");
+    }
 
     private static boolean moneyToFloatingPoint(JavaAccess<?> access) {
         return access.getTargetOwner().isEquivalentTo(BigDecimal.class)
