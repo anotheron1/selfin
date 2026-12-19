@@ -35,6 +35,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Stream;
 
 /**
  * Сборка входа движка кармашка: lazy-extend recurring, резолюция горизонта, выборки,
@@ -101,17 +102,28 @@ public class PocketInputAssembler {
         // 0. Материализация recurring-правил ДО резолюции горизонта (ANO-14 §6):
         //    нематериализованный доход не должен ронять NEXT/SECOND_INCOME в фолбэк,
         //    а расходы за пределами сгенерированных строк — теряться из траектории.
-        //    Сбой продления не роняет чтение (REQUIRES_NEW, зеркально FundPlannerService).
+        //    Сбой продления не роняет чтение и не прячет платежи: недописанное считается в памяти (REQUIRES_NEW,
+        //    зеркально FundPlannerService; спека 2026-12-18-recurring-extend-fallback-design.md).
+        LocalDate through = PocketScope.maxEnd(asOfDate);
+        List<FinancialEvent> unsaved = List.of();
         try {
-            recurringRuleService.extendIndefiniteRules(PocketScope.maxEnd(asOfDate));
+            recurringRuleService.extendIndefiniteRules(through);
         } catch (Exception e) {
-            log.warn("Lazy-extend of indefinite rules failed; pocket continues on existing events: {}",
-                    e.getMessage());
+            log.error("Lazy-extend of indefinite rules failed; pocket counts unsaved occurrences", e);
+            unsaved = recurringRuleService.unsavedOccurrences(through);
         }
-        return buildFromOccurrences(scope, asOfDate);
+        return buildFromOccurrences(scope, asOfDate, unsaved);
     }
 
     Assembled buildFromOccurrences(PocketScope scope, LocalDate asOfDate) {
+        return buildFromOccurrences(scope, asOfDate, List.of());
+    }
+
+    /**
+     * @param unsaved строки бессрочных серий, которые продление не записало (его сбой): идут туда же, куда шли бы
+     *                записанные, — в путь денег, даты доходов и планы месяцев прогноза. Без {@code id}, как синтетика.
+     */
+    private Assembled buildFromOccurrences(PocketScope scope, LocalDate asOfDate, List<FinancialEvent> unsaved) {
         // Один раз на запрос: считать ли доходом только размеченные категории (ANO-35).
         boolean onlyPrimary = categoryRepository.existsByPrimaryIncomeTrueAndDeletedFalse();
 
@@ -120,7 +132,7 @@ public class PocketInputAssembler {
         LocalDate horizonEnd;
         switch (scope.type()) {
             case NEXT_INCOME -> {
-                List<LocalDate> dates = incomeDates(asOfDate, onlyPrimary);
+                List<LocalDate> dates = incomeDates(asOfDate, onlyPrimary, unsaved);
                 if (!dates.isEmpty()) {
                     horizonEnd = dates.get(0);
                 } else {
@@ -129,7 +141,7 @@ public class PocketInputAssembler {
                 }
             }
             case SECOND_INCOME -> {
-                List<LocalDate> dates = incomeDates(asOfDate, onlyPrimary);
+                List<LocalDate> dates = incomeDates(asOfDate, onlyPrimary, unsaved);
                 if (dates.size() >= 2) {
                     horizonEnd = dates.get(1);
                 } else if (dates.size() == 1) {
@@ -171,9 +183,10 @@ public class PocketInputAssembler {
                 .flatMap(a -> accountBalanceService.anchorAt(a, asOfDate));
         LocalDate from = checkpoint.map(BalanceCheckpoint::getDate).orElse(EPOCH);
         FundLinks links = accountBalanceService.fundLinks();
-        List<FinancialEvent> found = eventRepository
-                .findAllByDeletedFalseAndDateBetween(from, PocketEngine.trajectoryEnd(asOfDate, horizonEnd));
-        List<EventSnapshot> events = new ArrayList<>(found.stream().map(e -> EventSnapshot.from(e, links.leavesCard(e))).toList());
+        LocalDate trajectoryEnd = PocketEngine.trajectoryEnd(asOfDate, horizonEnd);
+        List<FinancialEvent> found = eventRepository.findAllByDeletedFalseAndDateBetween(from, trajectoryEnd);
+        List<EventSnapshot> events = new ArrayList<>(Stream.concat(found.stream(), within(unsaved, from, trajectoryEnd))
+                .map(e -> EventSnapshot.from(e, links.leavesCard(e))).toList());
 
         // Операциональные refs baseline (§9 sandbox): датированные FIXED-неконвертированные
         // события-хотелки, реально сидящие в траектории. Фильтр обязан зеркалить движковый
@@ -201,16 +214,20 @@ public class PocketInputAssembler {
         // День взноса = первый доход месяца, с тем же фильтром «основного дохода» (ANO-35):
         // откладывают с зарплаты, а не со случайного возврата долга. Список считается
         // ВСЕГДА и уезжает в Assembled — примерка обязана раскладывать взносы теми же днями.
-        List<LocalDate> allIncomes = eventRepository.findPlannedIncomeDates(
-                asOfDate, PocketEngine.trajectoryEnd(asOfDate, horizonEnd),
-                onlyPrimary, Pageable.unpaged());
+        List<LocalDate> allIncomes = plannedIncomeDates(asOfDate, trajectoryEnd, onlyPrimary, Pageable.unpaged(), unsaved);
         // Срез 6, п. 3 (ловушка ANO-207): у цели стоят плановые переводы вперёд — взносы уже в плане, ядро держит
         // их строками; своих поверх — «Свободно» уменьшилось бы дважды. Старые решённые без переводов — как раньше.
-        Set<UUID> plannedByTransfers = eventRepository.findFundIdsWithPlannedTransfersFrom(asOfDate);
+        Set<UUID> plannedByTransfers = new java.util.HashSet<>(eventRepository.findFundIdsWithPlannedTransfersFrom(asOfDate));
+        // Строки в памяти (сбой продления) — условием того же запроса: план-перевод не раньше сегодня. Иначе цель, чьи
+        // переводы остались только в памяти, получила бы свои взносы поверх них (ревью Codex на #303).
+        unsaved.stream()
+                .filter(e -> e.getType() == ru.selfin.backend.model.enums.EventType.FUND_TRANSFER && !e.getDate().isBefore(asOfDate))
+                .forEach(e -> plannedByTransfers.add(e.getTargetFundId()));
         // Ревью #270: взносы такой цели — её строки и в примерке, как платежи кредита в 2б: исключить цель — убрать
         // их, примерить — только с парным исключением. Иначе цель выпадала из основы: исключить — 400, примерить —
         // синтетика поверх переводов.
-        Map<UUID, UUID> fundByTransfer = found.stream()
+        // Строки в памяти (сбой продления) — тоже: их устойчивый id сидит в events, как у записанных.
+        Map<UUID, UUID> fundByTransfer = Stream.concat(found.stream(), unsaved.stream())
                 .filter(e -> e.getType() == ru.selfin.backend.model.enums.EventType.FUND_TRANSFER && e.getTargetFundId() != null)
                 .collect(java.util.stream.Collectors.toMap(FinancialEvent::getId, FinancialEvent::getTargetFundId));
         for (TargetFund f : reservable) {
@@ -287,8 +304,9 @@ public class PocketInputAssembler {
         // 4. Прогноз незапланированных: текущий месяц, как в старом adjustedPocket (спека §3.5)
         LocalDate monthStart = asOfDate.withDayOfMonth(1);
         LocalDate monthEnd = asOfDate.withDayOfMonth(asOfDate.lengthOfMonth());
-        List<FinancialEvent> monthEvents = eventRepository
-                .findAllByDeletedFalseAndDateBetween(monthStart, monthEnd);
+        List<FinancialEvent> monthEvents = Stream.concat(
+                eventRepository.findAllByDeletedFalseAndDateBetween(monthStart, monthEnd).stream(),
+                within(unsaved, monthStart, monthEnd)).toList();
         // ANO-80: прогнозу передаётся ИМЕННО ТОТ список просрочки, который удержан резервом.
         // Иначе норма вычитала бы планы, не стоящие в пути денег, и второе число выходило бы
         // оптимистичнее правды (найдено ревью PR #43).
@@ -309,7 +327,7 @@ public class PocketInputAssembler {
             forecastByCategory.put(java.time.YearMonth.from(asOfDate), currentByCategory);
         }
         Map<java.time.YearMonth, BigDecimal> futureForecast =
-                buildFutureForecast(asOfDate, horizonEnd, forecastByCategory);
+                buildFutureForecast(asOfDate, horizonEnd, forecastByCategory, unsaved);
 
         // 5. Буфер — НЗ (срез 4, п. 7). На основной карте «Свободно» держит его «сколько держать»; на своём счёте НЗ —
         //    остаток счёта, с карт не вычитается ничего (замечание 1.4). Примерка берёт тот же вход.
@@ -394,7 +412,7 @@ public class PocketInputAssembler {
      */
     private Map<java.time.YearMonth, BigDecimal> buildFutureForecast(
             LocalDate asOfDate, LocalDate horizonEnd,
-            Map<java.time.YearMonth, Map<String, BigDecimal>> byCategory) {
+            Map<java.time.YearMonth, Map<String, BigDecimal>> byCategory, List<FinancialEvent> unsaved) {
 
         java.time.YearMonth firstFuture = java.time.YearMonth.from(asOfDate).plusMonths(1);
         java.time.YearMonth lastFuture = java.time.YearMonth.from(horizonEnd);
@@ -419,8 +437,8 @@ public class PocketInputAssembler {
         // Планы будущих месяцев по категориям — один запрос на весь горизонт
         Map<java.time.YearMonth, Map<java.util.UUID, BigDecimal>> plannedByMonth =
                 new java.util.LinkedHashMap<>();
-        eventRepository.findPlannedEventsByDateRange(firstFuture.atDay(1), lastFuture.atEndOfMonth())
-                .stream()
+        Stream.concat(eventRepository.findPlannedEventsByDateRange(firstFuture.atDay(1), lastFuture.atEndOfMonth()).stream(),
+                        within(unsaved, firstFuture.atDay(1), lastFuture.atEndOfMonth()))
                 .filter(e -> !e.isDeleted())
                 .filter(e -> e.getEventKind() == EventKind.PLAN)
                 .filter(e -> e.getType() == ru.selfin.backend.model.enums.EventType.EXPENSE)
@@ -448,14 +466,34 @@ public class PocketInputAssembler {
      * роняла бы кармашек в 30-дневный фолбэк с неправдивой подписью «нет плановых
      * доходов» — при том что доходы есть.
      */
-    private List<LocalDate> incomeDates(LocalDate asOfDate, boolean onlyPrimary) {
+    private List<LocalDate> incomeDates(LocalDate asOfDate, boolean onlyPrimary, List<FinancialEvent> unsaved) {
         LocalDate until = asOfDate.plusDays(NEXT_INCOME_SEARCH_DAYS);
         if (onlyPrimary) {
-            List<LocalDate> primary = eventRepository.findPlannedIncomeDates(
-                    asOfDate, until, true, PageRequest.of(0, 2));
+            List<LocalDate> primary = plannedIncomeDates(asOfDate, until, true, PageRequest.of(0, 2), unsaved);
             if (!primary.isEmpty()) return primary;
         }
-        return eventRepository.findPlannedIncomeDates(asOfDate, until, false, PageRequest.of(0, 2));
+        return plannedIncomeDates(asOfDate, until, false, PageRequest.of(0, 2), unsaved);
+    }
+
+    /**
+     * Даты плановых доходов в {@code (after, until]} по возрастанию — из базы и из строк серий в памяти. Строка в памяти —
+     * план серии без хотелки, остальное условие запроса {@code findPlannedIncomeDates} проверяется здесь. Страница
+     * ограничивает только базу: её первые даты — самые ранние, и первые даты объединения от лишних не меняются.
+     */
+    private List<LocalDate> plannedIncomeDates(LocalDate after, LocalDate until, boolean onlyPrimary, Pageable page,
+                                               List<FinancialEvent> unsaved) {
+        java.util.TreeSet<LocalDate> dates = new java.util.TreeSet<>(
+                eventRepository.findPlannedIncomeDates(after, until, onlyPrimary, page));
+        within(unsaved, after.plusDays(1), until)
+                .filter(e -> e.getType() == ru.selfin.backend.model.enums.EventType.INCOME)
+                .filter(e -> !onlyPrimary || (e.getCategory().isPrimaryIncome() && !e.getCategory().isDeleted()))
+                .forEach(e -> dates.add(e.getDate()));
+        return List.copyOf(dates);
+    }
+
+    /** Строки в памяти с датой в {@code [start, end]}. */
+    private static Stream<FinancialEvent> within(List<FinancialEvent> unsaved, LocalDate start, LocalDate end) {
+        return unsaved.stream().filter(e -> !e.getDate().isBefore(start) && !e.getDate().isAfter(end));
     }
 
     /**

@@ -128,4 +128,4 @@
 4. `computeCreditDelta` — `BigDecimal`, долг закрывается телом последнего месяца, платежи равные (3.4).
 5. Ревью субагентом без контекста и Codex на #304; замечания — в разделах 1, 3.1, 3.4, 3.5 и в «Не закрывает» PR.
 6. Мутации на итоговом коде, CONTROL первым; сводка PIT своего PR — без новых выживших в своих строках.
-7. ArchUnit (сессия `archunit`, ветка `claude/archunit-ba9a2b`, не влита на 18.12): правило `doubleValueOnlyInStatistics` держит временное исключение `ANNUITY_IN_DOUBLE` на `monthlyPmt` и `computeCreditDelta`. После этого PR `doubleValue()` в денежном пути нет; исключение снимает тот PR, что вливается вторым.
+7. ArchUnit (#302) влит в `main` раньше этого PR, с временным исключением `ANNUITY_IN_DOUBLE` на `monthlyPmt` и `computeCreditDelta` в правиле `doubleValueOnlyInStatistics`. Исключение снято здесь: правило зелёное без него — значит, `doubleValue()` в денежном пути не осталось.

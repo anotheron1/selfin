@@ -41,6 +41,7 @@ class PocketInputAssemblerTest {
     private CategoryRepository categoryRepository;
     private AccountBalanceService accountBalanceService;
     private PredictionService predictionService;
+    private RecurringRuleService recurringRuleService;
     private PocketInputAssembler assembler;
 
     @BeforeEach
@@ -51,7 +52,7 @@ class PocketInputAssemblerTest {
         accountBalanceService = mock(AccountBalanceService.class);
         when(accountBalanceService.fundLinks()).thenReturn(new FundLinks(List.of(), null));
         predictionService = mock(PredictionService.class);
-        RecurringRuleService recurringRuleService = mock(RecurringRuleService.class);
+        recurringRuleService = mock(RecurringRuleService.class);
 
         // По умолчанию — «дефолтного счёта нет» (Mockito отдаёт Optional.empty() на
         // незастабленный Optional-метод): тот же эффект, что раньше давал пустой
@@ -471,4 +472,148 @@ class PocketInputAssemblerTest {
         assertThat(assembler.build(MONTHS_6, TODAY).input().bufferAmount()).isEqualByComparingTo("0");
     }
 
+    // ── Сбой продления: недописанные строки серий считаются в памяти (спека 2026-12-18) ──
+
+    private static ru.selfin.backend.model.FinancialEvent unsaved(LocalDate date, ru.selfin.backend.model.enums.EventType type,
+                                                                  long amount, ru.selfin.backend.model.Category category) {
+        return ru.selfin.backend.model.FinancialEvent.builder().date(date).type(type)
+                .eventKind(ru.selfin.backend.model.EventKind.PLAN).status(EventStatus.PLANNED)
+                .priority(ru.selfin.backend.model.enums.Priority.HIGH).plannedAmount(BigDecimal.valueOf(amount))
+                .category(category).build();
+    }
+
+    private void extendFails(ru.selfin.backend.model.FinancialEvent... rows) {
+        org.mockito.Mockito.doThrow(new IllegalStateException("сбой продления"))
+                .when(recurringRuleService).extendIndefiniteRules(any());
+        when(recurringRuleService.unsavedOccurrences(any())).thenReturn(List.of(rows));
+    }
+
+    @Test
+    @DisplayName("Продление удалось — в памяти ничего не считается")
+    void extendOk_nothingCountedInMemory() {
+        assembler.build(MONTHS_6, TODAY);
+
+        org.mockito.Mockito.verify(recurringRuleService, org.mockito.Mockito.never()).unsavedOccurrences(any());
+    }
+
+    @Test
+    @DisplayName("Сбой продления: недописанный платёж серии — в пути денег, за концом остатка — нет")
+    void extendFailure_unsavedRowInTrajectory() {
+        extendFails(unsaved(LocalDate.of(2026, 5, 15), ru.selfin.backend.model.enums.EventType.EXPENSE, 1_000, null),
+                unsaved(LocalDate.of(2026, 12, 15), ru.selfin.backend.model.enums.EventType.EXPENSE, 2_000, null));
+
+        List<EventSnapshot> events = assembler.build(MONTHS_6, TODAY).input().events();
+
+        assertThat(events).extracting(EventSnapshot::date).containsExactly(LocalDate.of(2026, 5, 15));
+        assertThat(events.get(0).plannedAmount()).isEqualByComparingTo("1000");
+        assertThat(events.get(0).id()).as("строки в базе нет — и id нет, как у синтетики").isNull();
+    }
+
+    @Test
+    @DisplayName("Сбой продления: перевод серии в памяти — строка цели в примерке, как записанный (ревью субагентом)")
+    void extendFailure_unsavedTransferInGoalRefs() {
+        TargetFund goal = fund("Отпуск", 64_000, 0, LocalDate.of(2026, 8, 10), FundPurchaseType.SAVINGS);
+        fixedFunds(goal);
+        when(eventRepository.findFundIdsWithPlannedTransfersFrom(TODAY)).thenReturn(java.util.Set.of(goal.getId()));
+        ru.selfin.backend.model.FinancialEvent saved = transfer(goal, TODAY.plusDays(5), EventStatus.PLANNED);
+        when(eventRepository.findAllByDeletedFalseAndDateBetween(any(), any())).thenReturn(List.of(saved));
+        ru.selfin.backend.model.FinancialEvent inMemory = transfer(goal, LocalDate.of(2026, 7, 5), EventStatus.PLANNED);
+        extendFails(inMemory);
+
+        PocketInputAssembler.Assembled a = assembler.build(MONTHS_6, TODAY);
+
+        assertThat(a.baselineRefs().get(SandboxRef.fund(goal.getId()))).extracting(EventSnapshot::id)
+                .containsExactly(saved.getId(), inMemory.getId());
+    }
+
+    @Test
+    @DisplayName("Сбой продления: цель, чьи переводы остались только в памяти, своих взносов не получает (ревью Codex на #303)")
+    void extendFailure_goalWithOnlyUnsavedTransfers_notReservedTwice() {
+        TargetFund goal = fund("Отпуск", 64_000, 0, LocalDate.of(2026, 8, 10), FundPurchaseType.SAVINGS);
+        fixedFunds(goal);
+        ru.selfin.backend.model.FinancialEvent past = transfer(goal, TODAY.minusDays(1), EventStatus.PLANNED);
+        ru.selfin.backend.model.FinancialEvent ahead = transfer(goal, LocalDate.of(2026, 4, 5), EventStatus.PLANNED);
+        extendFails(past, ahead);
+
+        PocketInputAssembler.Assembled a = assembler.build(MONTHS_6, TODAY);
+
+        assertThat(contributions(a)).isEmpty();
+        assertThat(a.baselineRefs().get(SandboxRef.fund(goal.getId()))).extracting(EventSnapshot::id)
+                .containsExactly(ahead.getId());
+    }
+
+    @Test
+    @DisplayName("Сбой продления: прошедший перевод в памяти цель взносами не считает — как запрос (ревью Codex на #303)")
+    void extendFailure_pastUnsavedTransfer_doesNotMarkGoal() {
+        TargetFund goal = fund("Отпуск", 64_000, 0, LocalDate.of(2026, 8, 10), FundPurchaseType.SAVINGS);
+        fixedFunds(goal);
+        extendFails(transfer(goal, TODAY.minusDays(1), EventStatus.PLANNED));
+
+        assertThat(contributions(assembler.build(MONTHS_6, TODAY))).hasSize(5);
+    }
+
+    @Test
+    @DisplayName("Сбой продления: доход серии в памяти ставит горизонт «до дохода»; расход и сегодняшний доход — нет")
+    void extendFailure_unsavedIncomeAnchorsHorizon() {
+        extendFails(unsaved(TODAY, ru.selfin.backend.model.enums.EventType.INCOME, 50_000, null),
+                unsaved(LocalDate.of(2026, 3, 10), ru.selfin.backend.model.enums.EventType.EXPENSE, 3_000, null),
+                unsaved(LocalDate.of(2026, 3, 20), ru.selfin.backend.model.enums.EventType.INCOME, 50_000, null));
+
+        PocketInputAssembler.Assembled a = assembler.build(PocketScope.parse(null), TODAY);
+
+        assertThat(a.input().horizonEnd()).isEqualTo(LocalDate.of(2026, 3, 20));
+        assertThat(a.input().fallbackKind()).isEqualTo(ru.selfin.backend.dto.pocket.FallbackKind.NONE);
+    }
+
+    @Test
+    @DisplayName("Сбой продления: доход в памяти не из «основного» при размеченных — не горизонт (ANO-35)")
+    void extendFailure_unsavedIncomeKeepsPrimaryFilter() {
+        when(categoryRepository.existsByPrimaryIncomeTrueAndDeletedFalse()).thenReturn(true);
+        var salary = ru.selfin.backend.model.Category.builder().id(UUID.randomUUID()).primaryIncome(true).build();
+        var archived = ru.selfin.backend.model.Category.builder().id(UUID.randomUUID()).primaryIncome(true).deleted(true).build();
+        var refund = ru.selfin.backend.model.Category.builder().id(UUID.randomUUID()).build();
+        extendFails(unsaved(LocalDate.of(2026, 3, 20), ru.selfin.backend.model.enums.EventType.INCOME, 6_400, refund),
+                unsaved(LocalDate.of(2026, 3, 22), ru.selfin.backend.model.enums.EventType.INCOME, 9_000, archived),
+                unsaved(LocalDate.of(2026, 3, 25), ru.selfin.backend.model.enums.EventType.INCOME, 50_000, salary));
+
+        assertThat(assembler.build(PocketScope.parse(null), TODAY).input().horizonEnd())
+                .isEqualTo(LocalDate.of(2026, 3, 25));
+    }
+
+    @Test
+    @DisplayName("Сбой продления: доход серии в памяти — день взноса в цель")
+    void extendFailure_unsavedIncomeIsContributionDay() {
+        extendFails(unsaved(LocalDate.of(2026, 7, 10), ru.selfin.backend.model.enums.EventType.INCOME, 50_000, null));
+
+        assertThat(assembler.build(MONTHS_6, TODAY).incomeDates()).containsExactly(LocalDate.of(2026, 7, 10));
+    }
+
+    @Test
+    @DisplayName("Сбой продления: план серии в памяти текущего месяца — в прогнозе по темпу")
+    void extendFailure_unsavedRowInCurrentMonthForecast() {
+        ru.selfin.backend.model.FinancialEvent row =
+                unsaved(LocalDate.of(2026, 3, 15), ru.selfin.backend.model.enums.EventType.EXPENSE, 4_000, null);
+        extendFails(row);
+
+        assembler.build(MONTHS_6, TODAY);
+
+        org.mockito.Mockito.verify(predictionService)
+                .forecastFromEvents(org.mockito.ArgumentMatchers.argThat(l -> l.contains(row)), any(), eq(TODAY));
+    }
+
+    @Test
+    @DisplayName("Сбой продления: план серии в памяти — в плане месяца прогноза, трата не дважды")
+    void extendFailure_unsavedPlanCountsInForecast() {
+        ru.selfin.backend.model.Category products = ru.selfin.backend.model.Category.builder()
+                .id(UUID.randomUUID()).name("Продукты").build();
+        when(categoryRepository.findAllByForecastEnabledTrueAndDeletedFalse()).thenReturn(List.of(products));
+        when(predictionService.getStatsForCategory(products, PredictionService.HISTORY_WINDOW_MONTHS))
+                .thenReturn(new ru.selfin.backend.dto.strategy.CategoryMonthStats(products.getId(), 6,
+                        BigDecimal.valueOf(30_000), BigDecimal.valueOf(25_000), BigDecimal.valueOf(35_000)));
+        extendFails(unsaved(LocalDate.of(2026, 5, 10), ru.selfin.backend.model.enums.EventType.EXPENSE, 12_000, products));
+
+        PocketInputAssembler.Assembled a = assembler.build(MONTHS_6, TODAY);
+
+        assertThat(a.input().futureForecast().get(java.time.YearMonth.of(2026, 5))).isEqualByComparingTo("18000");
+    }
 }
