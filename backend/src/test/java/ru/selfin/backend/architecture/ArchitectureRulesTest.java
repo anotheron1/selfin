@@ -14,7 +14,6 @@ import ru.selfin.backend.service.SandboxLayout;
 
 import java.math.BigDecimal;
 import java.time.Clock;
-import java.util.Set;
 import java.util.regex.Pattern;
 
 import static com.tngtech.archunit.base.DescribedPredicate.describe;
@@ -163,13 +162,6 @@ class ArchitectureRulesTest {
     private static final String STATISTICS = "ru.selfin.backend.service.BaselineTimelineBuilder$Fan";
 
     /**
-     * Аннуитет в {@code double} — временное исключение: его переводит на {@code BigDecimal} параллельная сессия
-     * спринта 9 (план, раздел 5.1, строка «Аннуитет в double»). Влита она — строку удалить вместе с этим полем.
-     */
-    private static final Set<String> ANNUITY_IN_DOUBLE =
-            Set.of("SandboxLayout.monthlyPmt", "WishlistSimulationService.computeCreditDelta");
-
-    /**
      * Деньги — в {@code BigDecimal}: {@code double} копит ошибку в вычислениях — степенях, процентах в цикле — и
      * расходится с {@code BigDecimal} на копейки. Допустим только в статистике, где число — оценка разброса, а не
      * сумма. Ловятся и вызов, и ссылка на метод ({@code mapToDouble(BigDecimal::doubleValue)}).
@@ -206,7 +198,6 @@ class ArchitectureRulesTest {
 
     private static boolean moneyToFloatingPoint(JavaAccess<?> access) {
         return access.getTargetOwner().isEquivalentTo(BigDecimal.class)
-                && (access.getName().equals("doubleValue") || access.getName().equals("floatValue"))
-                && !ANNUITY_IN_DOUBLE.contains(access.getOriginOwner().getSimpleName() + "." + access.getOrigin().getName());
+                && (access.getName().equals("doubleValue") || access.getName().equals("floatValue"));
     }
 }

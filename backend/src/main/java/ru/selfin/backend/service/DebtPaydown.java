@@ -14,7 +14,8 @@ import java.util.SortedMap;
  */
 final class DebtPaydown {
 
-    private static final BigDecimal MONTHS_PERCENT = BigDecimal.valueOf(1200);
+    /** Годовая ставка в процентах ⁄ 1200 — ставка месяца. */
+    static final BigDecimal MONTHS_PERCENT = BigDecimal.valueOf(1200);
 
     private DebtPaydown() {}
 
@@ -28,10 +29,17 @@ final class DebtPaydown {
     static BigDecimal remaining(BigDecimal balance, BigDecimal ratePct, SortedMap<YearMonth, BigDecimal> paid) {
         BigDecimal left = balance;
         for (BigDecimal pay : paid.values()) {
-            BigDecimal interest = left.multiply(ratePct).divide(MONTHS_PERCENT, 2, RoundingMode.HALF_UP);
-            BigDecimal principal = pay.subtract(interest);
+            BigDecimal principal = pay.subtract(monthlyInterest(left, ratePct));
             if (principal.signum() > 0) left = left.subtract(principal).max(BigDecimal.ZERO);
         }
         return left;
+    }
+
+    /**
+     * Проценты месяца на остаток: ставка ⁄ 12, до копеек по правилам математики. Одна формула для долга и для графика
+     * кредита ({@link WishlistSimulationService#computeCreditDelta}) — так же считает кредитный калькулятор банка.
+     */
+    static BigDecimal monthlyInterest(BigDecimal left, BigDecimal ratePct) {
+        return left.multiply(ratePct).divide(MONTHS_PERCENT, 2, RoundingMode.HALF_UP);
     }
 }

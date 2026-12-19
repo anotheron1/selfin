@@ -8,6 +8,8 @@ import ru.selfin.backend.model.enums.EventType;
 import ru.selfin.backend.model.enums.Priority;
 
 import java.math.BigDecimal;
+import java.math.BigInteger;
+import java.math.MathContext;
 import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.YearMonth;
@@ -132,17 +134,39 @@ public final class SandboxLayout {
     /**
      * Аннуитетный платёж — единственная формула PMT в проекте
      * ({@link WishlistSimulationService#computeCreditDelta} делегирует сюда).
+     *
+     * <p>Точной дробью: ставка месяца r = N ⁄ D (годовая — N ⁄ 10ˢ процентов, D = 1200 · 10ˢ), и платёж
+     * P·r·(1+r)ⁿ ⁄ ((1+r)ⁿ − 1) = P·N·Mⁿ ⁄ (D·(Mⁿ − Dⁿ)), M = D + N, — целыми числами. До копеек округляется точное
+     * частное, по правилам математики, как проценты месяца ({@link DebtPaydown#monthlyInterest}) и взносы ({@link #share}):
+     * ровная полукопейка — вверх, хотя ставка месяца — бесконечная дробь (98 ⁄ 1200). Ставка 0 — сумма на срок.
      */
     public static BigDecimal monthlyPmt(BigDecimal amount, BigDecimal annualRatePct, int termMonths) {
-        double monthlyRate = annualRatePct.doubleValue() / 100.0 / 12.0;
-        double pmtRaw;
-        if (monthlyRate == 0.0) {
-            pmtRaw = amount.doubleValue() / termMonths;
-        } else {
-            double f = Math.pow(1 + monthlyRate, termMonths);
-            pmtRaw = amount.doubleValue() * monthlyRate * f / (f - 1);
-        }
-        return BigDecimal.valueOf(pmtRaw).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal rate = annualRatePct.setScale(Math.max(annualRatePct.scale(), 0));
+        BigInteger n = rate.unscaledValue();
+        BigInteger d = BigInteger.valueOf(1200).multiply(BigInteger.TEN.pow(rate.scale()));
+        BigInteger m = d.add(n);
+        if ((long) m.bitLength() * termMonths > EXACT_BITS) return monthlyPmtDecimal128(amount, annualRatePct, termMonths);
+        BigInteger mn = m.pow(termMonths);
+        BigInteger dn = d.pow(termMonths);
+        if (mn.equals(dn)) return share(amount, termMonths);
+        return amount.multiply(new BigDecimal(n.multiply(mn)))
+                .divide(new BigDecimal(d.multiply(mn.subtract(dn))), 2, RoundingMode.HALF_UP);
+    }
+
+    /** Предел точной дроби: Mⁿ в битах. У кредита на 30 лет под 99,99 % — 6 тыс., миллион — это срок в сотни лет. */
+    private static final long EXACT_BITS = 1L << 20;
+
+    /**
+     * Сверх {@link #EXACT_BITS} — степень с {@link MathContext#DECIMAL128}: точная дробь из миллионов знаков заняла бы поток.
+     * ponytail: здесь ровная полукопейка может уйти вниз; таких сроков у кредита не бывает — у копилки до 360 мес., без
+     * предела только примерка и «Что с капиталом» с ручным вводом.
+     */
+    private static BigDecimal monthlyPmtDecimal128(BigDecimal amount, BigDecimal annualRatePct, int termMonths) {
+        BigDecimal r = annualRatePct.divide(DebtPaydown.MONTHS_PERCENT, MathContext.DECIMAL128);
+        BigDecimal f = BigDecimal.ONE.add(r).pow(termMonths, MathContext.DECIMAL128);
+        // Ставка 0 или исчезающе малая — (1+r)ⁿ в 34 знаках ровно 1: сумма на срок, делить на ноль нельзя (ревью Codex на #304).
+        if (f.compareTo(BigDecimal.ONE) == 0) return share(amount, termMonths);
+        return amount.multiply(r).multiply(f).divide(f.subtract(BigDecimal.ONE), 2, RoundingMode.HALF_UP);
     }
 
     /**
