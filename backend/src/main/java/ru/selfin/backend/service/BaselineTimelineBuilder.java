@@ -202,7 +202,11 @@ public class BaselineTimelineBuilder {
             for (Map.Entry<YearMonth, CoreMonth> e : months.entrySet()) {
                 for (PocketEngine.Held h : e.getValue().held()) {
                     EventSnapshot row = h.event();
-                    if (d.ruleId().equals(ruleByEvent.get(row.id())) && row.date().isAfter(d.valuedAt())) {
+                    // Строку серии, посчитанную в памяти при сбое продления, в базе не найти — её узнают по id из серии
+                    // и даты (спека 2026-12-18-recurring-extend-fallback-design.md).
+                    boolean ofDebt = d.ruleId().equals(ruleByEvent.get(row.id()))
+                            || RecurringRuleService.unsavedId(d.ruleId(), row.date()).equals(row.id());
+                    if (ofDebt && row.date().isAfter(d.valuedAt())) {
                         ahead.merge(YearMonth.from(row.date()), h.amount(), BigDecimal::add);
                     }
                 }
