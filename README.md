@@ -60,6 +60,7 @@ flowchart LR
 3. [`TwoPeopleIsolationIT.java`](backend/src/test/java/ru/selfin/backend/TwoPeopleIsolationIT.java) — изоляция как инвариант на всех маршрутах.
 4. [`mcp/`](mcp/) и [`EntryDraftService.java`](backend/src/main/java/ru/selfin/backend/service/EntryDraftService.java) — запись из ИИ-ассистента в две фазы, сериализуемая транзакция и блокировка на человека.
 5. [`ci.yml`](.github/workflows/ci.yml) (джоба `migrations`) и [`ci-migrations.sh`](tools/ci-migrations.sh) — миграции на данных старой версии.
+6. [`02-system-design.md`](docs/specs/02-system-design.md) — устройство целиком: компоненты, изоляция людей, расчёт «Свободно», запись из MCP, копии и CI, со ссылками на код.
 
 Процесс — [правила продукта](docs/superpowers/specs/2026-09-01-product-rules.md) и, например, [ретроспектива спринта](docs/superpowers/specs/2026-09-26-sprint-retro.md).
 
