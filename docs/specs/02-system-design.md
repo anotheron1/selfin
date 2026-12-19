@@ -118,9 +118,9 @@ flowchart LR
 ## 4. Данные
 
 * PostgreSQL 15. Схемой управляет Flyway ([`db/migration/`](../../backend/src/main/resources/db/migration/)), Hibernate схему только сверяет: `spring.jpa.hibernate.ddl-auto=validate` ([`application.properties`](../../backend/src/main/resources/application.properties)).
-* Деньги — `NUMERIC(19, 2)` в базе ([`V1__init.sql`](../../backend/src/main/resources/db/migration/V1__init.sql)) и `BigDecimal` в коде ([`PocketEngine.java`](../../backend/src/main/java/ru/selfin/backend/service/PocketEngine.java)).
+* Деньги — `NUMERIC(19, 2)` в базе ([`V1__init.sql`](../../backend/src/main/resources/db/migration/V1__init.sql)) и `BigDecimal` в коде ([`PocketEngine.java`](../../backend/src/main/java/ru/selfin/backend/service/PocketEngine.java)). Правила ArchUnit запрещают поля `double` и `float` в сущностях, DTO и контроллерах, а `BigDecimal.doubleValue()` пускают только в статистику ([`ArchitectureRulesTest.java`](../../backend/src/test/java/ru/selfin/backend/architecture/ArchitectureRulesTest.java)).
 * Удаление мягкое: столбец `is_deleted`, в сущностях — поле `deleted` (например, [`FinancialEvent.java`](../../backend/src/main/java/ru/selfin/backend/model/FinancialEvent.java)).
-* «Сегодня» бэк берёт из бина `Clock` ([`AppConfig.java`](../../backend/src/main/java/ru/selfin/backend/config/AppConfig.java)), зона контейнера бэка — `Europe/Moscow` ([`deploy/docker-compose.yml`](../../deploy/docker-compose.yml)).
+* «Сегодня» бэк берёт из бина `Clock` ([`AppConfig.java`](../../backend/src/main/java/ru/selfin/backend/config/AppConfig.java)); в сервисах и контроллерах это держит правило ArchUnit ([`ArchitectureRulesTest.java`](../../backend/src/test/java/ru/selfin/backend/architecture/ArchitectureRulesTest.java)). Зона контейнера бэка — `Europe/Moscow` ([`deploy/docker-compose.yml`](../../deploy/docker-compose.yml)).
 * Журнал удалений людей — таблица `ops.deletions` в отдельной схеме ([`V35__deletion_journal.sql`](../../backend/src/main/resources/db/migration/V35__deletion_journal.sql)). Права `selfin_app` есть только на схему `public`, поэтому приложению журнал недоступен. Зачем он — раздел 7.
 * Таблица `budget_snapshots` осталась без кода. «Снимки бюджета» убраны 29.09.2026 (ANO-121, [`2026-09-29-budget-snapshots-removed-design.md`](../superpowers/specs/2026-09-29-budget-snapshots-removed-design.md)), а таблицу и её строки владелец решил оставить. Владельца строк у неё нет ([`V31`](../../backend/src/main/resources/db/migration/V31__owner_in_data.sql)), у `selfin_app` к ней нет доступа ([`V32`](../../backend/src/main/resources/db/migration/V32__row_level_security.sql)).
 
@@ -137,11 +137,11 @@ flowchart LR
 
 У записей журнала нет поля счёта. Они двигают основной счёт — кроме расходов «в кредит» и переводов в копилку, у которой нет своего счёта (`AnchorWindow.balanceEffect`). Остальные счета двигаются сверками и переводами в свою копилку ([`AccountBalanceService.java`](../../backend/src/main/java/ru/selfin/backend/service/AccountBalanceService.java)).
 
-Исключение — копилка без своего счёта: её остаток хранится в столбце `target_funds.current_balance` ([`TargetFund.java`](../../backend/src/main/java/ru/selfin/backend/model/TargetFund.java)). При каждом движении поле пересчитывается заново суммой её движений (`TargetFundService.settleEnvelope`, [`TargetFundService.java`](../../backend/src/main/java/ru/selfin/backend/service/TargetFundService.java)), а сами движения — отдельные строки `fund_transactions`.
+Исключение — копилка без своего счёта: её остаток хранится в столбце `target_funds.current_balance` ([`TargetFund.java`](../../backend/src/main/java/ru/selfin/backend/model/TargetFund.java)). При каждом движении поле пересчитывается заново суммой её движений (`TargetFundService.settleEnvelope`, [`TargetFundService.java`](../../backend/src/main/java/ru/selfin/backend/service/TargetFundService.java)), а сами движения — отдельные строки `fund_transactions`. Строку копилки движение не блокирует, и это открытая ошибка: два одновременных движения по одной копилке оставляют в поле сумму без одного из них, а два одновременных снятия могут увести копилку в минус. Исправление — PR #306, он ещё не влит.
 
 ### 5.2. «Свободно» — чистое ядро
 
-[`PocketEngine.java`](../../backend/src/main/java/ru/selfin/backend/service/PocketEngine.java) не обращается ни к базе, ни к Spring: данные на входе, расчёт на выходе. Формула: «Свободно» — минимум прогнозной траектории остатка за горизонт минус буфер. Буфер — сумма «сколько держать» у неприкосновенного запаса, если запас лежит на основной карте; запас на своём счёте с карт не вычитается ([`PocketInputAssembler.java`](../../backend/src/main/java/ru/selfin/backend/service/PocketInputAssembler.java), шаг 5). К результату прилагается разбивка по строкам расчёта, и она сходится с минимумом — инвариант записан в описании класса `PocketEngine`.
+[`PocketEngine.java`](../../backend/src/main/java/ru/selfin/backend/service/PocketEngine.java) не обращается ни к базе, ни к Spring: данные на входе, расчёт на выходе. Это держит правило ArchUnit `coreWithoutSpringAndJpa` ([`ArchitectureRulesTest.java`](../../backend/src/test/java/ru/selfin/backend/architecture/ArchitectureRulesTest.java)). Формула: «Свободно» — минимум прогнозной траектории остатка за горизонт минус буфер. Буфер — сумма «сколько держать» у неприкосновенного запаса, если запас лежит на основной карте; запас на своём счёте с карт не вычитается ([`PocketInputAssembler.java`](../../backend/src/main/java/ru/selfin/backend/service/PocketInputAssembler.java), шаг 5). К результату прилагается разбивка по строкам расчёта, и она сходится с минимумом — инвариант записан в описании класса `PocketEngine`.
 
 Горизонт выбирает [`PocketInputAssembler.java`](../../backend/src/main/java/ru/selfin/backend/service/PocketInputAssembler.java): до следующего дохода, до второго дохода, на N месяцев или до даты, но не дальше конца 36-го месяца ([`PocketScope.java`](../../backend/src/main/java/ru/selfin/backend/dto/pocket/PocketScope.java)). Доход ищется на 92 дня вперёд. Не нашлось ни одного — горизонт 30 дней; не нашлось второго — горизонт до первого дохода, но не короче 30 дней. В обоих случаях в ответе есть пометка.
 
@@ -152,7 +152,7 @@ flowchart LR
 * `GET /api/v1/strategy/timeline`, прогноз на годы вперёд, — [`BaselineTimelineBuilder.java`](../../backend/src/main/java/ru/selfin/backend/service/BaselineTimelineBuilder.java): тот же сборщик и движок с горизонтом до даты;
 * черновики MCP считают «Свободно» до и после записи через тот же `PocketService` ([`EntryDraftPocket.java`](../../backend/src/main/java/ru/selfin/backend/service/EntryDraftPocket.java)).
 
-Перед расчётом сборщик продлевает бессрочные повторяющиеся платежи до конца 36-го месяца (шаг 0 в `PocketInputAssembler.build`). Продление пишет в базу в своей транзакции (`REQUIRES_NEW`, [`RecurringRuleService.java`](../../backend/src/main/java/ru/selfin/backend/service/RecurringRuleService.java)) — и при чтении «Свободно», и при примерке. Это известное ограничение — раздел 9.
+Перед расчётом сборщик продлевает бессрочные повторяющиеся платежи до конца 36-го месяца (шаг 0 в `PocketInputAssembler.build`). Продление пишет в базу в своей транзакции (`REQUIRES_NEW`, [`RecurringRuleService.java`](../../backend/src/main/java/ru/selfin/backend/service/RecurringRuleService.java)) — и при чтении «Свободно», и при примерке. Если продление упало, сбой пишется в журнал как ошибка, а недописанные строки серий считаются в памяти, так что прогноз их не теряет (`RecurringRuleService.unsavedOccurrences`). Продление при чтении — известное ограничение, раздел 9.
 
 ## 6. Запись
 
@@ -214,7 +214,7 @@ flowchart LR
 | `frontend` | типы (`tsc`) и тесты Vitest |
 | `tools` | тесты скриптов из `tools/` — ворот, копий, удаления человека, выкатки и других |
 | `specs` | изменённая спека `docs/superpowers/specs/*-design.md` содержит раздел «Правила продукта — сверка», а если в ней есть замер — ещё и «Как мерил» ([`tools/spec-check.mjs`](../../tools/spec-check.mjs)) |
-| `backend` | `mvnw verify` — юниты и интеграционные тесты на PostgreSQL в Testcontainers, затем `verify` MCP-сервера; покрытие строк — в сводку прогона |
+| `backend` | `mvnw verify` — юниты (в том числе правила ArchUnit) и интеграционные тесты на PostgreSQL в Testcontainers, затем `verify` MCP-сервера; покрытие строк — в сводку прогона |
 | `mutation` | мутации PIT на классах бэка, изменённых в PR; не блокирует, оценка — в сводку прогона |
 | `image-frontend` | образ фронта собирается; ошибка в конфиге nginx роняет сборку (`nginx -t` в [`frontend/Dockerfile`](../../frontend/Dockerfile)) |
 | `migrations` | база встаёт на версию `main`, код `main` пишет в неё данные через API, поверх идут миграции PR. Живые данные должны совпасть по числу строк и суммам, ручки чтения — ответить 200 ([`tools/ci-migrations.sh`](../../tools/ci-migrations.sh)). PR, который меняет данные намеренно, помечается меткой `меняет-данные` |
@@ -243,6 +243,8 @@ flowchart LR
 | Второй слой: составные ключи и `@TenantId` | [`2026-10-15-tenant-id-second-layer-design.md`](../superpowers/specs/2026-10-15-tenant-id-second-layer-design.md) |
 | Ядро «Свободно» | [`2026-07-02-pocket-core-design.md`](../superpowers/specs/2026-07-02-pocket-core-design.md) |
 | «Примерка» | [`2026-07-18-pocket-sandbox-design.md`](../superpowers/specs/2026-07-18-pocket-sandbox-design.md) |
+| Сбой продления повторов | [`2026-12-18-recurring-extend-fallback-design.md`](../superpowers/specs/2026-12-18-recurring-extend-fallback-design.md) |
+| Правила ArchUnit | [`2026-12-18-archunit-design.md`](../superpowers/specs/2026-12-18-archunit-design.md) |
 | Ключ попытки записи | [`2026-09-27-write-attempt-key-design.md`](../superpowers/specs/2026-09-27-write-attempt-key-design.md) |
 | Квота записи MCP | [`2026-12-13-mcp-write-quota.md`](../superpowers/specs/2026-12-13-mcp-write-quota.md) |
 | Compose сервера | [`2026-10-17-server-compose-design.md`](../superpowers/specs/2026-10-17-server-compose-design.md) |

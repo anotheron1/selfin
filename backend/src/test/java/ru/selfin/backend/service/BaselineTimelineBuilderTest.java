@@ -416,8 +416,30 @@ class BaselineTimelineBuilderTest {
         assertThat(snap.debtPaydown().get(MARCH)).isEqualByComparingTo("20000");
     }
 
+    /**
+     * Строка серии долга, посчитанная в памяти при сбое продления: в базе её нет, серию узнают по id из серии и даты
+     * (спека 2026-12-18-recurring-extend-fallback-design.md, ревью субагентом). Без этого платёж ушёл бы с карт целиком,
+     * а долг не уменьшился бы — капитал хуже, чем без строки вовсе.
+     */
+    @Test
+    @DisplayName("Долг вперёд: платёж серии долга, посчитанный в памяти при сбое продления, гасит тело, как записанный")
+    void debtPaydown_unsavedBooking_paysDownLikeSaved() {
+        LocalDate date = LocalDate.of(2026, 3, 20);
+        stubDebt(LocalDate.of(2026, 3, 5), List.of(), new EventSnapshot(RecurringRuleService.unsavedId(debtRule, date),
+                date, EventType.EXPENSE, EventKind.PLAN, EventStatus.PLANNED, Priority.HIGH, BigDecimal.valueOf(30_000),
+                null, null, false, "Ипотека"));
+        when(eventRepo.findPlanRules(any())).thenReturn(List.of());
+
+        assertThat(builder.build(3, false).debtPaydown().get(MARCH)).isEqualByComparingTo("20000");
+    }
+
     /** Ядро держит {@code overdue} и {@code ahead}; все — строки серии долга. Своих записей у долга нет. */
     private TimelineSnapshot debtCase(LocalDate valuedAt, List<EventSnapshot> overdue, EventSnapshot... ahead) {
+        stubDebt(valuedAt, overdue, ahead);
+        return builder.build(3, false);
+    }
+
+    private void stubDebt(LocalDate valuedAt, List<EventSnapshot> overdue, EventSnapshot... ahead) {
         PocketScope scope = new PocketScope(PocketScope.Type.DATE, null, LocalDate.of(2026, 6, 30));
         PocketInput input = new PocketInput(TODAY, BigDecimal.valueOf(100_000), LocalDate.of(2026, 3, 1), null,
                 List.of(ahead), List.of(), overdue, List.of(),
@@ -438,7 +460,6 @@ class BaselineTimelineBuilderTest {
         when(capitalService.findEarliestRevaluationDate()).thenReturn(Optional.empty());
         when(categoryRepo.findAllByForecastEnabledTrueAndDeletedFalse()).thenReturn(List.of());
         when(capitalService.trajectory(any(), any())).thenReturn(new CapitalTrajectoryDto(List.of()));
-        return builder.build(3, false);
     }
 
     private record Row(UUID getEventId, UUID getRuleId) implements FinancialEventRepository.EventRule {}

@@ -164,4 +164,18 @@ class FundPlannerServiceTest {
 
         assertThat(month1.plannedIncome()).isEqualByComparingTo(new BigDecimal("8000"));
     }
+
+    @Test
+    @DisplayName("Сбой продления: недописанный платёж серии — в сумме месяца (спека 2026-12-18)")
+    void extendFailure_unsavedRowCountsInMonth() {
+        when(eventRepository.findAllByDeletedFalseAndStatusNot(EventStatus.CANCELLED)).thenReturn(List.of());
+        org.mockito.Mockito.doThrow(new IllegalStateException("сбой продления"))
+                .when(recurringRuleService).extendIndefiniteRules(any());
+        FinancialEvent unsaved = makeEvent(LocalDate.of(2026, 2, 15), EventType.INCOME, EventStatus.PLANNED,
+                Priority.MEDIUM, new BigDecimal("8000"), null);
+        unsaved.setId(null);
+        when(recurringRuleService.unsavedOccurrences(any())).thenReturn(List.of(unsaved));
+
+        assertThat(service.getPlanner().months().get(1).plannedIncome()).isEqualByComparingTo("8000");
+    }
 }

@@ -41,7 +41,7 @@ public class CategoryService {
     private final CategoryRepository categoryRepository;
     private final FinancialEventRepository eventRepository;
     private final AccountService accountService;
-    /** «Сегодня» окна порядка категорий (ClockInjectionGuardTest). */
+    /** «Сегодня» окна порядка категорий (ArchitectureRulesTest.todayOnlyFromClock). */
     private final Clock clock;
 
     /** Окно порядка категорий (срез 3 п. 14): строки с датой от стольких дней назад до стольких вперёд. */
