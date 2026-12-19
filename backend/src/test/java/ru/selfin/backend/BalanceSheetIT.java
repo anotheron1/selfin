@@ -279,7 +279,47 @@ class BalanceSheetIT {
         assertThat(checkpoints(wallet)).isEmpty();
     }
 
+    // ── «на картах» на дату (П8.2, спека 2026-12-18-p8-totals-design.md, раздел 5) ──
+
+    @Test
+    @DisplayName("траектория: «на картах» сегодняшней точки — то же число, что у шапки (/pocket), без вклада; "
+            + "«ликвид» — со вкладом")
+    void trajectoryCards_equalsPocketCards_withoutDeposit() throws Exception {
+        anchor(null, today.minusDays(1), "60000");
+        fact(today, "1500");
+        String wallet = everyday("Кошелёк", "DEBIT");
+        anchor(wallet, today.minusDays(2), "20000");
+        create("""
+                {"name":"Вклад","purpose":"SAVINGS","balance":100000}""");
+
+        JsonNode point = todayPoint();
+        assertThat(new BigDecimal(point.get("cards").asText())).isEqualByComparingTo(pocketCards())
+                .isEqualByComparingTo("78500");
+        assertThat(new BigDecimal(point.get("liquid").asText())).isEqualByComparingTo("178500");
+    }
+
+    @Test
+    @DisplayName("траектория: обновлений остатка нет — «на картах» все записи с нуля, как у шапки (ANO-28)")
+    void trajectoryCards_withoutUpdates_equalsPocketCards() throws Exception {
+        fact(today, "1500");
+
+        assertThat(new BigDecimal(todayPoint().get("cards").asText())).isEqualByComparingTo(pocketCards())
+                .isEqualByComparingTo("-1500");
+    }
+
     // ── оснастка ─────────────────────────────────────────────────────────────
+
+    private JsonNode todayPoint() throws Exception {
+        JsonNode points = json(mvc.perform(get("/api/v1/capital/trajectory?from={f}&to={t}", today.minusMonths(1), today))
+                .andExpect(status().isOk())).get("points");
+        for (JsonNode p : points) if (p.get("date").asText().equals(today.toString())) return p;
+        throw new AssertionError("нет точки сегодня: " + points);
+    }
+
+    private BigDecimal pocketCards() throws Exception {
+        return new BigDecimal(json(mvc.perform(get("/api/v1/pocket")).andExpect(status().isOk()))
+                .get("currentBalance").asText());
+    }
 
     private BigDecimal checkpointOn(String account, LocalDate date) {
         return jdbc.queryForObject("SELECT amount FROM balance_checkpoints WHERE account_id = ?::uuid AND date = ?",

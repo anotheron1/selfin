@@ -1,7 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
-    firstMonthInside, monthLabel, monthLink, monthParam, monthsView, monthsWindow, monthState, rowLevels, windowTitle,
+    average, cardsByMonth, cardsLine, cardsPhrase, categoryMonths, categoryPhrase, extremesPhrase, firstMonthInside, monthLabel,
+    monthLink, monthParam, monthsView, monthsWindow, monthState, pastMonths, rowLevels, windowAverages, windowPlateTitle, windowTitle,
 } from './months';
+import type { MultiMonthReport, MultiMonthRow } from '../types/api';
 
 /** «По месяцам» (срез 5, пп. 15–17; решения 68, 69). Окно — местными датами, как periodRange (ANO-220). */
 describe('окно', () => {
@@ -94,5 +96,96 @@ describe('месяцы до первой записи', () => {
         expect(firstMonthInside(['2026-03', '2026-04'], '2026-01-01')).toBe('марта');
         expect(firstMonthInside(['2026-05', '2026-06'], '2026-05-01')).toBeNull();
         expect(firstMonthInside([], '2026-01-01')).toBeNull();
+    });
+});
+
+/** П8.2 «По месяцам» (спека 2026-12-18-p8-totals-design.md, раздел 4; доски P8-P1, P8-P2, P8-X2). */
+describe('П8.2: фразы окна, «на картах», «в среднем», лист категории', () => {
+    const MONTHS = ['2026-05', '2026-06', '2026-07', '2026-08', '2026-09', '2026-10', '2026-11', '2026-12'];
+    const row = (type: MultiMonthRow['type'], label: string, actual: (number | null)[], planned: number[] = []): MultiMonthRow =>
+        ({ type, label, categoryType: type === 'CATEGORY' ? 'EXPENSE' : null,
+            values: MONTHS.map((month, i) => ({ month, actual: actual[i] ?? null, planned: planned[i] ?? 0 })) });
+    // Ноябрь идёт, декабрь впереди — их числа в средних быть не должны.
+    const REPORT: MultiMonthReport = {
+        months: MONTHS,
+        rows: [
+            row('TOTAL_INCOME', 'Доходы', [75000, 75000, 80000, 75000, 75000, 81000, 99999, null]),
+            row('TOTAL_EXPENSE', 'Расходы', [58200, 61400, 66000, 61600, 64200, 72850, 99999, null]),
+            row('CATEGORY', 'Продукты', [16000, 16100, 17000, 16900, 17200, 17300, 99999, null],
+                [15000, 15000, 16000, 15000, 15000, 15200, 15000, 15000]),
+            row('TOTAL_FUND_TRANSFER', 'Накопление', [8000, 8000, 8000, 8000, 8000, 8000, 99999, null]),
+        ],
+    };
+    const TODAY = '2026-11-19';
+    /** Суммы — с неразрывным пробелом (fmtNum); в проверках — обычный. */
+    const plain = <T,>(x: T): T => JSON.parse(JSON.stringify(x).replace(/\u00a0/g, ' '));
+    const past = pastMonths(REPORT.months, TODAY);
+
+    it('прошедшие — до идущего месяца', () => {
+        expect(past).toEqual(MONTHS.slice(0, 6));
+    });
+
+    it('«в среднем» — за прошедшие, до сотен; без записей — ноль; прошедших нет — null', () => {
+        // (16000 + 16100 + 17000 + 16900 + 17200 + 17300) / 6 = 16 750 → 16 800.
+        expect(average(REPORT.rows[2], past)).toBe(16800);
+        // План: (15000×4 + 16000 + 15200) / 6 = 15 200.
+        expect(average(REPORT.rows[2], past, 'planned')).toBe(15200);
+        expect(average(row('CATEGORY', 'Пусто', [null, null, null, null, null, 600]), past)).toBe(100);
+        expect(average(REPORT.rows[2], [])).toBeNull();
+    });
+
+    it('первая фраза: пришло, ушло, отложено — за прошедшие месяцы', () => {
+        // Пришло (75000×4 + 80000 + 81000) / 6 = 76 833 → 76 800; ушло 384 250 / 6 = 64 042 → 64 000.
+        expect(windowAverages(REPORT, past)).toEqual({ income: 76800, out: 64000, saved: 8000 });
+    });
+
+    it('переводов в копилки не было — без «отложено»', () => {
+        const none = { ...REPORT, rows: REPORT.rows.map(r => r.type === 'TOTAL_FUND_TRANSFER'
+            ? row('TOTAL_FUND_TRANSFER', 'Накопление', [null, null, null, null, null, null, 5000, null]) : r) };
+        expect(windowAverages(none, past)?.saved).toBeNull();
+        expect(windowAverages(REPORT, [])).toBeNull();
+    });
+
+    it('больше и меньше всего — из прошедших; месяц один или суммы равны — фразы нет', () => {
+        expect(plain(extremesPhrase(REPORT, past, TODAY))).toEqual({
+            lead: 'Больше всего ушло в октябре — 72 850', rest: ', меньше всего в мае — 58 200.' });
+        expect(extremesPhrase(REPORT, ['2026-10'], TODAY)).toBeNull();
+        const flat = { ...REPORT, rows: [row('TOTAL_EXPENSE', 'Расходы', [500, 500])] };
+        expect(extremesPhrase(flat, ['2026-05', '2026-06'], TODAY)).toBeNull();
+    });
+
+    const cards = cardsByMonth([
+        { date: '2026-05-31', cards: 32400 }, { date: '2026-06-30', cards: 35000 }, { date: '2026-07-31', cards: 37000 },
+        { date: '2026-08-31', cards: 36000 }, { date: '2026-09-30', cards: 38400 }, { date: '2026-10-31', cards: 46200 },
+        { date: '2026-11-19', cards: 48800 },
+    ]);
+
+    it('линия: у прошедших — конец месяца, у идущего — сегодня, впереди — нет', () => {
+        expect(cardsLine(REPORT.months, cards, TODAY)).toEqual([32400, 35000, 37000, 36000, 38400, 46200, 48800, null]);
+        // Точка «сегодня» после окна (сервер добавляет её всегда) в линию окна не попадает.
+        expect(cardsLine(MONTHS.slice(0, 6), cardsByMonth([{ date: '2026-12-19', cards: 1 }]), '2026-12-19'))
+            .toEqual([null, null, null, null, null, null]);
+    });
+
+    it('третья фраза: идущий месяц в окне — «сейчас»; окно в прошлом — «к концу»; точка одна — без второй половины', () => {
+        expect(plain(cardsPhrase(REPORT.months, cards, TODAY))).toEqual({ lead: 'На картах сейчас — 48 800', rest: ', в конце мая было 32 400.' });
+        expect(plain(cardsPhrase(MONTHS.slice(0, 6), cards, TODAY)))
+            .toEqual({ lead: 'На картах к концу октября — 46 200', rest: ', в конце мая было 32 400.' });
+        expect(plain(cardsPhrase(['2026-10'], cards, TODAY))).toEqual({ lead: 'На картах к концу октября — 46 200.', rest: null });
+        expect(cardsPhrase(MONTHS, new Map(), TODAY)).toBeNull();
+    });
+
+    it('заголовок плашки — первый и последний месяц окна', () => {
+        expect(windowPlateTitle(MONTHS.slice(0, 6), TODAY)).toBe('Май — октябрь');
+        expect(windowPlateTitle(['2026-10'], TODAY)).toBe('Октябрь');
+    });
+
+    it('лист категории: фраза и месяцы свежими сверху', () => {
+        expect(plain(categoryPhrase(REPORT.rows[2], past, TODAY))).toEqual({ avg: 16800, rest: ' — по плану 15 200. В октябре — 17 300.' });
+        expect(plain(categoryPhrase(row('CATEGORY', 'Покупки', [2000, 2200]), ['2026-05', '2026-06'], TODAY)))
+            .toEqual({ avg: 2100, rest: '. В июне — 2 200.' });
+        expect(categoryPhrase(REPORT.rows[2], [], TODAY)).toBeNull();
+        expect(categoryMonths(REPORT.rows[2], past).slice(0, 2)).toEqual([
+            { month: '2026-10', actual: 17300, planned: 15200 }, { month: '2026-09', actual: 17200, planned: 15000 }]);
     });
 });
