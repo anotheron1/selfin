@@ -16,7 +16,7 @@ import { WHERE_MAIN_SUB, WHERE_OWN_SUB } from '../lib/fundAccount';
 vi.mock('../components/FormSheet', () => ({ default: ({ children }: { children: ReactNode }) => <div>{children}</div> }));
 const Plain = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
 vi.mock('../components/ui/sheet', () => ({ Sheet: Plain, SheetContent: Plain, SheetHeader: Plain, SheetTitle: Plain, SheetDescription: Plain }));
-const { ReserveCard, FundCard, FundWhere, CreateFundModal, EditFundModal, GoalsHint, GoalsExample } = await import('./Funds');
+const { ReserveCard, FundCard, WithdrawSheet, FundWhere, CreateFundModal, EditFundModal, GoalsHint, GoalsExample } = await import('./Funds');
 const { NzForm } = await import('../components/pocket/NzSheet');
 
 // Пробелы схлопываются, кроме неразрывного: им fmtRub отделяет разряды и ₽.
@@ -46,7 +46,7 @@ const noop = () => {};
 
 describe('карточка НЗ — первой в «Целях» (п. 19; S4-G1, S4-G2)', () => {
     it('на основной карте: «сколько держать», что это значит для «Свободно», «Изменить» и «Перенести на свой счёт»', () => {
-        const t = text(renderToStaticMarkup(<ReserveCard nz={nzCard} account={undefined} onSheet={noop} onSave={noop} />));
+        const t = text(renderToStaticMarkup(<ReserveCard nz={nzCard} account={undefined} onSheet={noop} onSave={noop} onWithdraw={noop} />));
         expect(t).toContain(`НЗ — запас ${fmtNum(30_000)} ₽`);
         expect(t).toContain('лежит на основной карте');
         expect(t).toContain(`«Свободно» считается так, чтобы на карте оставалось не меньше ${fmtRub(30_000)}. Свой счёт для запаса проще`);
@@ -56,7 +56,7 @@ describe('карточка НЗ — первой в «Целях» (п. 19; S4-G
     });
 
     it('на своём счёте: остаток счёта, где лежит и когда обновлён; «Отложить», «Обновить остаток», карандаш — лист НЗ', () => {
-        const html = renderToStaticMarkup(<ReserveCard nz={nzDep} account={dep} onSheet={noop} onSave={noop} />);
+        const html = renderToStaticMarkup(<ReserveCard nz={nzDep} account={dep} onSheet={noop} onSave={noop} onWithdraw={noop} />);
         const t = text(html);
         expect(t).toContain(`НЗ — запас ${fmtNum(60_000)} ₽`);
         expect(t).toContain('лежит на «Вклад» · обновлён 1 нояб.');
@@ -70,7 +70,7 @@ describe('карточка НЗ — первой в «Целях» (п. 19; S4-G
 
 describe('цель на своём счёте (п. 20; S4-G1)', () => {
     it('где лежит и когда обновлён; «Отложить» и «Обновить остаток»; прежнего запрета перевода нет', () => {
-        const t = text(renderToStaticMarkup(<FundCard fund={otpuskSav} account={sav} plan={null} mainId="main" onTransfer={noop} onSave={noop} onEdit={noop} onContribute={noop} />));
+        const t = text(renderToStaticMarkup(<FundCard fund={otpuskSav} account={sav} plan={null} mainId="main" onTransfer={noop} onSave={noop} onEdit={noop} onContribute={noop} onWithdraw={noop} />));
         expect(t).toContain('лежит на «Накопительный» · обновлён 1 нояб.');
         expect(t).toContain('Отложить');
         expect(t).toContain('Обновить остаток');
@@ -79,13 +79,13 @@ describe('цель на своём счёте (п. 20; S4-G1)', () => {
 
     it('цель достигнута — «Отложить» нет, остаток обновить можно', () => {
         const t = text(renderToStaticMarkup(
-            <FundCard fund={{ ...otpuskSav, status: 'REACHED' }} account={sav} plan={null} mainId="main" onTransfer={noop} onSave={noop} onEdit={noop} onContribute={noop} />));
+            <FundCard fund={{ ...otpuskSav, status: 'REACHED' }} account={sav} plan={null} mainId="main" onTransfer={noop} onSave={noop} onEdit={noop} onContribute={noop} onWithdraw={noop} />));
         expect(t).not.toContain('Отложить');
         expect(t).toContain('Обновить остаток');
     });
 
     it('цель без счёта: «Отложить» — лист суммы, «Обновить остаток» нет; лежит на основной карте', () => {
-        const t = text(renderToStaticMarkup(<FundCard fund={fund({})} account={undefined} plan={null} mainId="main" onTransfer={noop} onSave={noop} onEdit={noop} onContribute={noop} />));
+        const t = text(renderToStaticMarkup(<FundCard fund={fund({})} account={undefined} plan={null} mainId="main" onTransfer={noop} onSave={noop} onEdit={noop} onContribute={noop} onWithdraw={noop} />));
         expect(t).toContain('Отложить');
         expect(t).toContain('лежит на основной карте');
         expect(t).not.toContain('Обновить остаток');
@@ -95,7 +95,7 @@ describe('цель на своём счёте (п. 20; S4-G1)', () => {
     it('«Отложить» — форма «+» с этой копилкой: там строка «на картах станет на … меньше» (S4-G4)', () => {
         const page = read('./Funds.tsx');
         expect(page).toContain("<QuickAddModal preset={{ type: 'FUND_TRANSFER', targetFundId: saveTo.id }}");
-        expect(page).toContain('onSheet={toAccount => setNzSheet({ toAccount })} onSave={setSaveTo} />');
+        expect(page).toContain('onSheet={toAccount => setNzSheet({ toAccount })} onSave={setSaveTo} onWithdraw={setWithdrawFund} />');
         expect(read('../components/Fab.tsx')).toContain('fund: fund && { name: fund.name, account: fundAccount },');
     });
 });
@@ -210,7 +210,7 @@ describe('лист НЗ (п. 19; S4-G2) — оба «Где лежит»', () =>
 // ── Срез 6 «Цели» (пп. 6–9; S6-G1, S6-G2, S6-G3, S6-X1) ─────────────────────────────────────────────
 
 const card = (f: TargetFund, plan: Parameters<typeof FundCard>[0]['plan']) => renderToStaticMarkup(
-    <FundCard fund={f} account={sav} plan={plan} mainId="main" onTransfer={noop} onSave={noop} onEdit={noop} onContribute={noop} />);
+    <FundCard fund={f} account={sav} plan={plan} mainId="main" onTransfer={noop} onSave={noop} onEdit={noop} onContribute={noop} onWithdraw={noop} />);
 const goal = fund({ accountId: 'sav', currentBalance: 16_000, targetDate: '2027-07-01' });
 
 describe('карточка цели (срез 6, Ц11–Ц18; S6-G1)', () => {
@@ -395,7 +395,7 @@ describe('«Цели» у нового человека (срез 6, п. 9; S6-G
     });
 
     it('НЗ с нулём — что это и «Задать НЗ»', () => {
-        const t = text(renderToStaticMarkup(<ReserveCard nz={{ ...nzCard, targetAmount: 0 }} account={undefined} onSheet={noop} onSave={noop} />));
+        const t = text(renderToStaticMarkup(<ReserveCard nz={{ ...nzCard, targetAmount: 0 }} account={undefined} onSheet={noop} onSave={noop} onWithdraw={noop} />));
         expect(t).toContain(`НЗ — запас 0 ₽`);
         expect(t).toContain(NZ_MEANING);
         expect(t).toContain('Задать НЗ');
@@ -430,5 +430,41 @@ describe('правка цели: строка взносов не расходи
 describe('«Цели» на 1440 — во всю ширину полосы (S6-X1)', () => {
     it('узкой колонки max-w-2xl у «Целей» нет: экран раскладывается сам', () => {
         expect(read('../App.tsx')).toMatch(/\[[^\]]*'\/funds'[^\]]*\]\.includes\(path\) \? undefined : 'max-w-2xl mx-auto'/);
+    });
+});
+
+describe('«Снять» из копилки (хвост спринта 9)', () => {
+    const fc = (f: TargetFund) => text(renderToStaticMarkup(
+        <FundCard fund={f} account={sav} plan={null} mainId="main" onTransfer={noop} onSave={noop} onEdit={noop} onContribute={noop} onWithdraw={noop} />));
+
+    it('у цели с деньгами — на своём счёте и без счёта, и у достигнутой', () => {
+        expect(fc(otpuskSav)).toContain('Снять');
+        expect(fc(fund({}))).toContain('Снять');
+        expect(fc({ ...otpuskSav, status: 'REACHED' })).toContain('Снять');
+    });
+
+    it('нет: пустая копилка, цель на основной карте', () => {
+        expect(fc({ ...otpuskSav, currentBalance: 0 })).not.toContain('Снять');
+        expect(fc({ ...otpuskSav, accountId: 'main' })).not.toContain('Снять');
+    });
+
+    it('НЗ: на своём счёте — «Снять», пустое или на основной — нет: там уровень, а не деньги', () => {
+        expect(text(renderToStaticMarkup(<ReserveCard nz={nzDep} account={dep} onSheet={noop} onSave={noop} onWithdraw={noop} />))).toContain('Снять');
+        expect(text(renderToStaticMarkup(<ReserveCard nz={{ ...nzCard, targetAmount: 30_000 }} account={undefined} onSheet={noop} onSave={noop} onWithdraw={noop} />))).not.toContain('Снять');
+        expect(text(renderToStaticMarkup(<ReserveCard nz={{ ...nzDep, currentBalance: 0 }} account={dep} onSheet={noop} onSave={noop} onWithdraw={noop} />))).not.toContain('Снять');
+    });
+
+    it('лист: сколько отложено и куда вернутся деньги — на карту со своего счёта, в свободные без счёта', () => {
+        const onAcc = text(renderToStaticMarkup(<WithdrawSheet fund={otpuskSav} onClose={noop} onSuccess={noop} />));
+        expect(onAcc).toContain(`Отпуск · отложено ${fmtRub(30_000)}`);
+        expect(onAcc).toContain('Деньги вернутся на основную карту.');
+        expect(text(renderToStaticMarkup(<WithdrawSheet fund={fund({})} onClose={noop} onSuccess={noop} />))).toContain('Деньги снова станут свободными.');
+    });
+
+    it('снимает отрицательным переводом, больше накопленного кнопка ждёт; после — перечитывает цели и счета', () => {
+        const page = read('./Funds.tsx');
+        expect(page).toContain('await transferToFund(attempts, fund.id, -num);');
+        expect(page).toContain('const over = num != null && num > holds;');
+        expect(page).toContain('onSuccess={() => { setWithdrawFund(null); load(); loadAccounts(); }}');
     });
 });
