@@ -25,8 +25,12 @@ public interface TargetFundRepository extends JpaRepository<TargetFund, UUID> {
      * графика, потом копилка» у правки и удаления, и они ждали бы друг друга (ревью Codex на #306). Advisory со
      * строками не пересекается: пути без очереди его не ждут. Берётся до первого чтения копилки — прочитанное после
      * него свежее. Число 52817 отделяет его от очереди черновиков MCP (37041).
+     *
+     * <p>Ключ — владелец и копилка ({@code current_owner()}, как в каждом нативном запросе, — сторож
+     * {@code SecondLayerIT}): очередь на копилку человека. {@code concat}, а не {@code ||}: без владельца ключ
+     * остаётся ключом, и очередь не пропускается молча.
      */
-    @Query(value = "SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(CAST(:id AS text), 52817))",
+    @Query(value = "SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(concat(current_owner(), ':', CAST(:id AS text)), 52817))",
             nativeQuery = true)
     int lockFund(@Param("id") UUID id);
 
