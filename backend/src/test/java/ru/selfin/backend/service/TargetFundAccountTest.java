@@ -245,7 +245,7 @@ class TargetFundAccountTest {
         TargetFund f = fund(deposit.getId(), "0");
         UUID key = UUID.randomUUID();
         when(txRepo.findByIdempotencyKey(key)).thenReturn(Optional.empty());
-        when(fundRepo.findById(f.getId())).thenReturn(Optional.of(f));
+        when(fundRepo.findForUpdate(f.getId())).thenReturn(Optional.of(f));
         // Копилка на вкладе с сегодняшнего дня — отказ именно за счёт без обновления, а не за день перевода.
         when(linkRepo.findAll()).thenReturn(List.of(ru.selfin.backend.model.FundAccountLink.builder()
                 .fundId(f.getId()).accountId(deposit.getId()).linkedFrom(LocalDate.now()).build()));
@@ -265,7 +265,7 @@ class TargetFundAccountTest {
         TargetFund f = fund(null, "1000");
         UUID key = UUID.randomUUID();
         when(txRepo.findByIdempotencyKey(key)).thenReturn(Optional.empty());
-        when(fundRepo.findById(f.getId())).thenReturn(Optional.of(f));
+        when(fundRepo.findForUpdate(f.getId())).thenReturn(Optional.of(f));
         when(categoryRepo.findBySystemKind(ru.selfin.backend.model.enums.SystemCategory.FUND_TRANSFER))
                 .thenReturn(Optional.of(ru.selfin.backend.model.Category.builder()
                         .id(UUID.randomUUID()).name("Накопление").build()));
@@ -346,7 +346,7 @@ class TargetFundAccountTest {
         Account deposit = AccountFixtures.account(AccountKind.DEPOSIT, true).build();
         TargetFund f = fund(deposit.getId(), "0");
 
-        when(fundRepo.findById(f.getId())).thenReturn(Optional.of(f));
+        when(fundRepo.findForUpdate(f.getId())).thenReturn(Optional.of(f));
         when(txRepo.sumEnvelopeMovesByFundId(f.getId())).thenReturn(new BigDecimal("20000"));
         when(fundRepo.save(any(TargetFund.class))).thenAnswer(inv -> inv.getArgument(0));
 
@@ -369,7 +369,7 @@ class TargetFundAccountTest {
         Account deposit = AccountFixtures.account(AccountKind.DEPOSIT, true).build();
         TargetFund f = fund(deposit.getId(), "0");
 
-        when(fundRepo.findById(f.getId())).thenReturn(Optional.of(f));
+        when(fundRepo.findForUpdate(f.getId())).thenReturn(Optional.of(f));
         when(txRepo.sumEnvelopeMovesByFundId(f.getId())).thenReturn(BigDecimal.ZERO);
         when(fundRepo.save(any(TargetFund.class))).thenAnswer(inv -> inv.getArgument(0));
 
@@ -388,7 +388,7 @@ class TargetFundAccountTest {
         TargetFund f = fund(deposit.getId(), "0");
         f.setStatus(FundStatus.REACHED);
 
-        when(fundRepo.findById(f.getId())).thenReturn(Optional.of(f));
+        when(fundRepo.findForUpdate(f.getId())).thenReturn(Optional.of(f));
         when(txRepo.sumEnvelopeMovesByFundId(f.getId())).thenReturn(new BigDecimal("20000"));
         when(fundRepo.save(any(TargetFund.class))).thenAnswer(inv -> inv.getArgument(0));
 
@@ -406,7 +406,7 @@ class TargetFundAccountTest {
         Account deposit = AccountFixtures.account(AccountKind.DEPOSIT, true).build();
         TargetFund f = fund(deposit.getId(), "7000");
 
-        when(fundRepo.findById(f.getId())).thenReturn(Optional.of(f));
+        when(fundRepo.findForUpdate(f.getId())).thenReturn(Optional.of(f));
         when(accountRepo.findById(deposit.getId())).thenReturn(Optional.of(deposit));
         when(fundRepo.findAllByDeletedFalseOrderByPriorityAscCreatedAtAscIdAsc()).thenReturn(List.of(f));
         when(fundRepo.save(any(TargetFund.class))).thenAnswer(inv -> inv.getArgument(0));
@@ -426,7 +426,7 @@ class TargetFundAccountTest {
         // накопленное суммой движений, а они расходятся у строк, созданных до ANO-156.
         TargetFund f = fund(null, "7000");
 
-        when(fundRepo.findById(f.getId())).thenReturn(Optional.of(f));
+        when(fundRepo.findForUpdate(f.getId())).thenReturn(Optional.of(f));
         when(fundRepo.save(any(TargetFund.class))).thenAnswer(inv -> inv.getArgument(0));
 
         service.update(f.getId(), new TargetFundCreateDto("Другое имя",
@@ -459,7 +459,7 @@ class TargetFundAccountTest {
         UUID key = UUID.randomUUID();
         Account defaultAccount = AccountFixtures.defaultAccount();
         when(txRepo.findByIdempotencyKey(key)).thenReturn(Optional.empty());
-        when(fundRepo.findById(f.getId())).thenReturn(Optional.of(f));
+        when(fundRepo.findForUpdate(f.getId())).thenReturn(Optional.of(f));
         when(txRepo.sumEnvelopeMovesByFundId(f.getId())).thenReturn(new BigDecimal("5000"));
         when(accountRepo.findAllByDeletedFalseOrderBySortOrderAscNameAsc())
                 .thenReturn(List.of(defaultAccount));
