@@ -150,6 +150,7 @@ describe('П8.2: фразы окна, «на картах», «в среднем
         expect(plain(extremesPhrase(REPORT, past, TODAY))).toEqual({
             lead: 'Больше всего ушло в октябре — 72 850', rest: ', меньше всего в мае — 58 200.' });
         expect(extremesPhrase(REPORT, ['2026-10'], TODAY)).toBeNull();
+        expect(extremesPhrase(REPORT, [], TODAY)).toBeNull();
         const flat = { ...REPORT, rows: [row('TOTAL_EXPENSE', 'Расходы', [500, 500])] };
         expect(extremesPhrase(flat, ['2026-05', '2026-06'], TODAY)).toBeNull();
     });
@@ -161,9 +162,9 @@ describe('П8.2: фразы окна, «на картах», «в среднем
     ]);
 
     it('линия: у прошедших — конец месяца, у идущего — сегодня, впереди — нет', () => {
-        expect(cardsLine(REPORT.months, cards, TODAY)).toEqual([32400, 35000, 37000, 36000, 38400, 46200, 48800, null]);
+        expect(cardsLine(REPORT.months, cards)).toEqual([32400, 35000, 37000, 36000, 38400, 46200, 48800, null]);
         // Точка «сегодня» после окна (сервер добавляет её всегда) в линию окна не попадает.
-        expect(cardsLine(MONTHS.slice(0, 6), cardsByMonth([{ date: '2026-12-19', cards: 1 }]), '2026-12-19'))
+        expect(cardsLine(MONTHS.slice(0, 6), cardsByMonth([{ date: '2026-12-19', cards: 1 }])))
             .toEqual([null, null, null, null, null, null]);
     });
 

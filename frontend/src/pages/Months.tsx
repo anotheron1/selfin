@@ -442,7 +442,7 @@ export default function Months({ refreshSignal }: { refreshSignal?: number }) {
     const today = todayIso(now);
     const before = report && firstMonthInside(report.months, startDate);
     const periodLabel = PERIODS.find(p => p.value === period)!.label;
-    const line = report ? cardsLine(report.months, cards, today) : [];
+    const line = report ? cardsLine(report.months, cards) : [];
     // Лист — по имени и типу: после записи отчёт перечитан, строка — новым объектом, а лист остаётся открытым.
     const openRow = opened && report?.rows.find(r => r.type === 'CATEGORY' && r.label === opened.label && r.categoryType === opened.type);
 

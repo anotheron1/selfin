@@ -144,13 +144,12 @@ export function extremesPhrase(report: MultiMonthReport, past: string[], today: 
  */
 export const cardsByMonth = (points: { date: string; cards: number }[]) => new Map(points.map(p => [p.date.slice(0, 7), p.cards]));
 
-/** Точка линии «на картах» у месяца отчёта: впереди и до первой строки — нет. */
-export const cardsLine = (months: string[], cards: Map<string, number>, today: string): (number | null)[] =>
-    months.map(m => (monthState(m, today) === 'ahead' ? null : cards.get(m) ?? null));
+/** Точка линии «на картах» у месяца отчёта; впереди точек нет — траектория запрошена по сегодня. */
+export const cardsLine = (months: string[], cards: Map<string, number>): (number | null)[] => months.map(m => cards.get(m) ?? null);
 
 /** «На картах к концу октября — 46 200, в конце мая было 32 400.»; идущий месяц в окне — «сейчас»; точка одна — без второй половины. */
 export function cardsPhrase(months: string[], cards: Map<string, number>, today: string): Phrase | null {
-    const line = cardsLine(months, cards, today);
+    const line = cardsLine(months, cards);
     const at = months.filter((_, i) => line[i] != null);
     if (at.length === 0) return null;
     const current = today.slice(0, 7);

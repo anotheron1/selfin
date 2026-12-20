@@ -299,21 +299,29 @@ class BalanceSheetIT {
     }
 
     @Test
-    @DisplayName("траектория: обновлений остатка нет — «на картах» все записи с нуля, как у шапки (ANO-28)")
+    @DisplayName("траектория: обновлений остатка нет — «на картах» все записи с нуля, как у шапки (ANO-28); "
+            + "у конца прошлого месяца — на свою дату")
     void trajectoryCards_withoutUpdates_equalsPocketCards() throws Exception {
+        LocalDate lastMonthEnd = today.withDayOfMonth(1).minusDays(1);
+        fact(lastMonthEnd.withDayOfMonth(1), "700");
         fact(today, "1500");
 
-        assertThat(new BigDecimal(todayPoint().get("cards").asText())).isEqualByComparingTo(pocketCards())
-                .isEqualByComparingTo("-1500");
+        assertThat(new BigDecimal(pointOn(today).get("cards").asText())).isEqualByComparingTo(pocketCards())
+                .isEqualByComparingTo("-2200");
+        assertThat(new BigDecimal(pointOn(lastMonthEnd).get("cards").asText())).isEqualByComparingTo("-700");
     }
 
     // ── оснастка ─────────────────────────────────────────────────────────────
 
     private JsonNode todayPoint() throws Exception {
+        return pointOn(today);
+    }
+
+    private JsonNode pointOn(LocalDate date) throws Exception {
         JsonNode points = json(mvc.perform(get("/api/v1/capital/trajectory?from={f}&to={t}", today.minusMonths(1), today))
                 .andExpect(status().isOk())).get("points");
-        for (JsonNode p : points) if (p.get("date").asText().equals(today.toString())) return p;
-        throw new AssertionError("нет точки сегодня: " + points);
+        for (JsonNode p : points) if (p.get("date").asText().equals(date.toString())) return p;
+        throw new AssertionError("нет точки " + date + ": " + points);
     }
 
     private BigDecimal pocketCards() throws Exception {
