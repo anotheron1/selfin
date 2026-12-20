@@ -110,15 +110,17 @@ export function average(row: MultiMonthRow | undefined, past: string[], pick: 'a
 
 const rowOf = (report: MultiMonthReport, type: MultiMonthRowType) => report.rows.find(r => r.type === type);
 
-/** Первая фраза окна: «в месяц в среднем пришло, ушло, отложено»; без переводов в копилки — без «отложено». */
+/**
+ * Первая фраза окна: «в месяц в среднем пришло, ушло, отложено». Без переводов в копилки — без «отложено»; так же, если
+ * их среднее до сотен — ноль: «отложено 0 ₽» при переводе в 100 ₽ за полгода (tester на копии стенда) читалось странно.
+ */
 export function windowAverages(report: MultiMonthReport, past: string[]): { income: number; out: number; saved: number | null } | null {
     if (past.length === 0) return null;
-    const fund = rowOf(report, 'TOTAL_FUND_TRANSFER');
-    const saved = fund?.values.some(v => past.includes(v.month) && !!v.actual);
+    const saved = average(rowOf(report, 'TOTAL_FUND_TRANSFER'), past);
     return {
         income: average(rowOf(report, 'TOTAL_INCOME'), past)!,
         out: average(rowOf(report, 'TOTAL_EXPENSE'), past)!,
-        saved: saved ? average(fund, past) : null,
+        saved: saved || null,
     };
 }
 
@@ -132,8 +134,8 @@ export function extremesPhrase(report: MultiMonthReport, past: string[], today: 
     if (hi.v === lo.v) return null;
     const current = today.slice(0, 7);
     return {
-        lead: `Больше всего ушло в ${monthWord(hi.m, current, 'prep')} — ${fmtNum(hi.v)}`,
-        rest: `, меньше всего в ${monthWord(lo.m, current, 'prep')} — ${fmtNum(lo.v)}.`,
+        lead: `Больше всего ушло в ${monthWord(hi.m, current, 'prep')}\u00a0— ${fmtNum(hi.v)}`,
+        rest: `, меньше всего в ${monthWord(lo.m, current, 'prep')}\u00a0— ${fmtNum(lo.v)}.`,
     };
 }
 
@@ -154,7 +156,7 @@ export function cardsPhrase(months: string[], cards: Map<string, number>, today:
     if (at.length === 0) return null;
     const current = today.slice(0, 7);
     const first = at[0], last = at[at.length - 1];
-    const lead = `На картах ${last === current ? 'сейчас' : `к концу ${monthWord(last, current, 'gen')}`} — ${fmtNum(cards.get(last)!)}`;
+    const lead = `На картах ${last === current ? 'сейчас' : `к концу ${monthWord(last, current, 'gen')}`}\u00a0— ${fmtNum(cards.get(last)!)}`;
     return first === last
         ? { lead: `${lead}.`, rest: null }
         : { lead, rest: `, в конце ${monthWord(first, current, 'gen')} было ${fmtNum(cards.get(first)!)}.` };
@@ -179,7 +181,7 @@ export function categoryPhrase(row: MultiMonthRow, past: string[], today: string
     const lastActual = row.values.find(v => v.month === last)?.actual ?? 0;
     return {
         avg: average(row, past)!,
-        rest: `${plan > 0 ? ` — по плану ${fmtNum(plan)}` : ''}. В ${monthWord(last, today.slice(0, 7), 'prep')} — ${fmtNum(lastActual)}.`,
+        rest: `${plan > 0 ? `\u00a0— по плану ${fmtNum(plan)}` : ''}. В ${monthWord(last, today.slice(0, 7), 'prep')}\u00a0— ${fmtNum(lastActual)}.`,
     };
 }
 

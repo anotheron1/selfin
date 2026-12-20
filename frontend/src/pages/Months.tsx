@@ -359,7 +359,7 @@ export function CategoryMonthsSheet({ row, report, selected, today, category, on
                     {bars.map(b => (
                         <span key={b.m} className="relative min-w-0 flex-1">
                             {b.actual != null && <span data-bar className="absolute bottom-0 left-1/2 w-7 max-w-[70%] -translate-x-1/2 rounded-[5px]"
-                                style={{ height: pct(b.actual), background: `color-mix(in srgb, ${fill} ${b.m === selected ? 45 : 22}%, var(--sf-page))` }} />}
+                                style={{ height: pct(b.actual), background: `color-mix(in srgb, ${fill} ${b.m === selected ? 60 : 35}%, var(--sf-page))` }} />}
                         </span>
                     ))}
                 </div>

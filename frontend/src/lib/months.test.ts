@@ -143,6 +143,10 @@ describe('П8.2: фразы окна, «на картах», «в среднем
         const none = { ...REPORT, rows: REPORT.rows.map(r => r.type === 'TOTAL_FUND_TRANSFER'
             ? row('TOTAL_FUND_TRANSFER', 'Накопление', [null, null, null, null, null, null, 5000, null]) : r) };
         expect(windowAverages(none, past)?.saved).toBeNull();
+        // 100 ₽ за шесть месяцев — в среднем 17 ₽, до сотен — ноль: «отложено 0 ₽» не пишется.
+        const tiny = { ...REPORT, rows: REPORT.rows.map(r => r.type === 'TOTAL_FUND_TRANSFER'
+            ? row('TOTAL_FUND_TRANSFER', 'Накопление', [null, null, 100, null, null, null]) : r) };
+        expect(windowAverages(tiny, past)?.saved).toBeNull();
         expect(windowAverages(REPORT, [])).toBeNull();
     });
 
