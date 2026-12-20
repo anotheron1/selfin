@@ -100,6 +100,13 @@ export const canContribute = (fund: TargetFund, plan: GoalPlan | null, mainId: s
     !plan && !fund.reserve && fund.status !== 'REACHED' && !outOfPlanNote(fund) && fund.purchaseType !== 'CREDIT'
     && hasTarget(fund) && !onMain(fund.accountId, mainId);
 
+/**
+ * «Снять» у карточки (хвост спринта 9, 5.1): в копилке есть деньги, и они двигаются. НЗ без счёта — уровень, а не
+ * отложенное; цель на основной карте переводов не берёт (`TargetFundService.requireMovementDay`).
+ */
+export const canWithdraw = (fund: TargetFund, mainId: string | null): boolean =>
+    Number(fund.currentBalance) > 0 && !(fund.reserve && !fund.accountId) && !onMain(fund.accountId, mainId);
+
 /** Цель на основной карте: взносов у неё нет — переводам некуда уходить. */
 export const onMain = (accountId: string | null | undefined, mainId: string | null): boolean =>
     !!accountId && accountId === mainId;

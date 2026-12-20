@@ -118,8 +118,12 @@ export const closeHint =(s: HintsSettings, id: HintId): HintsSettings =>
 
 export const hideAllHints = (s: HintsSettings): HintsSettings => ({ ...s, off: true });
 
-/** Выключатель «Подсказки» в «Настройках»: включил — закрытые показываются снова, выключил — закрытые помнятся. */
-export const switchHints = (s: HintsSettings, on: boolean): HintsSettings => (on ? { off: false, closed: [] } : { ...s, off: true });
+/**
+ * Выключатель «Подсказки» в «Настройках»: включил — закрытые показываются снова, выключил — закрытые помнятся. «Не сейчас»
+ * у «План на <месяц>» (plan-YYYY-MM) — не подсказка первого раза, выключатель его не снимает (спека П8, 3.2).
+ */
+export const switchHints = (s: HintsSettings, on: boolean): HintsSettings =>
+    (on ? { off: false, closed: s.closed.filter(n => n.startsWith('plan-')) } : { ...s, off: true });
 
 let saving: Promise<void> = Promise.resolve();
 

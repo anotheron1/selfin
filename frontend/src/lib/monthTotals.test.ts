@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import type { AnalyticsReport, CategoryPlanFact, CategoryProgressBar, FinancialEvent, HintsSettings } from '../types/api';
+import type {
+    Account, AnalyticsReport, BalanceCheckpoint, CategoryPlanFact, CategoryProgressBar, FinancialEvent, HintsSettings, TargetFund,
+} from '../types/api';
 import {
     aheadOfPlan, beyondCredit, beyondSaved, bookingsAhead, categoryWeeks, dayPoints, diffWord, endPhrase, inOutBars,
-    incomeAhead, kindStrips, monthTotals, namePairs, recordNames, sheetHead, sheetKind, summaryPhrases, totalsEmpty, totalsRows,
+    incomeAhead, kindStrips, largest, monthBalances, monthTotals, namePairs, recordNames, sheetHead, sheetKind, summaryPhrases,
+    totalsEmpty, totalsRows,
 } from './monthTotals';
 import { firstTotals } from './hints';
 
@@ -413,5 +416,107 @@ describe('лист категории (пп. 11–14)', () => {
             .toEqual({ sub: 'ноябрь · ожидание · месяц идёт, к концу ~16 200', plan: 'по плану около 15 000' });
         expect(plain(sheetHead({ type: 'INCOME', priority: 'HIGH', fact: 6000, plan: 0, forecast: null }, 'past', 'октябрь')))
             .toEqual({ sub: 'октябрь · доход', plan: 'без плана' });
+    });
+});
+
+// ── П8 спринта 9: «обычно ~», «Крупное — кроме броней», «Остатки — из банка» (спека 2026-12-18, 3.3–3.5) ──────────
+
+describe('«обычно ~» в пояснении строки (П8, 3.3)', () => {
+    const r = report([
+        row({ categoryName: 'Продукты', planned: 14000, fact: 17300, priority: 'MEDIUM' }),
+        row({ categoryName: 'Аренда', planned: 25000, fact: 25000 }),
+        row({ categoryName: 'Зарплата', type: 'INCOME', planned: 75000, fact: 75000, priority: 'MEDIUM' }),
+    ]);
+    const usual = (name: string) => ({ Продукты: 17000, Аренда: 25000, Зарплата: 75000 } as Record<string, number>)[name] ?? null;
+    const notes = (state: 'past' | 'now') => plain(totalsRows(r, [], 'EXPENSE', state, '2026-11-12', [], usual).map(x => x.note));
+
+    it('после разницы, перед записями — только у ожидания прошедшего месяца', () => {
+        expect(notes('past')).toEqual(['план 25 000 · ±0', 'план 14 000 · +3 300 · обычно ~17 000']);
+        expect(notes('now')).toEqual(['план 25 000', 'план 14 000']);
+        expect(plain(totalsRows(r, [], 'INCOME', 'past', '2026-11-12', [], usual).map(x => x.note))).toEqual(['план 75 000 · ±0']);
+    });
+
+    it('нет числа — нет и слова', () => {
+        expect(plain(totalsRows(r, [], 'EXPENSE', 'past', '2026-11-12', [], () => null).map(x => x.note))).toEqual(['план 25 000 · ±0', 'план 14 000 · +3 300']);
+    });
+});
+
+describe('«Крупное — кроме броней» (П8, 3.4)', () => {
+    const fact = (over: Partial<FinancialEvent>) => ev({ priority: 'MEDIUM', categoryName: 'Продукты', ...over });
+
+    it('вид — у самой записи: ожидание в категории брони входит, бронь — нет; хотелка входит', () => {
+        const list = largest([
+            ev({ factAmount: 25000, description: 'Аренда' }),
+            ev({ factAmount: 2400, description: 'Леруа', priority: 'MEDIUM', date: '2026-10-09' }),
+            fact({ factAmount: 3500, description: 'Концерт', categoryName: 'Досуг и поездки', priority: 'LOW', date: '2026-10-18' }),
+        ]);
+        expect(list.map(b => [b.name, b.category, b.amount, b.date])).toEqual([
+            ['Концерт', 'Досуг и поездки', 3500, '2026-10-18'], ['Леруа', 'Жильё и быт', 2400, '2026-10-09'],
+        ]);
+    });
+
+    it('без покупок частями, переводов в копилки, доходов и планов без записи; пять; равные — раньше по дате', () => {
+        const list = largest([
+            fact({ factAmount: 64000, description: 'Ноутбук', onCredit: true }),
+            ev({ type: 'FUND_TRANSFER', factAmount: 8000, priority: 'MEDIUM' }),
+            fact({ type: 'INCOME', factAmount: 6000 }),
+            fact({ eventKind: 'PLAN', plannedAmount: 9000 }),
+            fact({ factAmount: 1900, description: 'Ozon', date: '2026-10-27' }),
+            fact({ factAmount: 1900, description: 'Анализы', date: '2026-10-21' }),
+            fact({ factAmount: 2300, date: '2026-10-05' }),
+            fact({ factAmount: 2000, description: 'Перекрёсток' }),
+            fact({ factAmount: 2100, description: 'Магнит' }),
+            fact({ factAmount: 500, description: 'Кофе' }),
+        ]);
+        expect(list.map(b => b.name)).toEqual(['Продукты', 'Магнит', 'Перекрёсток', 'Анализы', 'Ozon']);
+    });
+});
+
+describe('«Остатки — из банка» (П8, 3.5)', () => {
+    const acc = (over: Partial<Account>): Account => ({
+        id: 'a-main', name: 'Основная', kind: 'DEBIT', trackBalance: true, purposeCategoryId: null, purposeCategoryName: null,
+        creditLimit: null, availableFloor: null, isDefault: true, sortOrder: 0, balance: null, balanceDate: null, debt: null,
+        allocatedThisMonth: null, floorSuggestion: null, ...over,
+    });
+    const cp = (accountId: string, date: string, amount: number): BalanceCheckpoint => ({
+        id: `${accountId}-${date}`, date, amount, accountId, accountName: '', createdAt: `${date}T10:00:00`, computedBalance: null, drift: null,
+    });
+    const ACCOUNTS = [
+        acc({ id: 'a-save', name: 'Накопительная', kind: 'DEPOSIT', isDefault: false }),
+        acc({ id: 'a-credit', name: 'Кредитка', kind: 'CREDIT', isDefault: false, creditLimit: 150000 }),
+        acc({}),
+        acc({ id: 'a-quiet', name: 'Вторая', isDefault: false }),
+    ];
+    const fund = (name: string, accountId: string | null) => ({ name, accountId }) as TargetFund;
+
+    it('в порядке «Денег»; «было» — до 1-го числа, без него — первое в месяце; одно обновление — одно число; долг — от лимита', () => {
+        const lines = plain(monthBalances(ACCOUNTS, [
+            cp('a-main', '2026-09-28', 38400), cp('a-main', '2026-10-12', 40000), cp('a-main', '2026-10-28', 46200),
+            cp('a-credit', '2026-10-28', 96000),
+            cp('a-save', '2026-10-01', 150000), cp('a-save', '2026-10-28', 160000),
+            cp('a-quiet', '2026-09-10', 5000),
+        ], [fund('Отпуск', 'a-save'), fund('НЗ', 'a-save'), fund('Ремонт', null)], '2026-10'));
+        expect(lines).toEqual([
+            { name: 'Основная', value: '38 400 → 46 200', note: 'обновлено 28 сент. и 28 окт.' },
+            { name: 'Кредитка', value: 'долг 54 000', note: 'обновлено 28 окт.' },
+            { name: 'Накопительная', value: '150 000 → 160 000', note: 'обновлено 1 и 28 окт. · копилки «Отпуск», «НЗ»' },
+        ]);
+    });
+
+    it('долг кредитки «было → стало», не ниже нуля; без обновлений в месяце — строки нет', () => {
+        expect(plain(monthBalances(ACCOUNTS, [cp('a-credit', '2026-10-01', 160000), cp('a-credit', '2026-10-28', 96000)], [], '2026-10')))
+            .toEqual([{ name: 'Кредитка', value: 'долг 0 → долг 54 000', note: 'обновлено 1 и 28 окт.' }]);
+        expect(monthBalances(ACCOUNTS, [cp('a-main', '2026-09-28', 38400)], [], '2026-10')).toEqual([]);
+    });
+
+    it('до месяца обновлений нет — «было» первое в месяце; обновление 1-го числа — «было» оно, а не прежнее', () => {
+        expect(plain(monthBalances([acc({})], [cp('a-main', '2026-10-05', 30000), cp('a-main', '2026-10-12', 31000), cp('a-main', '2026-10-28', 46200)], [], '2026-10')))
+            .toEqual([{ name: 'Основная', value: '30 000 → 46 200', note: 'обновлено 5 и 28 окт.' }]);
+        expect(plain(monthBalances([acc({})], [cp('a-main', '2026-09-28', 38400), cp('a-main', '2026-10-01', 39000), cp('a-main', '2026-10-28', 46200)], [], '2026-10')))
+            .toEqual([{ name: 'Основная', value: '39 000 → 46 200', note: 'обновлено 1 и 28 окт.' }]);
+    });
+
+    it('карта, которой нет среди живых, — не в списке', () => {
+        expect(monthBalances([acc({})], [cp('a-gone', '2026-10-05', 1000), cp('a-main', '2026-10-05', 500)], [], '2026-10').map(l => l.name)).toEqual(['Основная']);
     });
 });
