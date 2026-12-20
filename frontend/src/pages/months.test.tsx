@@ -264,6 +264,8 @@ describe('П8.2: три фразы окна (п. 4.1)', () => {
 
     it('прошедших месяцев нет — плашки нет', () => {
         expect(render(<WindowPlate report={REPORT} today="2026-08-10" cards={cards} />)).toBe('');
+        // Окно целиком до первой строки: бэк отдаёт месяцы с первой строки человека — отчёт пуст (спека, раздел 6).
+        expect(render(<WindowPlate report={{ months: [], rows: [] }} today="2026-11-19" cards={cards} />)).toBe('');
     });
 });
 
