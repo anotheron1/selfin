@@ -3,9 +3,12 @@ import { useSearchParams } from 'react-router-dom';
 import { ChevronRight } from 'lucide-react';
 import { Button, buttonVariants, Plate } from '@/ds';
 import { cn } from '@/lib/utils';
-import { fetchAnalyticsReport, fetchDashboard, fetchEventMonths, fetchEvents } from '../api';
+import {
+    fetchAccounts, fetchAnalyticsReport, fetchCheckpoints, fetchDashboard, fetchEventMonths, fetchEvents, fetchFunds, fetchMultiMonthReport,
+} from '../api';
 import { CHANGED } from '../api/client';
 import CategorySheet, { DayChart } from '../components/analytics/CategorySheet';
+import { loadPlanHints, PlanHintsPlate, PutSheet, type PlanHintsData } from '../components/analytics/PlanHints';
 import QuickAddModal from '../components/Fab';
 import MonthPicker from '../components/journal/MonthPicker';
 import { DayHint } from '../components/today/HintBubble';
@@ -16,10 +19,13 @@ import { journalLink } from '../lib/journalSearch';
 import { monthParam, monthState, ym, type MonthState } from '../lib/months';
 import {
     aheadOfPlan, beyondCredit, beyondSaved, bookingsAhead, categoryWeeks, dayPoints, diffWord, endPhrase, inOutBars,
-    incomeAhead, kindOf, kindStrips, monthTotals, namePairs, recordNames, sheetHead, sheetKind, summaryPhrases, totalsEmpty,
-    totalsRows, type KindKey, type Phrase, type Totals, type TotalsRow,
+    incomeAhead, kindOf, kindStrips, largest, monthBalances, monthTotals, namePairs, recordNames, sheetHead, sheetKind,
+    summaryPhrases, totalsEmpty, totalsRows, type KindKey, type Phrase, type Totals, type TotalsRow,
 } from '../lib/monthTotals';
-import type { AnalyticsReport, CategoryProgressBar, FinancialEvent, HintsSettings } from '../types/api';
+import { addMonth, closePlanHints, planHintsClosed, usualNote, type PlanHint } from '../lib/planHints';
+import type {
+    Account, AnalyticsReport, BalanceCheckpoint, CategoryProgressBar, FinancialEvent, HintsSettings, MultiMonthReport, TargetFund,
+} from '../types/api';
 
 /**
  * «Итоги месяца» — вторая вкладка «Журнала» (срез 5, пп. 5–14; решения 66, 67, 70, 71; доски S5-B1, S5-W1, S5-W3, S5-W4,
@@ -41,7 +47,15 @@ const LINE: Record<KindKey, string> = { bron: 'var(--sf-kind-bron)', ozh: 'var(-
 
 type Sheet = { name: string; type: 'EXPENSE' | 'INCOME' } | 'days';
 
-interface Loaded { month: string; report: AnalyticsReport; events: FinancialEvent[]; bars: CategoryProgressBar[] }
+interface Loaded {
+    month: string; report: AnalyticsReport; events: FinancialEvent[]; bars: CategoryProgressBar[];
+    /** П8: отчёт по месяцам за три месяца до этого — «обычно ~» (3.3); не пришёл — «обычно» нет. */
+    multi?: MultiMonthReport | null;
+    /** П8: подсказки к плану — только у последнего прошедшего месяца (3.2). */
+    plan?: PlanHintsData | null;
+    /** П8: карты, их обновления и копилки — «Остатки — из банка» (3.5). */
+    cards?: { accounts: Account[]; checkpoints: BalanceCheckpoint[]; funds: TargetFund[] } | null;
+}
 
 function Title({ children }: { children: React.ReactNode }) {
     return <h2 className="flex min-h-[26px] items-center text-sf-button font-semibold">{children}</h2>;
@@ -193,6 +207,7 @@ export function TotalsBody(props: TotalsProps) {
 function TotalsView({ month, today, data, hints, onHints, onGo, category, onCategoryClosed, onAdd }: TotalsProps & { onAdd: () => void }) {
     const [sheet, setSheet] = useState<Sheet | null>(() => (category ? { name: category, type: 'EXPENSE' } : null));
     const closeSheet = () => { setSheet(null); if (category) onCategoryClosed(); };
+    const [putting, setPutting] = useState<PlanHint | null>(null);
 
     const [year, mon] = month.split('-').map(Number);
     const state: MonthState = monthState(month, today);
@@ -243,7 +258,14 @@ function TotalsView({ month, today, data, hints, onHints, onGo, category, onCate
         incomeAhead: incomeAhead(events, today), ahead: aheadOfPlan(report), bookings: bookingsAhead(events, today),
     });
     const end = endPhrase(totals, state);
-    const out = totalsRows(report, events, 'EXPENSE', state, today, bars);
+    const { multi, plan, cards } = data;
+    const usual = multi ? (name: string) => usualNote({ month, firstRowDate: report.firstRowDate, multi, category: name }) : undefined;
+    const out = totalsRows(report, events, 'EXPENSE', state, today, bars, usual);
+    // «План на ноябрь» (П8, 3.2): «Не сейчас» помнит бэк; выключатель «Скрыть все» на плашку не действует.
+    const planned = plan && plan.month === month && hints != null && !planHintsClosed(hints, month) ? plan.hints : [];
+    const nextName = new Date(year, mon, 1).toLocaleDateString('ru-RU', { month: 'long' });
+    const big = largest(events);
+    const balances = cards && state !== 'ahead' ? monthBalances(cards.accounts, cards.checkpoints, cards.funds, month) : [];
     const income = totalsRows(report, events, 'INCOME', state, today, bars);
     const strips = kindStrips(report.priorityBreakdown);
     const saved = beyondSaved(events);
@@ -280,6 +302,10 @@ function TotalsView({ month, today, data, hints, onHints, onGo, category, onCate
                         </Plate>
                         {bubble('totals', TOTALS_HINT, 'left-[60px]', 'left-2 right-2 top-full mt-2 lg:right-auto lg:w-[360px]')}
                     </div>
+                    {planned.length > 0 && (
+                        <PlanHintsPlate title={`План на ${nextName}`} hints={planned} onPut={setPutting}
+                            onLater={() => onHints(closePlanHints(hints!, month))} />
+                    )}
                     {out.length > 0 && (
                         <Plate className="flex flex-col lg:px-[18px]">
                             <Title>Куда ушло</Title>
@@ -313,11 +339,31 @@ function TotalsView({ month, today, data, hints, onHints, onGo, category, onCate
                             </div>
                         </Plate>
                     )}
+                    {big.length > 0 && (
+                        <Plate className="flex flex-col lg:px-[18px]">
+                            <Title>Крупное в {IN[mon - 1]} — кроме броней</Title>
+                            {big.map(b => (
+                                <Line key={b.id} mark={FILL[kindOf(b.priority)]} name={b.name} amount={fmtAmount(b.amount)}
+                                    note={`${b.category} · ${fmtDayShort(b.date)}`} onClick={() => setSheet({ name: b.category, type: 'EXPENSE' })} />
+                            ))}
+                            <p className="mt-1 text-sf-label text-sf-muted">
+                                Брони — в «Куда ушло».{report.creditPurchases.length > 0 && ' Покупки частями — в «Кроме этого».'}
+                                {state === 'now' && <><br />пока — с {fmtDayShort(`${month}-01`)} по сегодня</>}
+                            </p>
+                        </Plate>
+                    )}
                     {(saved || credit) && (
                         <div className="flex flex-col rounded-sf-plate border border-sf-rule px-4 py-3.5 lg:px-[18px]">
                             <Title>Кроме этого — в «Ушло» не входит</Title>
                             {saved && <Line name="Отложено в копилки" amount={fmtAmount(saved.total)} note={saved.note} />}
                             {credit && <Line name="Куплено частями" amount={fmtAmount(credit.total)} note={credit.note} />}
+                        </div>
+                    )}
+                    {balances.length > 0 && (
+                        <div className="flex flex-col rounded-sf-plate border border-sf-rule px-4 py-3.5 lg:px-[18px]">
+                            <Title>Остатки {state === 'now' ? `с ${fmtDayShort(`${month}-01`)}` : `за ${monthName}`} — из банка</Title>
+                            <p className="text-sf-label text-sf-muted">как менялись остатки карт по обновлениям; траты по картам selfin не разносит</p>
+                            {balances.map(b => <Line key={b.name} name={b.name} amount={b.value} note={b.note} />)}
                         </div>
                     )}
                     <Plate className="hidden flex-col gap-2.5 lg:flex lg:px-[18px]">
@@ -334,6 +380,7 @@ function TotalsView({ month, today, data, hints, onHints, onGo, category, onCate
                     total={totals.out.fact} plan={totalNote(totals.out)} chart={daysChart} onClose={closeSheet} />
             )}
             {picked && <RowSheet row={picked} month={month} today={today} state={state} events={events} onClose={closeSheet} />}
+            {putting && plan && <PutSheet hint={putting} ahead={plan.ahead} today={today} onClose={() => setPutting(null)} />}
         </>
     );
 }
@@ -378,16 +425,26 @@ export default function Analytics({ refreshSignal }: { refreshSignal?: number })
     useEffect(() => {
         let live = true;
         const last = new Date(year, mon, 0).getDate();
+        const before = addMonth(month, -1);
+        const beforeLast = new Date(+before.slice(0, 4), +before.slice(5, 7), 0).getDate();
+        // П8 — дополнения экрана: не пришли — их на экране нет, сам экран от них не зависит.
         Promise.all([
             fetchAnalyticsReport(`${month}-01`),
             fetchEvents(`${month}-01`, `${month}-${last}`),
             // «К концу ~» — только у идущего месяца: прогноз дашборда считает текущий (задача 3.1).
             month === current ? fetchDashboard().then(d => d.progressBars, () => [] as CategoryProgressBar[]) : Promise.resolve([]),
-        ]).then(
-            ([report, events, bars]) => { if (live) { setLoaded({ month, report, events, bars }); setFailed(null); } },
-            () => { if (live) setFailed(month); });
+            month < current ? fetchMultiMonthReport(`${addMonth(month, -3)}-01`, `${before}-${beforeLast}`).catch(() => null) : Promise.resolve(null),
+            month <= current
+                ? Promise.all([fetchAccounts(), fetchCheckpoints(), fetchFunds()])
+                    .then(([accounts, checkpoints, f]) => ({ accounts, checkpoints, funds: f.funds }), () => null)
+                : Promise.resolve(null),
+        ]).then(async ([report, events, bars, multi, cards]) => {
+            const plan = month === addMonth(current, -1) && multi
+                ? await loadPlanHints(today, { report, events, multi }).catch(() => null) : null;
+            if (live) { setLoaded({ month, report, events, bars, multi, plan, cards }); setFailed(null); }
+        }, () => { if (live) setFailed(month); });
         return () => { live = false; };
-    }, [month, year, mon, current, refreshSignal, again]);
+    }, [month, year, mon, current, today, refreshSignal, again]);
 
     useEffect(() => {
         const reload = () => setAgain(n => n + 1);

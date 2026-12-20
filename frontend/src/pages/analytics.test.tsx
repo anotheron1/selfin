@@ -8,7 +8,10 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { StaticRouter } from 'react-router-dom/server';
 import { TotalsBody } from './Analytics';
 import { DayChart } from '../components/analytics/CategorySheet';
-import type { AnalyticsReport, CategoryPlanFact, FinancialEvent, HintsSettings } from '../types/api';
+import type { PlanHint } from '../lib/planHints';
+import type {
+    Account, AnalyticsReport, BalanceCheckpoint, CategoryPlanFact, FinancialEvent, HintsSettings, MultiMonthReport,
+} from '../types/api';
 
 const text = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/&nbsp;|\s+/g, ' ').trim();
 const render = (node: React.ReactNode) =>
@@ -168,5 +171,82 @@ describe('сторожа по исходнику', () => {
 
     it('старое ушло: раскрытие, таблица план-факт, полосы и «Структура месяца» (задача 3.9)', () => {
         expect(src).not.toMatch(/showPlanFact|PlanFactSection|PlanFactGroup|CategoryProgressSection|BudgetStructureSection|ОТЧЁТ ПЛАН-ФАКТ/);
+    });
+});
+
+// ── П8 спринта 9 (спека 2026-12-18-p8-totals-design.md, 3.1–3.6; доски P8-A1, P8-X1, P8-S2, P8-S3) ────────────────
+
+describe('П8: «План на ноябрь», «обычно ~», «Крупное», «Остатки»', () => {
+    const hint = (category: string, gap: number, over: Partial<PlanHint> = {}): PlanHint => ({
+        category, categoryId: `c-${category}`, row: null, current: null, usual: { avg: 2000, months: [] }, amount: 2000, gap, ...over,
+    });
+    const HINTS = [
+        hint('Покупки', 2000),
+        hint('Продукты', 1866, { row: ev({ eventKind: 'PLAN', recurringFrequency: 'WEEKLY', plannedAmount: 3500 }), current: 3500, amount: 3900 }),
+        hint('Транспорт', 500, { row: ev({ eventKind: 'PLAN', recurringFrequency: 'MONTHLY', plannedAmount: 3000 }), current: 3000, amount: 2500 }),
+        hint('Кафе и доставка', 400),
+    ];
+    const MULTI: MultiMonthReport = { months: ['2026-07', '2026-08', '2026-09'], rows: [{
+        type: 'CATEGORY', label: 'Продукты', categoryType: 'EXPENSE',
+        values: [['2026-07', 17000], ['2026-08', 16900], ['2026-09', 17200]].map(([month, actual]) => ({ month: month as string, planned: 0, actual: actual as number })),
+    }] };
+    const CARDS = {
+        accounts: [{ id: 'a-main', name: 'Основная', kind: 'DEBIT', trackBalance: true, isDefault: true } as Account],
+        checkpoints: [
+            { id: 'k1', date: '2026-10-01', amount: 38400, accountId: 'a-main', createdAt: '2026-10-01T09:00:00' },
+            { id: 'k2', date: '2026-10-28', amount: 46200, accountId: 'a-main', createdAt: '2026-10-28T09:00:00' },
+            { id: 'k3', date: '2026-11-10', amount: 48800, accountId: 'a-main', createdAt: '2026-11-10T09:00:00' },
+        ] as BalanceCheckpoint[],
+        funds: [],
+    };
+    const p8 = (month: string, hints: HintsSettings | null, rep: AnalyticsReport = { ...OCT, firstRowDate: '2026-06-02' }, events = OCT_EVENTS) => render(
+        <TotalsBody month={month} today="2026-11-12" hints={hints} onHints={() => {}} onGo={() => {}} category={null} onCategoryClosed={() => {}}
+            data={{ report: rep, events, bars: [], multi: MULTI, cards: CARDS, plan: { month: '2026-10', hints: HINTS, ahead: [] } }} />);
+
+    it('у последнего прошедшего месяца — после итога, три строки и «и ещё одна»; «Не сейчас»', () => {
+        const t = text(p8('2026-10', ON));
+        expect(t).toMatch(/Чем кончился октябрь .* План на ноябрь Не сейчас сколько обычно уходит — и сколько стоит в плане\. Решаешь ты /);
+        expect(t).toContain('Покупки без плана, обычно ~2 000 Поставить в план');
+        expect(t).toContain('Продукты обычно ~3 900 в неделю, по плану 3 500 Поставить 3 900');
+        expect(t).toContain('Транспорт обычно ~2 500, по плану 3 000 Поставить 2 500');
+        expect(t).toContain('и ещё одна — Кафе и доставка ›');
+        expect(t).not.toContain('Кафе и доставка без плана');
+        expect(t.indexOf('План на ноябрь')).toBeLessThan(t.indexOf('Куда ушло'));
+    });
+
+    it('«Не сейчас» нажато — плашки нет; «Скрыть все» на неё не действует; настройки не пришли — нет', () => {
+        expect(text(p8('2026-10', { off: false, closed: ['plan-2026-10'] }))).not.toContain('План на ноябрь');
+        expect(text(p8('2026-10', { off: true, closed: ['plan-2026-09'] }))).toContain('План на ноябрь');
+        expect(text(p8('2026-10', null))).not.toContain('План на ноябрь');
+    });
+
+    it('«обычно ~» — в пояснении ожидания прошедшего месяца, после разницы', () => {
+        expect(text(p8('2026-10', ON))).toContain('Продукты 17 300 ₽ план 15 000 · +2 300 · обычно ~17 000 · Пятёрочка');
+    });
+
+    it('«Крупное в октябре — кроме броней» и «Остатки за октябрь — из банка» — справа, после «Откуда пришло»', () => {
+        const t = text(p8('2026-10', ON));
+        expect(t).toContain('Крупное в октябре — кроме броней Пятёрочка 17 300 ₽ Продукты · 10 окт. Брони — в «Куда ушло».');
+        expect(t).not.toMatch(/Крупное[^Б]*Аренда/);
+        expect(t).not.toContain('пока —');
+        expect(t).toContain('Остатки за октябрь — из банка как менялись остатки карт по обновлениям; траты по картам selfin не разносит Основная 38 400 → 46 200 обновлено 1 и 28 окт.');
+        expect(t.indexOf('Откуда пришло')).toBeLessThan(t.indexOf('Крупное в октябре'));
+        expect(t.indexOf('Крупное в октябре')).toBeLessThan(t.indexOf('Остатки за октябрь'));
+    });
+
+    it('месяц идёт (P8-S2): подсказки и «обычно» нет; крупное — «пока — с 1 нояб. по сегодня», «Остатки с 1 нояб.»', () => {
+        const nov = report([row({ categoryName: 'Продукты', planned: 15000, fact: 2600, priority: 'MEDIUM' })]);
+        const t = text(p8('2026-11', ON, nov, [ev({ categoryName: 'Продукты', priority: 'MEDIUM', factAmount: 2600, date: '2026-11-09', description: 'Перекрёсток' })]));
+        expect(t).not.toMatch(/План на|обычно/);
+        expect(t).toContain('Крупное в ноябре — кроме броней Перекрёсток 2 600 ₽ Продукты · 9 нояб. Брони — в «Куда ушло». пока — с 1 нояб. по сегодня');
+        expect(t).toContain('Остатки с 1 нояб. — из банка');
+        expect(t).toContain('Основная 46 200 → 48 800 обновлено 28 окт. и 10 нояб.');
+    });
+
+    it('у сентября — ни подсказок, ни своих данных П8 без них; покупки частями — строкой под крупным', () => {
+        const sep = text(p8('2026-09', ON, { ...OCT, creditPurchases: [{ description: 'Ноутбук', categoryName: 'Продукты', amount: 64000, date: '2026-09-07' }] }));
+        expect(sep).not.toContain('План на');
+        expect(sep).toContain('Брони — в «Куда ушло». Покупки частями — в «Кроме этого».');
+        expect(sep).not.toContain('Остатки за сентябрь');
     });
 });
