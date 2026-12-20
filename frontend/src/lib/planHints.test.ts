@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AnalyticsReport, CategoryPlanFact, FinancialEvent, MultiMonthReport } from '../types/api';
 import {
-    closePlanHints, hintLine, planHints, planHintsClosed, putShifts, roundUsual, seriesFrom, shownHints, usualNote, usualOf,
+    closePlanHints, hintLine, planHints, planHintsClosed, putShifts, putWrite, roundUsual, seriesFrom, shownHints, usualNote, usualOf,
     type PlanHint,
 } from './planHints';
 import { trajectoryShift } from './quickAdd';
@@ -111,6 +111,12 @@ describe('planHints — каждое условие (раздел 9)', () => {
         expect(only('Продукты', { events: [...BASE.events, weekRow('2026-10-07', { recurringRuleId: 'r-other' })] })).toEqual([]);
         // серия — бронью в категории-ожидании: это не ожидание
         expect(only('Продукты', { events: [...BASE.events.filter(e => e.recurringRuleId !== 'r-food'), ...FOOD_OCT.map(e => ({ ...e, priority: 'HIGH' as const }))] })).toEqual([]);
+    });
+
+    it('серию после месяца переделали в бронь или хотелку — строку впереди не правим (ревью #310)', () => {
+        for (const priority of ['HIGH', 'LOW'] as const) {
+            expect(only('Продукты', { ahead: BASE.ahead.map(e => (e.recurringRuleId === 'r-food' ? { ...e, priority } : e)) })).toEqual([]);
+        }
     });
 
     it('у серии впереди нет строки — подсказки нет, и «без плана» тоже нет', () => {
@@ -248,5 +254,30 @@ describe('лист «Поставить»: что станет со «Свобо
     it('с какой строки: ближайшая от сегодня, прошедшие этого месяца не трогаем', () => {
         expect(seriesFrom(food, BASE.ahead, TODAY)).toEqual({ first: '2026-11-16', past: ['2026-11-02', '2026-11-09'] });
         expect(seriesFrom(buy, BASE.ahead, TODAY)).toEqual({ first: '2026-12-01', past: [] });
+    });
+
+    it('с какой строки: сегодняшняя с записью или исполненная — не первая, правка начнётся со следующей (ревью #310)', () => {
+        const paid = BASE.ahead.map(e => (e.date === '2026-11-16' ? { ...e, linkedFactsCount: 1, linkedFactsAmount: 1200 }
+            : e.date === '2026-11-23' ? { ...e, status: 'EXECUTED' as const } : e));
+        expect(seriesFrom(food, paid, TODAY).first).toBe('2026-11-30');
+    });
+});
+
+describe('лист «Поставить»: что пишет (3.2)', () => {
+    const [buy, food] = planHints(BASE);
+
+    it('серия — «Этот и дальше» с ближайшей строки: сумма новая, вид, описание и конец серии — как были', () => {
+        const hint = { ...food, row: { ...food.row!, description: 'Перекрёсток', recurringEndDate: '2027-06-28' } };
+        const w = putWrite(hint, 3900, '2026-11-16');
+        expect(w.id).toBe(food.row!.id);
+        expect(w.dto).toMatchObject({ date: '2026-11-16', categoryId: 'c-food', type: 'EXPENSE', plannedAmount: 3900, priority: 'MEDIUM',
+            description: 'Перекрёсток', recurring: { frequency: 'WEEKLY', endDate: '2027-06-28' } });
+    });
+
+    it('без плана — новая ежемесячная серия ожидания с 1-го следующего месяца, бессрочно', () => {
+        const w = putWrite(buy, 2000, seriesFrom(buy, BASE.ahead, TODAY).first);
+        expect(w.id).toBeNull();
+        expect(w.dto).toEqual({ date: '2026-12-01', categoryId: 'c-buy', type: 'EXPENSE', plannedAmount: 2000, priority: 'MEDIUM',
+            recurring: { frequency: 'MONTHLY', dayOfMonth: 1, monthOfYear: null, endDate: null, startDate: '2026-12-01' } });
     });
 });

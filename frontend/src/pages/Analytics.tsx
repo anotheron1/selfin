@@ -220,17 +220,30 @@ function TotalsView({ month, today, data, hints, onHints, onGo, category, onCate
     const recorded = events.some(e => e.factAmount != null);
     const empty = totalsEmpty({ month, today, firstRowDate: report.firstRowDate, recorded });
     const hasPlan = report.planFact.categories.some(c => c.planned > 0);
+    const { cards } = data;
+    const balances = cards && state !== 'ahead' ? monthBalances(cards.accounts, cards.checkpoints, cards.funds, month) : [];
+    // Остатки карт — не записи: у месяца без записей (и раньше первой) обновления остатков тоже показываются.
+    const balancesPlate = balances.length > 0 && (
+        <div className="flex flex-col rounded-sf-plate border border-sf-rule px-4 py-3.5 lg:px-[18px]">
+            <Title>Остатки {state === 'now' ? `с ${fmtDayShort(`${month}-01`)}` : `за ${monthName}`} — из банка</Title>
+            <p className="text-sf-label text-sf-muted">как менялись остатки карт по обновлениям; траты по картам selfin не разносит</p>
+            {balances.map(b => <Line key={b.name} name={b.name} amount={b.value} note={b.note} />)}
+        </div>
+    );
 
     if (empty === 'before') {
         const first = report.firstRowDate!;
         const firstMonth = first.slice(0, 7);
         return (
-            <div className="mt-4 flex flex-col items-start gap-2 rounded-sf-plate border border-sf-rule px-[18px] pb-4 pt-[18px] lg:max-w-[700px]">
-                <Title>В {IN[mon - 1]} записей нет</Title>
-                <p className="text-sf-control leading-[1.45]">selfin считает с {fmtDayShort(first)} — с первой записи.</p>
-                <button type="button" onClick={() => onGo(firstMonth)} className={cn(buttonVariants({ variant: 'soft', size: 'm' }), 'gap-1.5')}>
-                    <ChevronRight size={18} strokeWidth={2} aria-hidden="true" />К {TO[Number(firstMonth.slice(5)) - 1]}
-                </button>
+            <div className="mt-4 flex flex-col gap-3 lg:max-w-[700px]">
+                <div className="flex flex-col items-start gap-2 rounded-sf-plate border border-sf-rule px-[18px] pb-4 pt-[18px]">
+                    <Title>В {IN[mon - 1]} записей нет</Title>
+                    <p className="text-sf-control leading-[1.45]">selfin считает с {fmtDayShort(first)} — с первой записи.</p>
+                    <button type="button" onClick={() => onGo(firstMonth)} className={cn(buttonVariants({ variant: 'soft', size: 'm' }), 'gap-1.5')}>
+                        <ChevronRight size={18} strokeWidth={2} aria-hidden="true" />К {TO[Number(firstMonth.slice(5)) - 1]}
+                    </button>
+                </div>
+                {balancesPlate}
             </div>
         );
     }
@@ -249,6 +262,7 @@ function TotalsView({ month, today, data, hints, onHints, onGo, category, onCate
                         </Plate>
                     )}
                 {hasPlan && <PlanPlate title={`В плане на ${monthName}`} report={report} events={events} today={today} />}
+                {balancesPlate}
             </div>
         );
     }
@@ -258,14 +272,13 @@ function TotalsView({ month, today, data, hints, onHints, onGo, category, onCate
         incomeAhead: incomeAhead(events, today), ahead: aheadOfPlan(report), bookings: bookingsAhead(events, today),
     });
     const end = endPhrase(totals, state);
-    const { multi, plan, cards } = data;
+    const { multi, plan } = data;
     const usual = multi ? (name: string) => usualNote({ month, firstRowDate: report.firstRowDate, multi, category: name }) : undefined;
     const out = totalsRows(report, events, 'EXPENSE', state, today, bars, usual);
     // «План на ноябрь» (П8, 3.2): «Не сейчас» помнит бэк; выключатель «Скрыть все» на плашку не действует.
     const planned = plan && plan.month === month && hints != null && !planHintsClosed(hints, month) ? plan.hints : [];
     const nextName = new Date(year, mon, 1).toLocaleDateString('ru-RU', { month: 'long' });
     const big = largest(events);
-    const balances = cards && state !== 'ahead' ? monthBalances(cards.accounts, cards.checkpoints, cards.funds, month) : [];
     const income = totalsRows(report, events, 'INCOME', state, today, bars);
     const strips = kindStrips(report.priorityBreakdown);
     const saved = beyondSaved(events);
@@ -359,13 +372,7 @@ function TotalsView({ month, today, data, hints, onHints, onGo, category, onCate
                             {credit && <Line name="Куплено частями" amount={fmtAmount(credit.total)} note={credit.note} />}
                         </div>
                     )}
-                    {balances.length > 0 && (
-                        <div className="flex flex-col rounded-sf-plate border border-sf-rule px-4 py-3.5 lg:px-[18px]">
-                            <Title>Остатки {state === 'now' ? `с ${fmtDayShort(`${month}-01`)}` : `за ${monthName}`} — из банка</Title>
-                            <p className="text-sf-label text-sf-muted">как менялись остатки карт по обновлениям; траты по картам selfin не разносит</p>
-                            {balances.map(b => <Line key={b.name} name={b.name} amount={b.value} note={b.note} />)}
-                        </div>
-                    )}
+                    {balancesPlate}
                     <Plate className="hidden flex-col gap-2.5 lg:flex lg:px-[18px]">
                         <div>
                             <Title>{Month} по дням</Title>
@@ -427,7 +434,8 @@ export default function Analytics({ refreshSignal }: { refreshSignal?: number })
         const last = new Date(year, mon, 0).getDate();
         const before = addMonth(month, -1);
         const beforeLast = new Date(+before.slice(0, 4), +before.slice(5, 7), 0).getDate();
-        // П8 — дополнения экрана: не пришли — их на экране нет, сам экран от них не зависит.
+        // П8 — дополнения экрана: ошибка любого — его на экране нет, экран не ломается. Ждём их вместе с отчётом, чтобы
+        // плашки не вставали позже и не сдвигали прочитанное; у последнего прошедшего месяца — ещё год строк вперёд.
         Promise.all([
             fetchAnalyticsReport(`${month}-01`),
             fetchEvents(`${month}-01`, `${month}-${last}`),

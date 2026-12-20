@@ -4,14 +4,13 @@ import { createPlanWithFact, fetchAnalyticsReport, fetchEvents, fetchMultiMonthR
 import FormSheet from '../FormSheet';
 import { amountValue } from '../ui/amount-input';
 import { AttemptKeys } from '../../lib/attemptKey';
-import { planEditDto } from '../../lib/eventCard';
 import { fmtDayShort, fmtNum, fmtRub } from '../../lib/format';
 import { EVERY } from '../../lib/journalSections';
 import { datesWord } from '../../lib/monthTotals';
 import {
-    addMonth, hintLine, planHints, putShifts, roundAround, roundUsual, seriesFrom, shownHints, WEEKS_IN_MONTH, type PlanHint,
+    addMonth, hintLine, planHints, putShifts, putWrite, roundAround, roundUsual, seriesFrom, shownHints, WEEKS_IN_MONTH, type PlanHint,
 } from '../../lib/planHints';
-import { addMonths, repeatOf, trajectoryShift } from '../../lib/quickAdd';
+import { addMonths, trajectoryShift } from '../../lib/quickAdd';
 import { writeFailure } from '../../lib/writeFailure';
 import type { AnalyticsReport, FinancialEvent, MultiMonthReport, PocketResponse } from '../../types/api';
 
@@ -112,17 +111,26 @@ export function PutSheet({ hint, ahead, today, onClose }: { hint: PlanHint; ahea
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [attempts] = useState(() => new AttemptKeys());
-    useEffect(() => { fetchPocket().then(setPocket).catch(() => {}); }, []);
+    const row = hint.row;
+    // Строки серии для «Свободно»: «Итоги» прочли год вперёд, а срок «Свободно» бывает до трёх лет — дальше года серия
+    // дочитывается до конца срока, иначе лист недосчитал бы правку «Этот и дальше» (ревью Codex #310).
+    const [rows, setRows] = useState(ahead);
+    useEffect(() => {
+        fetchPocket().then(async (p) => {
+            const end = p.horizon.endDate;
+            setRows(row && end > addMonths(today, 12) ? await fetchEvents(today, end) : ahead);
+            setPocket(p);
+        }).catch(() => {});
+    }, [ahead, row, today]);
 
     const amount = amountValue(raw);
     const ok = amount != null && amount > 0;
-    const row = hint.row;
     const weekly = row?.recurringFrequency === 'WEEKLY';
     const from = seriesFrom(hint, ahead, today);
     const end = pocket?.horizon.endDate;
     const free = pocket && end && ok ? (() => {
         const before = Number(pocket.pocket);
-        return { before, after: before + trajectoryShift(pocket.trajectory, end, putShifts({ hint, amount, ahead, today, horizonEnd: end })) };
+        return { before, after: before + trajectoryShift(pocket.trajectory, end, putShifts({ hint, amount, ahead: rows, today, horizonEnd: end })) };
     })() : null;
 
     const put = async () => {
@@ -130,17 +138,9 @@ export function PutSheet({ hint, ahead, today, onClose }: { hint: PlanHint; ahea
         setBusy(true);
         setError(null);
         try {
-            if (row) {
-                await updateEvent(row.id, planEditDto(row, {
-                    date: row.date!, categoryId: row.categoryId, type: 'EXPENSE', amount, kind: row.priority,
-                    description: row.description ?? '', endDate: row.recurringEndDate ?? null, scope: 'FOLLOWING',
-                }), 'FOLLOWING');
-            } else {
-                await createPlanWithFact(attempts, {
-                    date: from.first, categoryId: hint.categoryId, type: 'EXPENSE', plannedAmount: amount, priority: 'MEDIUM',
-                    recurring: repeatOf('MONTHLY', from.first, null),
-                });
-            }
+            const w = putWrite(hint, amount, from.first);
+            if (w.id) await updateEvent(w.id, w.dto, 'FOLLOWING');
+            else await createPlanWithFact(attempts, w.dto);
             onClose();
         } catch (err) {
             console.error('Подсказка к плану не записалась:', err);

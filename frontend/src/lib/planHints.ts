@@ -1,5 +1,6 @@
-import type { AnalyticsReport, FinancialEvent, HintsSettings, MultiMonthReport } from '../types/api';
-import { addMonths, type Shift } from './quickAdd';
+import type { AnalyticsReport, FinancialEvent, FinancialEventCreateDto, HintsSettings, MultiMonthReport } from '../types/api';
+import { planEditDto } from './eventCard';
+import { addMonths, repeatOf, type Shift } from './quickAdd';
 
 /**
  * Подсказка к плану и «обычно ~» (П8 спринта 9, спека `2026-12-18-p8-totals-design.md`, 3.2 и 3.3; доски P8-A1, P8-S1).
@@ -108,7 +109,8 @@ export function planHints(p: {
         if (freq !== 'WEEKLY' && freq !== 'MONTHLY') continue;
         const row = ahead.find(e => e.recurringRuleId === rule);
         const current = row?.plannedAmount ?? 0;
-        if (!row || current <= 0 || c.planned <= 0) continue;
+        // Серию могли переделать в бронь или хотелку «Этот и дальше» — их не трогаем (3.2: «брони и хотелки — никогда»).
+        if (!row || row.priority !== 'MEDIUM' || current <= 0 || c.planned <= 0) continue;
         const perMonth = freq === 'WEEKLY' ? current * WEEKS_IN_MONTH : current;
         const up = usual.avg > perMonth;
         const apart = Math.abs(usual.avg - perMonth) > 0.1 * perMonth;
@@ -164,17 +166,44 @@ export function putShifts(p: { hint: PlanHint; amount: number; ahead: FinancialE
         for (let d = `${addMonth(p.today.slice(0, 7), 1)}-01`; d <= p.horizonEnd; d = addMonths(d, 1)) out.push({ from: d, by: -p.amount });
         return out;
     }
-    const rule = p.hint.row.recurringRuleId;
-    return p.ahead.filter(e => e.recurringRuleId === rule && e.eventKind === 'PLAN' && e.date != null
-        && e.date >= p.today && e.date <= p.horizonEnd
-        && e.status !== 'EXECUTED' && e.linkedFactsCount === 0 && e.factAmount == null)
+    const rule = p.hint.row.recurringRuleId!;
+    return editableRows(p.ahead, rule, p.today).filter(e => e.date! <= p.horizonEnd)
         .map(e => ({ from: e.date!, by: (e.plannedAmount ?? 0) - p.amount }));
 }
 
-/** С какой строки — ближайшая и прошедшие строки серии этого месяца (их правка не трогает). */
+/** Строки серии с сегодня, которые «Этот и дальше» перестроит: без записи и не исполненные (findPreservedDatesByRule). */
+function editableRows(ahead: FinancialEvent[], rule: string, today: string): FinancialEvent[] {
+    return ahead.filter(e => e.recurringRuleId === rule && e.eventKind === 'PLAN' && e.date != null && e.date >= today
+        && e.status !== 'EXECUTED' && e.linkedFactsCount === 0 && e.factAmount == null)
+        .sort((a, b) => a.date!.localeCompare(b.date!));
+}
+
+/**
+ * Что пишет «Поставить»: у серии — правка «Этот и дальше» с ближайшей строки (вид, описание и конец серии — как были),
+ * без плана — новая ежемесячная серия ожидания с `first` (1-е число следующего месяца, seriesFrom).
+ */
+export function putWrite(hint: PlanHint, amount: number, first: string): { id: string | null; dto: FinancialEventCreateDto } {
+    const row = hint.row;
+    if (row) {
+        return { id: row.id, dto: planEditDto(row, {
+            date: row.date!, categoryId: row.categoryId, type: 'EXPENSE', amount, kind: row.priority,
+            description: row.description ?? '', endDate: row.recurringEndDate ?? null, scope: 'FOLLOWING',
+        }) };
+    }
+    return { id: null, dto: {
+        date: first, categoryId: hint.categoryId, type: 'EXPENSE', plannedAmount: amount, priority: 'MEDIUM',
+        recurring: repeatOf('MONTHLY', first, null),
+    } };
+}
+
+/**
+ * С какой строки — первая строка серии, которую правка перестроит (строку с записью или исполненную бэк оставляет, как и
+ * putShifts), и прошедшие строки серии этого месяца.
+ */
 export function seriesFrom(hint: PlanHint, ahead: FinancialEvent[], today: string): { first: string; past: string[] } {
     if (!hint.row) return { first: `${addMonth(today.slice(0, 7), 1)}-01`, past: [] };
     const past = ahead.filter(e => e.recurringRuleId === hint.row!.recurringRuleId && e.eventKind === 'PLAN' && e.date != null
         && e.date < today && e.date.startsWith(today.slice(0, 7))).map(e => e.date!).sort();
-    return { first: hint.row.date!, past };
+    const first = editableRows(ahead, hint.row.recurringRuleId!, today)[0]?.date ?? hint.row.date!;
+    return { first, past };
 }
