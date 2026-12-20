@@ -204,6 +204,12 @@ export function sheetHint(plan: { month: string; hints: PlanHint[]; settings: Hi
     return plan.hints.find(h => h.category === row.label) ?? null;
 }
 
-/** Линия «обычно ~17 000 — июль — сентябрь» в листе категории — только вместе с подсказкой (4.4). */
-export const usualLabel = (u: Usual, today: string) =>
-    `обычно ~${fmtNum(roundUsual(u.avg))}\u00a0— ${monthWord(u.months[0].month, today.slice(0, 7))}\u00a0— ${monthWord(u.months[u.months.length - 1].month, today.slice(0, 7))}`;
+/**
+ * Линия «обычно ~17 000 — июль — сентябрь» в листе категории — только вместе с подсказкой (4.4). Месяцы «обычно» — у
+ * сегодня; окно в другом году их не содержит — тогда с годом, иначе «июль» прочтётся как июль на графике.
+ */
+export function usualLabel(u: Usual, today: string, months: string[]): string {
+    const first = u.months[0].month, last = u.months[u.months.length - 1].month;
+    const year = u.months.every(m => months.includes(m.month)) ? '' : ` ${last.slice(0, 4)}`;
+    return `обычно ~${fmtNum(roundUsual(u.avg))}\u00a0— ${monthWord(first, today.slice(0, 7))}\u00a0— ${monthWord(last, today.slice(0, 7))}${year}`;
+}

@@ -340,6 +340,7 @@ export function CategoryMonthsSheet({ row, report, selected, today, category, hi
     const values = new Map(row.values.map(v => [v.month, v]));
     const bars = report.months.map(m => ({ m, actual: monthState(m, today) === 'ahead' ? null : values.get(m)?.actual ?? null }));
     const usual = hint ? roundUsual(hint.usual.avg) : 0;
+    const usualText = hint ? usualLabel(hint.usual, today, report.months) : '';
     const max = Math.max(1, plan, usual, ...bars.map(b => b.actual ?? 0));
     const pct = (v: number) => `${(Math.max(0, v) / max) * 100}%`;
     const fill = row.categoryType === 'INCOME' ? 'var(--sf-accent)' : KIND_FILL[kindOf(category?.priority ?? 'MEDIUM')];
@@ -358,15 +359,15 @@ export function CategoryMonthsSheet({ row, report, selected, today, category, hi
             {/* С подсказкой подпись «обычно ~» — над своей линией: ей нужно место над столбцами. */}
             <div className={cn('px-1', hint && 'pt-3')}>
                 <div className="relative flex h-[150px] border-b border-sf-rule"
-                    role="img" aria-label={`${row.label} по месяцам: ${bars.filter(b => b.actual != null).map(b => `${monthLabel(b.m)} — ${fmtNum(b.actual!)}`).join(', ')}`}>
+                    role="img" aria-label={`${row.label} по месяцам: ${bars.filter(b => b.actual != null).map(b => `${monthLabel(b.m)} — ${fmtNum(b.actual!)}`).join(', ')}${hint ? `; ${usualText}` : ''}`}>
                     {plan > 0 && (
-                        <span data-plan className="absolute inset-x-0 border-t-[1.3px] border-dashed border-[color:color-mix(in_srgb,var(--sf-ink)_55%,transparent)]" style={{ bottom: pct(plan) }}>
+                        <span data-plan className="absolute inset-x-0 z-[1] border-t-[1.3px] border-dashed border-[color:color-mix(in_srgb,var(--sf-ink)_55%,transparent)]" style={{ bottom: pct(plan) }}>
                             <span className="absolute right-0 top-0.5 text-sf-caption text-sf-muted">по плану {fmtNum(plan)}</span>
                         </span>
                     )}
                     {hint && (
-                        <span data-usual className="absolute inset-x-0 border-t-[1.5px] border-sf-kind-ozh" style={{ bottom: pct(usual) }}>
-                            <span className="absolute bottom-0.5 left-0 whitespace-nowrap text-sf-caption text-sf-kind-ozh">{usualLabel(hint.usual, today)}</span>
+                        <span data-usual className="absolute inset-x-0 z-[1] border-t-[1.5px] border-sf-kind-ozh" style={{ bottom: pct(usual) }}>
+                            <span className="absolute bottom-0.5 left-0 whitespace-nowrap text-sf-caption text-sf-kind-ozh">{usualText}</span>
                         </span>
                     )}
                     {bars.map(b => (
@@ -426,10 +427,10 @@ export default function Months({ refreshSignal }: { refreshSignal?: number }) {
     const [cardsLoaded, setCardsLoaded] = useState<{ window: string; byMonth: Map<string, number> } | null>(null);
     const [categories, setCategories] = useState<Category[]>([]);
     const [opened, setOpened] = useState<{ label: string; type: MultiMonthRow['categoryType'] } | null>(null);
-    // Подсказка к плану (П8.1) — читается, когда лист открыт, и после записи: та же, что в «Итогах», и закрыта там же.
+    // Подсказка к плану (П8.1) — та же, что в «Итогах», и закрыта там же. Читается с экраном и после записи, а не с листом:
+    // иначе лист рисуется без неё, а потом подсказка встаёт и сдвигает месяцы под пальцем; не прочлась — её нет, как в «Итогах».
     const [plan, setPlan] = useState<(PlanHintsData & { settings: HintsSettings | null }) | null>(null);
     const [putting, setPutting] = useState<PlanHint | null>(null);
-    const sheetOpen = opened != null;
     const today = todayIso(now);
 
     useEffect(() => {
@@ -453,12 +454,11 @@ export default function Months({ refreshSignal }: { refreshSignal?: number }) {
     }, []);
 
     useEffect(() => {
-        if (!sheetOpen) return;
         let live = true;
         Promise.all([loadPlanHints(today), loadHints().catch(() => null)]).then(
-            ([data, settings]) => { if (live) setPlan({ ...data, settings }); }, () => {});
+            ([data, settings]) => { if (live) setPlan({ ...data, settings }); }, () => { if (live) setPlan(null); });
         return () => { live = false; };
-    }, [sheetOpen, today, refreshSignal, again]);
+    }, [today, refreshSignal, again]);
 
     useEffect(() => {
         const reload = () => setAgain(n => n + 1);

@@ -329,14 +329,24 @@ describe('П8.2: подсказка к плану в листе категори
 
     it('линия «обычно ~18 000 — июль — сентябрь» — в общей шкале со столбцами и планом', () => {
         expect(text(html)).toContain('обычно ~18 000 — июль — сентябрь');
+        // В окне сентябрь — декабрь месяцев «обычно» нет — с годом.
+        expect(text(html)).toContain('обычно ~18 000 — июль — сентябрь 2026');
+        // Подписи линий — над столбцами; диктору — в описании графика.
+        expect(html).toMatch(/data-usual[^>]*class="[^"]*z-\[1\]/);
+        expect(html).toMatch(/data-plan[^>]*class="[^"]*z-\[1\]/);
+        expect(html).toMatch(/aria-label="Продукты по месяцам: [^"]*; обычно ~18 000 — июль — сентябрь 2026"/);
         // 18 000 — выше всех столбцов (17 300) и плана (15 000): линия — верх шкалы.
         expect(html).toMatch(/data-usual[^>]*style="bottom:100%"/);
     });
 
-    it('читается из П8.1 при открытом листе и после записи; «Поставить» открывает тот же лист P8-S1', async () => {
+    it('читается из П8.1 с экраном и после записи, не прочлась — её нет; «Поставить» открывает тот же лист P8-S1', async () => {
         const src = (await import('node:fs')).readFileSync(new URL('./Months.tsx', import.meta.url), 'utf8');
         expect(src).toContain('Promise.all([loadPlanHints(today), loadHints().catch(() => null)])');
-        expect(src).toMatch(/\[sheetOpen, today, refreshSignal, again\]\);/);
+        expect(src).toMatch(/\[today, refreshSignal, again\]\);/);
+        expect(src).toContain('() => { if (live) setPlan(null); });');
+        expect(src).not.toContain('sheetOpen');
+        // С экраном, а не с листом: перед чтением условий нет.
+        expect(src).toMatch(/let live = true;\n {8}Promise\.all\(\[loadPlanHints\(today\)/);
         expect(src).toContain('hint={sheetHint(plan, openRow)} onPut={setPutting}');
         expect(src).toContain('<PutSheet hint={putting} ahead={plan.ahead} today={today} onClose={() => setPutting(null)} />');
     });
