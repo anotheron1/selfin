@@ -67,6 +67,10 @@ describe('подсказки первого дня (срез 2, п. 12; S2-P1)',
         expect(switchHints(closed, false)).toEqual({ off: true, closed: ['number'] });
     });
 
+    it('выключатель «Не сейчас» у «План на <месяц>» не снимает: это не подсказка первого раза (спека П8, 3.2)', () => {
+        expect(switchHints({ off: true, closed: ['number', 'plan-2026-10'] }, true)).toEqual({ off: false, closed: ['plan-2026-10'] });
+    });
+
     it('у числа — только когда оно «Свободно»: при нехватке и НЗ число другое', () => {
         const gap = fresh({ pocket: -5_000, minPoint: { date: '2026-11-24', balance: -5_000, drivenBy: null } });
         expect(firstDay(gap, ON, 'land').hints).toEqual(['slope', 'plus']);

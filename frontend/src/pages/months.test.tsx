@@ -157,7 +157,8 @@ describe('экран', () => {
 
     it('периоды и таблица ушли из «Итогов месяца» — экран про один месяц (решение 68)', async () => {
         const src = (await import('node:fs')).readFileSync(new URL('./Analytics.tsx', import.meta.url), 'utf8');
-        expect(src).not.toMatch(/Preset|fetchMultiMonthReport|AnalyticsRow|12 мес/);
+        // Отчёт по месяцам «Итоги» с П8 читают — за три месяца до этого, ради «обычно ~» (спека П8, 3.3); периодов нет.
+        expect(src).not.toMatch(/Preset|AnalyticsRow|12 мес/);
         // Сторож по исходнику: экран не рендерится без браузера. Месяц — из адреса, в запрос — его первое число,
         // прежние суммы сбрасываются до ответа (ревью PR 2).
         expect(src).toContain("const month = monthParam(params.get('month')) ?? current;");

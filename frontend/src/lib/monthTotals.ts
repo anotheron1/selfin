@@ -1,8 +1,11 @@
 import type {
-    AnalyticsReport, CategoryPlanFact, CategoryProgressBar, CreditPurchase, EventType, FinancialEvent, Priority, PriorityBreakdown,
+    Account, AnalyticsReport, BalanceCheckpoint, CategoryPlanFact, CategoryProgressBar, CreditPurchase, EventType, FinancialEvent,
+    Priority, PriorityBreakdown, TargetFund,
 } from '../types/api';
 import { fmtAmount, fmtDayShort, fmtNum } from './format';
 import { expectationGroups } from './journalSections';
+import { cardHistory } from './moneyCard';
+import { moneyGroups } from './moneyGroups';
 import type { MonthState } from './months';
 import { differenceSign } from './planFact';
 import { PRIORITY_DOT_CONFIG } from './priority';
@@ -178,9 +181,10 @@ export interface TotalsRow {
 /**
  * Строки «Куда ушло» и «Откуда пришло» (пп. 5, 7): от большей суммы к меньшей, без записей — по плану. Прошедший месяц —
  * разница со знаком; идущий — без неё (решение 70), «к концу ~» у категорий с прогнозом, «впереди: …» у строк без записей.
+ * «обычно ~» (П8, 3.3) — у ожиданий прошедшего месяца, после разницы, перед записями; число — `usual` (lib/planHints).
  */
 export function totalsRows(r: AnalyticsReport, events: FinancialEvent[], type: 'EXPENSE' | 'INCOME', state: MonthState,
-    today: string, bars: CategoryProgressBar[]): TotalsRow[] {
+    today: string, bars: CategoryProgressBar[], usual?: (category: string) => number | null): TotalsRow[] {
     const own = r.planFact.categories.filter(c => c.type === type);
     // Категория, где только покупки в кредит, строки в отчёте не имеет (PR 1) — её пометке нужна строка; вид — записи.
     const creditOnly = type === 'EXPENSE'
@@ -197,9 +201,11 @@ export function totalsRows(r: AnalyticsReport, events: FinancialEvent[], type: '
             .reduce((s, p) => s + p.amount, 0));
         const ahead = c.fact === 0 && state !== 'past'
             ? aheadOf(events.filter(e => e.categoryName === c.categoryName && e.type === type), today) : '';
+        const usually = state === 'past' && type === 'EXPENSE' && c.priority === 'MEDIUM' ? usual?.(c.categoryName) ?? null : null;
         const note = [
             c.planned > 0 ? `план ${fmtNum(c.planned)}` : 'без плана',
             state === 'past' && c.planned > 0 ? diffWord(c.fact, c.planned) : null,
+            usually != null ? `обычно ~${fmtNum(usually)}` : null,
             forecast != null ? `к концу ~${fmtNum(forecast)}` : null,
             named || recordDates(records, today) || null,
             ahead ? `впереди: ${ahead}` : null,
@@ -360,4 +366,52 @@ export function sheetHead(row: Pick<TotalsRow, 'type' | 'priority' | 'fact' | 'p
             ? `по плану ${row.priority === 'MEDIUM' && row.type === 'EXPENSE' ? 'около ' : ''}${fmtNum(row.plan)}${state === 'past' ? ` · ${diffWord(row.fact, row.plan)}` : ''}`
             : 'без плана',
     };
+}
+
+export interface BigSpend { id: string; name: string; category: string; priority: Priority; amount: number; date: string }
+
+/**
+ * «Крупное — кроме броней» (П8, 3.4): пять самых крупных записей расхода, вид которых — не бронь. Вид — у самой записи, как
+ * её кружок (решение 41): «Леруа» ожиданием в «Жилье и быте» входит, «Аренда» — нет. Покупки частями и переводы в копилки
+ * не в «Ушло» — и не здесь. При равных суммах — раньше по дате.
+ */
+export function largest(events: FinancialEvent[]): BigSpend[] {
+    return events.filter(e => e.type === 'EXPENSE' && e.factAmount != null && e.date != null && !isCreditPurchase(e) && e.priority !== 'HIGH')
+        .sort((a, b) => b.factAmount! - a.factAmount! || a.date!.localeCompare(b.date!))
+        .slice(0, 5)
+        .map(e => ({ id: e.id, name: nameOf(e), category: e.categoryName, priority: e.priority, amount: e.factAmount!, date: e.date! }));
+}
+
+export interface BalanceLine { name: string; value: string; note: string }
+
+/** «1 и 28 окт.», «28 сент. и 12 нояб.», одна дата — «28 окт.». */
+const twoDates = (a: string, b: string) => (a === b ? fmtDayShort(b)
+    : `${a.slice(0, 7) === b.slice(0, 7) ? Number(a.slice(8)) : fmtDayShort(a)} и ${fmtDayShort(b)}`);
+
+/**
+ * «Остатки — из банка» (П8, 3.5): живые карты с обновлением остатка в месяце, в порядке «Денег». «было» — последнее
+ * обновление не позже 1-го числа, а без него — первое в месяце; «стало» — последнее в месяце; одно обновление — одно
+ * число. Долг кредитки — от лимита банка, как на листе карты (`creditDebtAt`). Сам лимит в подписи не стоит: раздел 2
+ * спеки и сторож словаря этого слова в текстах П8 не пускают. С записями не сверяется (правило 5), цветом не выделяется
+ * (правило 12).
+ */
+export function monthBalances(accounts: Account[], checkpoints: BalanceCheckpoint[], funds: TargetFund[], month: string): BalanceLine[] {
+    const g = moneyGroups(accounts, []);
+    const order = [...(g.primary ? [g.primary] : []), ...g.credits, ...g.together, ...g.spending, ...g.savings];
+    return order.flatMap((a): BalanceLine[] => {
+        const all = cardHistory(checkpoints, a.id);
+        const inMonth = all.filter(c => c.date.startsWith(month));
+        if (inMonth.length === 0) return [];
+        const was = all.filter(c => c.date <= `${month}-01`).at(-1) ?? inMonth[0];
+        const now = inMonth[inMonth.length - 1];
+        const limit = a.kind === 'CREDIT' ? a.creditLimit : null;
+        const num = (c: BalanceCheckpoint) => (limit != null ? `долг ${fmtNum(Math.max(0, limit - c.amount))}` : fmtNum(c.amount));
+        const pots = funds.filter(f => f.accountId === a.id).map(f => `«${f.name}»`);
+        return [{
+            name: a.name,
+            value: was.id === now.id ? num(now) : `${num(was)} → ${num(now)}`,
+            note: [`обновлено ${twoDates(was.date, now.date)}`, pots.length > 0 ? `${pots.length === 1 ? 'копилка' : 'копилки'} ${pots.join(', ')}` : null]
+                .filter(Boolean).join(' · '),
+        }];
+    });
 }
