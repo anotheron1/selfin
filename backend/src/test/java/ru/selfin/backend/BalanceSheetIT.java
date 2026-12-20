@@ -282,8 +282,8 @@ class BalanceSheetIT {
     // ── «на картах» на дату (П8.2, спека 2026-12-18-p8-totals-design.md, раздел 5) ──
 
     @Test
-    @DisplayName("траектория: «на картах» сегодняшней точки — то же число, что у шапки (/pocket), без вклада; "
-            + "«ликвид» — со вкладом")
+    @DisplayName("траектория: «на картах» сегодняшней точки — то же число, что у шапки (/pocket), без вклада и с деньгами "
+            + "копилки без счёта (Р10-А); «ликвид» — со вкладом")
     void trajectoryCards_equalsPocketCards_withoutDeposit() throws Exception {
         anchor(null, today.minusDays(1), "60000");
         fact(today, "1500");
@@ -291,11 +291,22 @@ class BalanceSheetIT {
         anchor(wallet, today.minusDays(2), "20000");
         create("""
                 {"name":"Вклад","purpose":"SAVINGS","balance":100000}""");
+        // Копилка без счёта: её деньги лежат на основной и остаются «на картах» (у «Стратегии» прошлые месяцы — без них).
+        String fund = json(mvc.perform(post("/api/v1/funds").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\":\"Отпуск листа\",\"targetAmount\":100000}")).andExpect(status().isOk())).get("id").asText();
+        mvc.perform(post("/api/v1/funds/{id}/transfer", fund).header("Idempotency-Key", UUID.randomUUID().toString())
+                .contentType(MediaType.APPLICATION_JSON).content("{\"amount\":5000}")).andExpect(status().is2xxSuccessful());
 
-        JsonNode point = todayPoint();
-        assertThat(new BigDecimal(point.get("cards").asText())).isEqualByComparingTo(pocketCards())
-                .isEqualByComparingTo("78500");
-        assertThat(new BigDecimal(point.get("liquid").asText())).isEqualByComparingTo("178500");
+        try {
+            JsonNode point = todayPoint();
+            assertThat(new BigDecimal(point.get("cards").asText())).isEqualByComparingTo(pocketCards())
+                    .isEqualByComparingTo("78500");
+            assertThat(new BigDecimal(point.get("liquid").asText())).isEqualByComparingTo("178500");
+        } finally {
+            jdbc.update("DELETE FROM financial_events WHERE target_fund_id = ?::uuid", fund);
+            jdbc.update("DELETE FROM fund_transactions WHERE fund_id = ?::uuid", fund);
+            jdbc.update("DELETE FROM target_funds WHERE id = ?::uuid", fund);
+        }
     }
 
     @Test
