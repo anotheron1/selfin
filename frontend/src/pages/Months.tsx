@@ -6,19 +6,22 @@ import { cn } from '@/lib/utils';
 import { fetchCapitalTrajectory, fetchCategories, fetchEventMonths, fetchMultiMonthReport } from '../api';
 import { CHANGED } from '../api/client';
 import FormSheet from '../components/FormSheet';
+import { HintRow, loadPlanHints, PutSheet, type PlanHintsData } from '../components/analytics/PlanHints';
 import MonthPicker from '../components/journal/MonthPicker';
 import { todayIso } from '../lib/factDate';
 import { fmtAmount, fmtNum } from '../lib/format';
+import { loadHints } from '../lib/hints';
 import { journalLink } from '../lib/journalSearch';
 import { kindOf } from '../lib/monthTotals';
 import {
     PERIODS, average, cardsByMonth, cardsLine, cardsPhrase, categoryMonths, categoryPhrase, extremesPhrase, firstMonthInside,
-    monthLabel, monthLink, monthState, monthsView, monthsWindow, pastMonths, rowLevels, windowAverages, windowPlateTitle,
-    windowTitle, ym, type MonthsPeriod, type MonthsView,
+    monthLabel, monthLink, monthState, monthsView, monthsWindow, pastMonths, rowLevels, sheetHint, usualLabel, windowAverages,
+    windowPlateTitle, windowTitle, ym, type MonthsPeriod, type MonthsView,
 } from '../lib/months';
+import { roundUsual, type PlanHint } from '../lib/planHints';
 import { PRIORITY_DOT_CONFIG } from '../lib/priority';
 import { monthWord, type Phrase } from '../lib/years';
-import type { Category, MultiMonthReport, MultiMonthRow, MultiMonthRowType } from '../types/api';
+import type { Category, HintsSettings, MultiMonthReport, MultiMonthRow, MultiMonthRowType } from '../types/api';
 
 /**
  * «По месяцам» — третья вкладка «Журнала» (срез 5, пп. 15–18; решения 68, 69; доски S5-P1, S5-P2, S5-X2, S5-X3).
@@ -315,12 +318,15 @@ const kindWord = (row: MultiMonthRow, category: Category | undefined) =>
 /**
  * Лист категории по месяцам (П8.2, п. 4.4; доски P8-P2, P8-X2): на 390 — снизу, на 1440 — окном посередине. Фраза
  * средних, столбцы записанного с линией «по плану» (средний план прошедших месяцев — то же число, что во фразе), месяцы
- * свежими сверху — нажатие ведёт в «Итоги» месяца с листом категории, «Открыть в журнале».
+ * свежими сверху — нажатие ведёт в «Итоги» месяца с листом категории, «Открыть в журнале». Подсказка к плану — та же
+ * строка и тот же лист P8-S1, что в «Итогах» (components/analytics/PlanHints), с линией «обычно ~» в столбцах.
  */
-export function CategoryMonthsSheet({ row, report, selected, today, category, onClose }: {
+export function CategoryMonthsSheet({ row, report, selected, today, category, hint, onPut, onClose }: {
     row: MultiMonthRow; report: MultiMonthReport; selected: string; today: string;
     /** Из списка категорий: отчёт отдаёт только имя, а id нужен журналу, вид — подписи. */
     category: Category | undefined;
+    hint?: PlanHint | null;
+    onPut?: (hint: PlanHint) => void;
     onClose: () => void;
 }) {
     const past = pastMonths(report.months, today);
@@ -333,7 +339,8 @@ export function CategoryMonthsSheet({ row, report, selected, today, category, on
     const word = kindWord(row, category);
     const values = new Map(row.values.map(v => [v.month, v]));
     const bars = report.months.map(m => ({ m, actual: monthState(m, today) === 'ahead' ? null : values.get(m)?.actual ?? null }));
-    const max = Math.max(1, plan, ...bars.map(b => b.actual ?? 0));
+    const usual = hint ? roundUsual(hint.usual.avg) : 0;
+    const max = Math.max(1, plan, usual, ...bars.map(b => b.actual ?? 0));
     const pct = (v: number) => `${(Math.max(0, v) / max) * 100}%`;
     const fill = row.categoryType === 'INCOME' ? 'var(--sf-accent)' : KIND_FILL[kindOf(category?.priority ?? 'MEDIUM')];
     const rows = categoryMonths(row, past);
@@ -348,12 +355,18 @@ export function CategoryMonthsSheet({ row, report, selected, today, category, on
                     В месяц в среднем <b className="font-semibold">{fmtAmount(phrase.avg)}</b><span className="text-sf-muted">{phrase.rest}</span>
                 </p>
             )}
-            <div className="px-1">
+            {/* С подсказкой подпись «обычно ~» — над своей линией: ей нужно место над столбцами. */}
+            <div className={cn('px-1', hint && 'pt-3')}>
                 <div className="relative flex h-[150px] border-b border-sf-rule"
                     role="img" aria-label={`${row.label} по месяцам: ${bars.filter(b => b.actual != null).map(b => `${monthLabel(b.m)} — ${fmtNum(b.actual!)}`).join(', ')}`}>
                     {plan > 0 && (
                         <span data-plan className="absolute inset-x-0 border-t-[1.3px] border-dashed border-[color:color-mix(in_srgb,var(--sf-ink)_55%,transparent)]" style={{ bottom: pct(plan) }}>
                             <span className="absolute right-0 top-0.5 text-sf-caption text-sf-muted">по плану {fmtNum(plan)}</span>
+                        </span>
+                    )}
+                    {hint && (
+                        <span data-usual className="absolute inset-x-0 border-t-[1.5px] border-sf-kind-ozh" style={{ bottom: pct(usual) }}>
+                            <span className="absolute bottom-0.5 left-0 whitespace-nowrap text-sf-caption text-sf-kind-ozh">{usualLabel(hint.usual, today)}</span>
                         </span>
                     )}
                     {bars.map(b => (
@@ -367,6 +380,11 @@ export function CategoryMonthsSheet({ row, report, selected, today, category, on
                     {bars.map(b => <span key={b.m} className={cn('min-w-0 flex-1 text-center text-sf-caption', b.m === selected ? 'text-sf-ink' : 'text-sf-muted')}>{shortMonth(b.m)}</span>)}
                 </div>
             </div>
+            {hint && (
+                <div className="rounded-[18px] border border-sf-rule px-3.5">
+                    <HintRow hint={hint} onPut={() => onPut?.(hint)} />
+                </div>
+            )}
             {rows.length > 0 && (
                 <div className="flex flex-col">
                     {rows.map(r => (
@@ -408,6 +426,11 @@ export default function Months({ refreshSignal }: { refreshSignal?: number }) {
     const [cardsLoaded, setCardsLoaded] = useState<{ window: string; byMonth: Map<string, number> } | null>(null);
     const [categories, setCategories] = useState<Category[]>([]);
     const [opened, setOpened] = useState<{ label: string; type: MultiMonthRow['categoryType'] } | null>(null);
+    // Подсказка к плану (П8.1) — читается, когда лист открыт, и после записи: та же, что в «Итогах», и закрыта там же.
+    const [plan, setPlan] = useState<(PlanHintsData & { settings: HintsSettings | null }) | null>(null);
+    const [putting, setPutting] = useState<PlanHint | null>(null);
+    const sheetOpen = opened != null;
+    const today = todayIso(now);
 
     useEffect(() => {
         let live = true;
@@ -430,6 +453,14 @@ export default function Months({ refreshSignal }: { refreshSignal?: number }) {
     }, []);
 
     useEffect(() => {
+        if (!sheetOpen) return;
+        let live = true;
+        Promise.all([loadPlanHints(today), loadHints().catch(() => null)]).then(
+            ([data, settings]) => { if (live) setPlan({ ...data, settings }); }, () => {});
+        return () => { live = false; };
+    }, [sheetOpen, today, refreshSignal, again]);
+
+    useEffect(() => {
         const reload = () => setAgain(n => n + 1);
         window.addEventListener(CHANGED, reload);
         return () => window.removeEventListener(CHANGED, reload);
@@ -440,7 +471,6 @@ export default function Months({ refreshSignal }: { refreshSignal?: number }) {
 
     const view = monthsView(period, manual);
     const selected = ym(year, month);
-    const today = todayIso(now);
     const before = report && firstMonthInside(report.months, startDate);
     const periodLabel = PERIODS.find(p => p.value === period)!.label;
     const line = report ? cardsLine(report.months, cards) : [];
@@ -484,8 +514,9 @@ export default function Months({ refreshSignal }: { refreshSignal?: number }) {
             {report && openRow && (
                 <CategoryMonthsSheet row={openRow} report={report} selected={selected} today={today}
                     category={categories.find(c => c.name === openRow.label && c.type === openRow.categoryType)}
-                    onClose={() => setOpened(null)} />
+                    hint={sheetHint(plan, openRow)} onPut={setPutting} onClose={() => setOpened(null)} />
             )}
+            {putting && plan && <PutSheet hint={putting} ahead={plan.ahead} today={today} onClose={() => setPutting(null)} />}
         </div>
     );
 }

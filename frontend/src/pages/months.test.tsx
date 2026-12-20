@@ -7,7 +7,8 @@ import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { StaticRouter } from 'react-router-dom/server';
 import Months, { Bars, CategoryMonthsSheet, MonthsTable, WindowPlate, YearCells } from './Months';
-import type { Category, MonthValue, MultiMonthReport, MultiMonthRow } from '../types/api';
+import type { PlanHint } from '../lib/planHints';
+import type { Category, FinancialEvent, MonthValue, MultiMonthReport, MultiMonthRow } from '../types/api';
 
 // Лист — Radix Dialog на портале, на сервере не рисуется: подменён простым div, как в goals.test.tsx.
 vi.mock('../components/FormSheet', () => ({ default: ({ children }: { children: ReactNode }) => <div>{children}</div> }));
@@ -295,6 +296,11 @@ describe('П8.2: лист категории по месяцам (п. 4.4)', () 
         expect(text(html)).toContain('Октябрь по плану 15 000 17 300 ₽ Сентябрь по плану 15 000 16 100 ₽ Открыть в журнале');
     });
 
+    it('без подсказки — ни строки подсказки, ни линии «обычно»', () => {
+        expect(html).not.toContain('data-usual');
+        expect(text(html)).not.toMatch(/обычно|Поставить/);
+    });
+
     it('без категории в списке — без журнала и без вида', () => {
         const bare = render(<CategoryMonthsSheet row={food} report={REPORT} selected="2026-11" today="2026-11-19" category={undefined} onClose={() => {}} />);
         expect(text(bare)).toMatch(/^Продукты сентябрь — декабрь/);
@@ -306,5 +312,32 @@ describe('П8.2: лист категории по месяцам (п. 4.4)', () 
         const inc = render(<CategoryMonthsSheet row={salary} report={REPORT} selected="2026-11" today="2026-11-19" category={undefined} onClose={() => {}} />);
         expect(text(inc)).toMatch(/^Зарплата доход · /);
         expect(inc).toContain('var(--sf-accent)');
+    });
+});
+
+describe('П8.2: подсказка к плану в листе категории (п. 4.4, из П8.1)', () => {
+    const food = REPORT.rows.find(r => r.label === 'Продукты')!;
+    const hint: PlanHint = { category: 'Продукты', categoryId: 'cat-1', row: { recurringFrequency: 'MONTHLY' } as FinancialEvent, current: 15000,
+        usual: { avg: 18000, months: [{ month: '2026-07', amount: 17500 }, { month: '2026-08', amount: 18000 }, { month: '2026-09', amount: 18500 }] },
+        amount: 18000, gap: 3000 };
+    const html = render(<CategoryMonthsSheet row={food} report={REPORT} selected="2026-11" today="2026-11-19" category={undefined}
+        hint={hint} onPut={() => {}} onClose={() => {}} />);
+
+    it('та же строка, что в «Плане на …»: «обычно ~… по плану …» и «Поставить …» — под столбцами, до месяцев', () => {
+        expect(text(html)).toMatch(/сент\. окт\. нояб\. дек\. Продукты обычно ~18 000, по плану 15 000 Поставить 18 000 Октябрь/);
+    });
+
+    it('линия «обычно ~18 000 — июль — сентябрь» — в общей шкале со столбцами и планом', () => {
+        expect(text(html)).toContain('обычно ~18 000 — июль — сентябрь');
+        // 18 000 — выше всех столбцов (17 300) и плана (15 000): линия — верх шкалы.
+        expect(html).toMatch(/data-usual[^>]*style="bottom:100%"/);
+    });
+
+    it('читается из П8.1 при открытом листе и после записи; «Поставить» открывает тот же лист P8-S1', async () => {
+        const src = (await import('node:fs')).readFileSync(new URL('./Months.tsx', import.meta.url), 'utf8');
+        expect(src).toContain('Promise.all([loadPlanHints(today), loadHints().catch(() => null)])');
+        expect(src).toMatch(/\[sheetOpen, today, refreshSignal, again\]\);/);
+        expect(src).toContain('hint={sheetHint(plan, openRow)} onPut={setPutting}');
+        expect(src).toContain('<PutSheet hint={putting} ahead={plan.ahead} today={today} onClose={() => setPutting(null)} />');
     });
 });

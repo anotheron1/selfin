@@ -1,7 +1,8 @@
 import { periodRange } from './periodRange';
 import { fmtNum } from './format';
 import { monthWord, type Phrase } from './years';
-import type { MultiMonthReport, MultiMonthRow, MultiMonthRowType } from '../types/api';
+import { planHintsClosed, roundUsual, type PlanHint, type Usual } from './planHints';
+import type { HintsSettings, MultiMonthReport, MultiMonthRow, MultiMonthRowType } from '../types/api';
 
 /**
  * «По месяцам» — третья вкладка «Журнала» (срез 5, пп. 15–18; решения 68, 69). Месяц — с нуля, как у MonthPicker.
@@ -193,3 +194,16 @@ export const categoryMonths = (row: MultiMonthRow, past: string[]) =>
         const v = row.values.find(x => x.month === m);
         return { month: m, actual: v?.actual ?? 0, planned: v?.planned ?? 0 };
     });
+
+/**
+ * Подсказка к плану в листе категории (4.4): та же, что в «Плане на …» «Итогов» (lib/planHints), если у категории она
+ * сейчас есть. «Не сейчас» у той плашки скрывает её и здесь; настройки подсказок не прочлись — подсказки нет, как там.
+ */
+export function sheetHint(plan: { month: string; hints: PlanHint[]; settings: HintsSettings | null } | null, row: MultiMonthRow): PlanHint | null {
+    if (!plan?.settings || row.categoryType !== 'EXPENSE' || planHintsClosed(plan.settings, plan.month)) return null;
+    return plan.hints.find(h => h.category === row.label) ?? null;
+}
+
+/** Линия «обычно ~17 000 — июль — сентябрь» в листе категории — только вместе с подсказкой (4.4). */
+export const usualLabel = (u: Usual, today: string) =>
+    `обычно ~${fmtNum(roundUsual(u.avg))}\u00a0— ${monthWord(u.months[0].month, today.slice(0, 7))}\u00a0— ${monthWord(u.months[u.months.length - 1].month, today.slice(0, 7))}`;

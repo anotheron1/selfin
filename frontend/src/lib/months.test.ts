@@ -1,9 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
     average, cardsByMonth, cardsLine, cardsPhrase, categoryMonths, categoryPhrase, extremesPhrase, firstMonthInside, monthLabel,
-    monthLink, monthParam, monthsView, monthsWindow, monthState, pastMonths, rowLevels, windowAverages, windowPlateTitle, windowTitle,
+    monthLink, monthParam, monthsView, monthsWindow, monthState, pastMonths, rowLevels, sheetHint, usualLabel, windowAverages, windowPlateTitle,
+    windowTitle,
 } from './months';
-import type { MultiMonthReport, MultiMonthRow } from '../types/api';
+import type { PlanHint } from './planHints';
+import type { FinancialEvent, MultiMonthReport, MultiMonthRow } from '../types/api';
 
 /** «По месяцам» (срез 5, пп. 15–17; решения 68, 69). Окно — местными датами, как periodRange (ANO-220). */
 describe('окно', () => {
@@ -196,5 +198,31 @@ describe('П8.2: фразы окна, «на картах», «в среднем
         expect(categoryPhrase(REPORT.rows[2], [], TODAY)).toBeNull();
         expect(categoryMonths(REPORT.rows[2], past).slice(0, 2)).toEqual([
             { month: '2026-10', actual: 17300, planned: 15200 }, { month: '2026-09', actual: 17200, planned: 15000 }]);
+    });
+});
+
+/** Подсказка к плану в листе категории (П8.2, 4.4) — из П8.1, не своя. Ноябрь идёт, подсказки — у октября. */
+describe('подсказка в листе категории', () => {
+    const usual = { avg: 16900, months: [{ month: '2026-07', amount: 16400 }, { month: '2026-08', amount: 16900 }, { month: '2026-09', amount: 17400 }] };
+    const hint: PlanHint = { category: 'Продукты', categoryId: 'cat-1', row: { recurringFrequency: 'MONTHLY' } as FinancialEvent,
+        current: 15000, usual, amount: 17000, gap: 1900 };
+    const plan = (closed: string[] | null) => ({ month: '2026-10', hints: [hint], settings: closed && { off: false, closed } });
+    const food: MultiMonthRow = { type: 'CATEGORY', label: 'Продукты', categoryType: null, values: [] };
+
+    it('та же, что в «Плане на ноябрь», — у категории расходов с тем же именем', () => {
+        expect(sheetHint(plan([]), { ...food, categoryType: 'EXPENSE' })).toBe(hint);
+        expect(sheetHint(plan([]), { ...food, label: 'Кафе', categoryType: 'EXPENSE' })).toBeNull();
+        expect(sheetHint(plan([]), { ...food, categoryType: 'INCOME' })).toBeNull();
+        expect(sheetHint(null, { ...food, categoryType: 'EXPENSE' })).toBeNull();
+    });
+
+    it('«Не сейчас» у плашки «Итогов» скрывает и здесь; прошлый месяц — нет; настроек нет — подсказки нет', () => {
+        expect(sheetHint(plan(['plan-2026-10']), { ...food, categoryType: 'EXPENSE' })).toBeNull();
+        expect(sheetHint(plan(['plan-2026-09', 'today-1']), { ...food, categoryType: 'EXPENSE' })).toBe(hint);
+        expect(sheetHint(plan(null), { ...food, categoryType: 'EXPENSE' })).toBeNull();
+    });
+
+    it('линия «обычно ~17 000 — июль — сентябрь»: до 500 выше 10 000, месяцы окна «обычно»', () => {
+        expect(usualLabel(usual, '2026-11-19').replace(/\u00a0/g, ' ')).toBe('обычно ~17 000 — июль — сентябрь');
     });
 });
