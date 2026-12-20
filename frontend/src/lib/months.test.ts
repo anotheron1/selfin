@@ -147,6 +147,10 @@ describe('П8.2: фразы окна, «на картах», «в среднем
         const tiny = { ...REPORT, rows: REPORT.rows.map(r => r.type === 'TOTAL_FUND_TRANSFER'
             ? row('TOTAL_FUND_TRANSFER', 'Накопление', [null, null, 100, null, null, null]) : r) };
         expect(windowAverages(tiny, past)?.saved).toBeNull();
+        // Сняли больше, чем положили: снятие — перевод с минусом, «отложено» с минусом не пишется.
+        const out = { ...REPORT, rows: REPORT.rows.map(r => r.type === 'TOTAL_FUND_TRANSFER'
+            ? row('TOTAL_FUND_TRANSFER', 'Накопление', [10000, -16000, null, null, null, null]) : r) };
+        expect(windowAverages(out, past)?.saved).toBeNull();
         expect(windowAverages(REPORT, [])).toBeNull();
     });
 
@@ -163,13 +167,13 @@ describe('П8.2: фразы окна, «на картах», «в среднем
         { date: '2026-05-31', cards: 32400 }, { date: '2026-06-30', cards: 35000 }, { date: '2026-07-31', cards: 37000 },
         { date: '2026-08-31', cards: 36000 }, { date: '2026-09-30', cards: 38400 }, { date: '2026-10-31', cards: 46200 },
         { date: '2026-11-19', cards: 48800 },
-    ]);
+    ], TODAY);
 
     it('линия: у прошедших — конец месяца, у идущего — сегодня, впереди — нет', () => {
         expect(cardsLine(REPORT.months, cards)).toEqual([32400, 35000, 37000, 36000, 38400, 46200, 48800, null]);
-        // Точка «сегодня» после окна (сервер добавляет её всегда) в линию окна не попадает.
-        expect(cardsLine(MONTHS.slice(0, 6), cardsByMonth([{ date: '2026-12-19', cards: 1 }])))
-            .toEqual([null, null, null, null, null, null]);
+        // Сервер уже в декабре, телефон ещё 30 ноября: декабрьской точки нет, ноябрь — по концу месяца.
+        expect(cardsLine(MONTHS.slice(5), cardsByMonth([{ date: '2026-11-30', cards: 7 }, { date: '2026-12-01', cards: 9 }], '2026-11-30')))
+            .toEqual([null, 7, null]);
     });
 
     it('третья фраза: идущий месяц в окне — «сейчас»; окно в прошлом — «к концу»; точка одна — без второй половины', () => {

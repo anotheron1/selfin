@@ -416,10 +416,11 @@ export default function Months({ refreshSignal }: { refreshSignal?: number }) {
             () => { if (live) setFailed(window_); });
         // Траектория — по сегодня: точка идущего месяца — сегодня, а не его конец. Не загрузилась — экран без линии и
         // без третьей фразы, остальное на месте.
-        const to = endDate < todayIso(new Date()) ? endDate : todayIso(new Date());
+        const day = todayIso(new Date());
+        const to = endDate < day ? endDate : day;
         if (startDate <= to) {
             fetchCapitalTrajectory(startDate, to).then(
-                t => { if (live) setCardsLoaded({ window: window_, byMonth: cardsByMonth(t.points) }); }, () => {});
+                t => { if (live) setCardsLoaded({ window: window_, byMonth: cardsByMonth(t.points, day) }); }, () => {});
         }
         return () => { live = false; };
     }, [startDate, endDate, window_, refreshSignal, again]);

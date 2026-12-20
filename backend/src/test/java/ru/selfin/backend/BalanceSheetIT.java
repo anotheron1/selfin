@@ -59,7 +59,10 @@ class BalanceSheetIT {
 
     @BeforeEach
     void reset() {
+        // Копилки — до счетов: копилка на счёте держит его (П8.2 заводит копилку без счёта).
+        jdbc.update("DELETE FROM fund_transactions");
         jdbc.update("DELETE FROM financial_events");
+        jdbc.update("DELETE FROM target_funds");
         jdbc.update("DELETE FROM balance_checkpoints");
         jdbc.update("DELETE FROM accounts WHERE user_id = ? AND name NOT IN ('Основная карта', 'Наличные')", me);
         jdbc.update("UPDATE accounts SET is_default = TRUE WHERE user_id = ? AND name = 'Основная карта'", me);
@@ -297,16 +300,10 @@ class BalanceSheetIT {
         mvc.perform(post("/api/v1/funds/{id}/transfer", fund).header("Idempotency-Key", UUID.randomUUID().toString())
                 .contentType(MediaType.APPLICATION_JSON).content("{\"amount\":5000}")).andExpect(status().is2xxSuccessful());
 
-        try {
-            JsonNode point = todayPoint();
-            assertThat(new BigDecimal(point.get("cards").asText())).isEqualByComparingTo(pocketCards())
-                    .isEqualByComparingTo("78500");
-            assertThat(new BigDecimal(point.get("liquid").asText())).isEqualByComparingTo("178500");
-        } finally {
-            jdbc.update("DELETE FROM financial_events WHERE target_fund_id = ?::uuid", fund);
-            jdbc.update("DELETE FROM fund_transactions WHERE fund_id = ?::uuid", fund);
-            jdbc.update("DELETE FROM target_funds WHERE id = ?::uuid", fund);
-        }
+        JsonNode point = todayPoint();
+        assertThat(new BigDecimal(point.get("cards").asText())).isEqualByComparingTo(pocketCards())
+                .isEqualByComparingTo("78500");
+        assertThat(new BigDecimal(point.get("liquid").asText())).isEqualByComparingTo("178500");
     }
 
     @Test

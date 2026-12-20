@@ -112,7 +112,8 @@ const rowOf = (report: MultiMonthReport, type: MultiMonthRowType) => report.rows
 
 /**
  * Первая фраза окна: «в месяц в среднем пришло, ушло, отложено». Без переводов в копилки — без «отложено»; так же, если
- * их среднее до сотен — ноль: «отложено 0 ₽» при переводе в 100 ₽ за полгода (tester на копии стенда) читалось странно.
+ * их среднее до сотен — ноль: «отложено 0 ₽» при переводе в 100 ₽ за полгода (tester на копии стенда) читалось странно; и
+ * если сняли из копилок больше, чем положили, — снятие пишется переводом с минусом, «отложено −3 000 ₽» не пишется.
  */
 export function windowAverages(report: MultiMonthReport, past: string[]): { income: number; out: number; saved: number | null } | null {
     if (past.length === 0) return null;
@@ -120,7 +121,7 @@ export function windowAverages(report: MultiMonthReport, past: string[]): { inco
     return {
         income: average(rowOf(report, 'TOTAL_INCOME'), past)!,
         out: average(rowOf(report, 'TOTAL_EXPENSE'), past)!,
-        saved: saved || null,
+        saved: saved != null && saved > 0 ? saved : null,
     };
 }
 
@@ -141,10 +142,11 @@ export function extremesPhrase(report: MultiMonthReport, past: string[], today: 
 
 /**
  * «На картах» по месяцам из `GET /capital/trajectory` (п. 4.2). Траектория запрашивается по сегодня, поэтому точка
- * прошедшего месяца — его конец, идущего — сегодня. Лишнюю точку «сегодня» после окна сервер добавляет всегда — её месяц
- * в отчёт не входит, и она не рисуется.
+ * прошедшего месяца — его конец, идущего — сегодня. Точку «сегодня» сервер добавляет всегда и по своей дате: в первые
+ * минуты месяца она бывает уже в следующем месяце, а у телефона он ещё впереди, — точек впереди телефонного сегодня нет.
  */
-export const cardsByMonth = (points: { date: string; cards: number }[]) => new Map(points.map(p => [p.date.slice(0, 7), p.cards]));
+export const cardsByMonth = (points: { date: string; cards: number }[], today: string) =>
+    new Map(points.filter(p => p.date.slice(0, 7) <= today.slice(0, 7)).map(p => [p.date.slice(0, 7), p.cards]));
 
 /** Точка линии «на картах» у месяца отчёта; впереди точек нет — траектория запрошена по сегодня. */
 export const cardsLine = (months: string[], cards: Map<string, number>): (number | null)[] => months.map(m => cards.get(m) ?? null);
