@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-    canContribute, contributionsOf, emptyHint, freeLine, goalOrder, outOfPlanNote, paceLine, planLines, previewLine, termDate,
+    canContribute, canWithdraw, contributionsOf, emptyHint, freeLine, goalOrder, outOfPlanNote, paceLine, planLines, previewLine, termDate,
     type GoalContributions,
 } from './fundPlan';
 import type { FinancialEvent, PocketResponse, TargetFund, WishlistStatus } from '../types/api';
@@ -226,5 +226,20 @@ describe('подсказка «Целей» у нового человека (с
         // до дохода плюс, а дальше провал — откладывать тоже не из чего
         expect(sp(emptyHint({ ...p(17_000), minPoint: { balance: -500 } } as PocketResponse))).toBeNull();
         expect(sp(emptyHint(null))).toBeNull();
+    });
+});
+
+describe('«Снять» у карточки (хвост спринта 9)', () => {
+    it('есть деньги и они двигаются: без счёта, на своём счёте, достигнутая, НЗ на своём счёте', () => {
+        expect(canWithdraw(fund({ currentBalance: 1, accountId: null }), 'main')).toBe(true);
+        expect(canWithdraw(fund({ currentBalance: 1, accountId: 'deposit' }), 'main')).toBe(true);
+        expect(canWithdraw(fund({ currentBalance: 1, status: 'REACHED' }), 'main')).toBe(true);
+        expect(canWithdraw(fund({ currentBalance: 1, reserve: true, accountId: 'deposit' }), null)).toBe(true);
+    });
+
+    it('нет: пусто, НЗ на основной — уровень, цель на основной карте — переводов не берёт', () => {
+        expect(canWithdraw(fund({ currentBalance: 0 }), 'main')).toBe(false);
+        expect(canWithdraw(fund({ currentBalance: 1, reserve: true, accountId: null }), 'main')).toBe(false);
+        expect(canWithdraw(fund({ currentBalance: 1, accountId: 'main' }), 'main')).toBe(false);
     });
 });

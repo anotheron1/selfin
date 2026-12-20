@@ -13,7 +13,7 @@ import {
 } from '../lib/fundAccount';
 import { NZ_ON_ACCOUNT_NOTE, NZ_TITLE, nzOnCardNote, reserveOf } from '../lib/reserve';
 import { NZ_MEANING } from '../lib/help';
-import { fmtDayMonth, fmtNum } from '../lib/format';
+import { fmtDayMonth, fmtNum, fmtRub } from '../lib/format';
 import { todayIso } from '../lib/factDate';
 import { closeHint, firstGoals, GOALS_HINT, hideAllHints, loadHints, saveHints } from '../lib/hints';
 import NzSheet from '../components/pocket/NzSheet';
@@ -26,7 +26,7 @@ import type { Account, FinancialEvent, FundMoney, FundsOverview, HintsSettings, 
 import { CreditCard, Pencil, PiggyBank, Plus, Repeat, Trash2, X } from 'lucide-react';
 import { fundTarget } from '../lib/fundTarget';
 import {
-    canContribute, contributionsOf, emptyHint, freeLine, goalOrder, onMain, outOfPlanNote, planLines, previewLine, termDate,
+    canContribute, canWithdraw, contributionsOf, emptyHint, freeLine, goalOrder, onMain, outOfPlanNote, planLines, previewLine, termDate,
     type GoalContributions, type GoalPlan,
 } from '../lib/fundPlan';
 import { AttemptKeys } from '../lib/attemptKey';
@@ -396,6 +396,54 @@ function TransferModal({ fund, pocket, onClose, onSuccess }: {
     );
 }
 
+// ─── «Снять» ─────────────────────────────────────────────────────────────────
+
+/**
+ * «Снять» из цели (хвост спринта 9, 5.1): отрицательный перевод, тот же `POST /funds/{id}/transfer` (ANO-87). Больше
+ * накопленного не снять — это арифметика, а не запрет, поэтому кнопка ждёт, а строка говорит, сколько есть. Сегодняшним
+ * днём: прошлым бэк снятие не пишет.
+ */
+export function WithdrawSheet({ fund, onClose, onSuccess }: { fund: TargetFund; onClose: () => void; onSuccess: () => void }) {
+    const [amount, setAmount] = useState('');
+    const [loading, setLoading] = useState(false);
+    const [failure, setFailure] = useState<string | null>(null);
+    const [attempts] = useState(() => new AttemptKeys());
+    const holds = Number(fund.currentBalance);
+    const num = amountValue(amount);
+    const over = num != null && num > holds;
+
+    const handleSubmit = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!num || num <= 0 || over) return;
+        setLoading(true);
+        setFailure(null);
+        try {
+            await transferToFund(attempts, fund.id, -num);
+            onSuccess();
+            onClose();
+        } catch (err) {
+            setFailure(writeFailure(err));
+        } finally { setLoading(false); }
+    };
+
+    return (
+        <FormSheet label={`Снять из «${fund.name}»`} onClose={onClose}>
+            <form onSubmit={handleSubmit} className="flex flex-col gap-3">
+                <SheetHead title="Снять" sub={`${fund.name} · отложено ${fmtRub(holds)}`} />
+                <Field look="amount" autoFocus aria-label="Сумма" inputMode="decimal" autoComplete="off" placeholder="0" suffix="₽"
+                    value={amount} onChange={e => setAmount(e.target.value)} invalid={over} />
+                <span className="px-1 text-sf-label leading-[1.4] text-sf-muted">
+                    {over ? `Отложено только ${fmtRub(holds)}.` : fund.accountId ? 'Деньги вернутся на основную карту.' : 'Деньги снова станут свободными.'}
+                </span>
+                {failure && <p className="px-1 text-sf-note text-sf-error">{failure}</p>}
+                <Button type="submit" disabled={loading || !num || num <= 0 || over}>
+                    {loading ? 'Снимаем…' : 'Снять'}
+                </Button>
+            </form>
+        </FormSheet>
+    );
+}
+
 // ─── «Поставить взносы» ──────────────────────────────────────────────────────
 
 /** «Поставить взносы» у цели без них (срез 6, п. 2; Т5): строка с бэка по нынешнему остатку и сроку, одно нажатие. */
@@ -631,12 +679,14 @@ const NZ_BG = 'bg-[linear-gradient(180deg,color-mix(in_srgb,var(--sf-accent-soft
  * «Перенести на свой счёт»; ноль — что это и «Задать НЗ»; на своём счёте — остаток счёта, «Отложить» и «Обновить
  * остаток», а карандаш открывает тот же лист НЗ. Не удаляется — правка только листом НЗ.
  */
-export function ReserveCard({ nz, account, onSheet, onSave }: {
+export function ReserveCard({ nz, account, onSheet, onSave, onWithdraw }: {
     nz: TargetFund;
     account: Account | undefined;
     /** Лист НЗ; true — открыть сразу с «На своём счёте». */
     onSheet: (toAccount: boolean) => void;
     onSave: (f: TargetFund) => void;
+    /** «Снять» — лист суммы; у НЗ только на своём счёте: на основной это уровень, а не деньги. */
+    onWithdraw: (f: TargetFund) => void;
 }) {
     const onCard = nz.accountId == null;
     const sum = onCard ? Number(nz.targetAmount ?? 0) : Number(nz.currentBalance);
@@ -667,6 +717,7 @@ export function ReserveCard({ nz, account, onSheet, onSave }: {
                         ) : (
                             <>
                                 <Button variant="soft" size="s" onClick={() => onSave(nz)}>Отложить</Button>
+                                {canWithdraw(nz, null) && <Button variant="soft" size="s" onClick={() => onWithdraw(nz)}>Снять</Button>}
                                 <Button variant="soft" size="s" onClick={openUpdateBalances}>Обновить остаток</Button>
                             </>
                         )}
@@ -683,7 +734,7 @@ export function ReserveCard({ nz, account, onSheet, onSave }: {
  *
  * @param plan взносы цели; null — нет; undefined — журнал ещё не прочитан, о взносах карточка молчит
  */
-export function FundCard({ fund, account, plan, mainId, onTransfer, onSave, onEdit, onContribute }: {
+export function FundCard({ fund, account, plan, mainId, onTransfer, onSave, onEdit, onContribute, onWithdraw }: {
     fund: TargetFund;
     /** Счёт, если цель лежит на нём; нет — деньги на основной карте (ANO-9 §3.3). */
     account: Account | undefined;
@@ -696,6 +747,8 @@ export function FundCard({ fund, account, plan, mainId, onTransfer, onSave, onEd
     onSave: (f: TargetFund) => void;
     onEdit: (f: TargetFund) => void;
     onContribute: (f: TargetFund) => void;
+    /** «Снять» — лист суммы. */
+    onWithdraw: (f: TargetFund) => void;
 }) {
     // ANO-199: сумма цели необязательна — без неё полосы нет, на карточке одна сумма.
     const { pct } = fundTarget(fund);
@@ -731,6 +784,7 @@ export function FundCard({ fund, account, plan, mainId, onTransfer, onSave, onEd
                 {!reached && (
                     <Button size="s" onClick={() => (fund.accountId ? onSave(fund) : onTransfer(fund))}>Отложить</Button>
                 )}
+                {canWithdraw(fund, mainId) && <Button variant="soft" size="s" onClick={() => onWithdraw(fund)}>Снять</Button>}
                 {fund.accountId && <Button variant="soft" size="s" onClick={openUpdateBalances}>Обновить остаток</Button>}
                 {plan !== undefined && canContribute(fund, plan, mainId) && (
                     <Button variant="soft" size="s" onClick={() => onContribute(fund)}>Поставить взносы</Button>
@@ -791,6 +845,7 @@ export default function Funds({ refreshSignal }: { refreshSignal?: number }) {
     const [loadFailed, setLoadFailed] = useState(false);
     const [showCreate, setShowCreate] = useState(false);
     const [transferFund, setTransferFund] = useState<TargetFund | null>(null);
+    const [withdrawFund, setWithdrawFund] = useState<TargetFund | null>(null);
     /** Правка; `contributions` — открыта из «Поставить взносы» у цели без срока. */
     const [edit, setEdit] = useState<{ fund: TargetFund; contributions: boolean } | null>(null);
     const [contributeFund, setContributeFund] = useState<TargetFund | null>(null);
@@ -855,7 +910,7 @@ export default function Funds({ refreshSignal }: { refreshSignal?: number }) {
                     {/* НЗ — первой (срез 4, п. 19) */}
                     {nz && (
                         <ReserveCard nz={nz} account={accounts.find(a => a.id === nz.accountId)}
-                            onSheet={toAccount => setNzSheet({ toAccount })} onSave={setSaveTo} />
+                            onSheet={toAccount => setNzSheet({ toAccount })} onSave={setSaveTo} onWithdraw={setWithdrawFund} />
                     )}
                     {goals.length === 0 && <GoalsExample />}
                     {goalOrder(goals).map(fund => (
@@ -867,6 +922,7 @@ export default function Funds({ refreshSignal }: { refreshSignal?: number }) {
                             mainId={accounts.find(a => a.isDefault)?.id ?? null}
                             onTransfer={setTransferFund}
                             onSave={setSaveTo}
+                            onWithdraw={setWithdrawFund}
                             onEdit={f => setEdit({ fund: f, contributions: false })}
                             onContribute={f => (f.targetDate ? setContributeFund(f) : setEdit({ fund: f, contributions: true }))}
                         />
@@ -902,6 +958,11 @@ export default function Funds({ refreshSignal }: { refreshSignal?: number }) {
                     onClose={() => setTransferFund(null)}
                     onSuccess={() => { setTransferFund(null); load(); }}
                 />
+            )}
+
+            {withdrawFund && (
+                <WithdrawSheet fund={withdrawFund} onClose={() => setWithdrawFund(null)}
+                    onSuccess={() => { setWithdrawFund(null); load(); loadAccounts(); }} />
             )}
 
             {contributeFund && (
