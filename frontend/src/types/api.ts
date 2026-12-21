@@ -641,6 +641,8 @@ export interface CapitalTrajectory {
         liquid: number;
         assets: number;
         liabilities: number;
+        /** «На картах» без вкладов — то же число, что плитка шапки (П8.2, линия на «По месяцам»). */
+        cards: number;
     }>;
 }
 

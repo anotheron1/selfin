@@ -1,4 +1,8 @@
 import { periodRange } from './periodRange';
+import { fmtNum } from './format';
+import { monthWord, type Phrase } from './years';
+import { planHintsClosed, roundUsual, type PlanHint, type Usual } from './planHints';
+import type { HintsSettings, MultiMonthReport, MultiMonthRow, MultiMonthRowType } from '../types/api';
 
 /**
  * «По месяцам» — третья вкладка «Журнала» (срез 5, пп. 15–18; решения 68, 69). Месяц — с нуля, как у MonthPicker.
@@ -89,4 +93,123 @@ const monthGen = (month: string) => {
 /** Первый месяц отчёта позже начала окна — записи начались внутри окна: «марта». Иначе `null`. */
 export function firstMonthInside(months: string[], startDate: string): string | null {
     return months.length > 0 && months[0] > startDate.slice(0, 7) ? monthGen(months[0]) : null;
+}
+
+// ── П8.2: фразы окна, «на картах», «в среднем», лист категории (спека 2026-12-18-p8-totals-design.md, раздел 4) ──
+
+/** Прошедшие месяцы отчёта: о них фразы окна, «в среднем» и лист категории — идущий месяц не кончился (п. 4.1). */
+export const pastMonths = (months: string[], today: string) => months.filter(m => monthState(m, today) === 'past');
+
+const hundreds = (v: number) => Math.round(v / 100) * 100;
+
+/** Среднее за месяцы `past`, до сотен (п. 4.3); месяц без записей — ноль. Прошедших нет — null. */
+export function average(row: MultiMonthRow | undefined, past: string[], pick: 'actual' | 'planned' = 'actual'): number | null {
+    if (past.length === 0) return null;
+    const by = new Map(row?.values.map(v => [v.month, v[pick] ?? 0]) ?? []);
+    return hundreds(past.reduce((s, m) => s + (by.get(m) ?? 0), 0) / past.length);
+}
+
+const rowOf = (report: MultiMonthReport, type: MultiMonthRowType) => report.rows.find(r => r.type === type);
+
+/**
+ * Первая фраза окна: «в месяц в среднем пришло, ушло, отложено». Без переводов в копилки — без «отложено»; так же, если
+ * их среднее до сотен — ноль: «отложено 0 ₽» при переводе в 100 ₽ за полгода (tester на копии стенда) читалось странно; и
+ * если сняли из копилок больше, чем положили, — снятие пишется переводом с минусом, «отложено −3 000 ₽» не пишется.
+ */
+export function windowAverages(report: MultiMonthReport, past: string[]): { income: number; out: number; saved: number | null } | null {
+    if (past.length === 0) return null;
+    const saved = average(rowOf(report, 'TOTAL_FUND_TRANSFER'), past);
+    return {
+        income: average(rowOf(report, 'TOTAL_INCOME'), past)!,
+        out: average(rowOf(report, 'TOTAL_EXPENSE'), past)!,
+        saved: saved != null && saved > 0 ? saved : null,
+    };
+}
+
+/** «Больше всего ушло в октябре — 72 850, меньше всего в мае — 58 200.» — от двух прошедших месяцев. */
+export function extremesPhrase(report: MultiMonthReport, past: string[], today: string): Phrase | null {
+    if (past.length < 2) return null;
+    const out = new Map(rowOf(report, 'TOTAL_EXPENSE')?.values.map(v => [v.month, v.actual ?? 0]) ?? []);
+    const vals = past.map(m => ({ m, v: out.get(m) ?? 0 }));
+    const hi = vals.reduce((a, b) => (b.v > a.v ? b : a));
+    const lo = vals.reduce((a, b) => (b.v < a.v ? b : a));
+    if (hi.v === lo.v) return null;
+    const current = today.slice(0, 7);
+    return {
+        lead: `Больше всего ушло в ${monthWord(hi.m, current, 'prep')}\u00a0— ${fmtNum(hi.v)}`,
+        rest: `, меньше всего в ${monthWord(lo.m, current, 'prep')}\u00a0— ${fmtNum(lo.v)}.`,
+    };
+}
+
+/**
+ * «На картах» по месяцам из `GET /capital/trajectory` (п. 4.2). Траектория запрашивается по сегодня, поэтому точка
+ * прошедшего месяца — его конец, идущего — сегодня. Точку «сегодня» сервер добавляет всегда и по своей дате: в первые
+ * минуты месяца она бывает уже в следующем месяце, а у телефона он ещё впереди, — точек впереди телефонного сегодня нет.
+ */
+export const cardsByMonth = (points: { date: string; cards: number }[], today: string) =>
+    new Map(points.filter(p => p.date.slice(0, 7) <= today.slice(0, 7)).map(p => [p.date.slice(0, 7), p.cards]));
+
+/** Точка линии «на картах» у месяца отчёта; впереди точек нет — траектория запрошена по сегодня. */
+export const cardsLine = (months: string[], cards: Map<string, number>): (number | null)[] => months.map(m => cards.get(m) ?? null);
+
+/** «На картах к концу октября — 46 200, в конце мая было 32 400.»; идущий месяц в окне — «сейчас»; точка одна — без второй половины. */
+export function cardsPhrase(months: string[], cards: Map<string, number>, today: string): Phrase | null {
+    const line = cardsLine(months, cards);
+    const at = months.filter((_, i) => line[i] != null);
+    if (at.length === 0) return null;
+    const current = today.slice(0, 7);
+    const first = at[0], last = at[at.length - 1];
+    const lead = `На картах ${last === current ? 'сейчас' : `к концу ${monthWord(last, current, 'gen')}`}\u00a0— ${fmtNum(cards.get(last)!)}`;
+    return first === last
+        ? { lead: `${lead}.`, rest: null }
+        : { lead, rest: `, в конце ${monthWord(first, current, 'gen')} было ${fmtNum(cards.get(first)!)}.` };
+}
+
+/** «Май — октябрь» — плашка фраз над столбцами; один месяц — «Октябрь». */
+export function windowPlateTitle(months: string[], today: string): string {
+    const current = today.slice(0, 7);
+    const word = (m: string) => { const w = monthWord(m, current); return w[0].toUpperCase() + w.slice(1); };
+    const first = months[0], last = months[months.length - 1];
+    return first === last ? word(first) : `${word(first)} — ${monthWord(last, current)}`;
+}
+
+/**
+ * Лист категории по месяцам (п. 4.4): «В месяц в среднем 16 700 ₽ — по плану 15 200. В октябре — 17 300.» Месяц —
+ * последний прошедший, оба средних — за прошедшие месяцы окна. Плана нет — без «по плану».
+ */
+export function categoryPhrase(row: MultiMonthRow, past: string[], today: string): { avg: number; rest: string } | null {
+    if (past.length === 0) return null;
+    const last = past[past.length - 1];
+    const plan = average(row, past, 'planned')!;
+    const lastActual = row.values.find(v => v.month === last)?.actual ?? 0;
+    return {
+        avg: average(row, past)!,
+        rest: `${plan > 0 ? `\u00a0— по плану ${fmtNum(plan)}` : ''}. В ${monthWord(last, today.slice(0, 7), 'prep')}\u00a0— ${fmtNum(lastActual)}.`,
+    };
+}
+
+/** Строки листа: прошедшие месяцы окна, свежие сверху — «Октябрь · по плану 15 000», справа записано. */
+export const categoryMonths = (row: MultiMonthRow, past: string[]) =>
+    past.slice().reverse().map(m => {
+        const v = row.values.find(x => x.month === m);
+        return { month: m, actual: v?.actual ?? 0, planned: v?.planned ?? 0 };
+    });
+
+/**
+ * Подсказка к плану в листе категории (4.4): та же, что в «Плане на …» «Итогов» (lib/planHints), если у категории она
+ * сейчас есть. «Не сейчас» у той плашки скрывает её и здесь; настройки подсказок не прочлись — подсказки нет, как там.
+ */
+export function sheetHint(plan: { month: string; hints: PlanHint[]; settings: HintsSettings | null } | null, row: MultiMonthRow): PlanHint | null {
+    if (!plan?.settings || row.categoryType !== 'EXPENSE' || planHintsClosed(plan.settings, plan.month)) return null;
+    return plan.hints.find(h => h.category === row.label) ?? null;
+}
+
+/**
+ * Линия «обычно ~17 000 — июль — сентябрь» в листе категории — только вместе с подсказкой (4.4). Месяцы «обычно» — у
+ * сегодня; окно в другом году их не содержит — тогда с годом, иначе «июль» прочтётся как июль на графике.
+ */
+export function usualLabel(u: Usual, today: string, months: string[]): string {
+    const first = u.months[0].month, last = u.months[u.months.length - 1].month;
+    const year = u.months.every(m => months.includes(m.month)) ? '' : ` ${last.slice(0, 4)}`;
+    return `обычно ~${fmtNum(roundUsual(u.avg))}\u00a0— ${monthWord(first, today.slice(0, 7))}\u00a0— ${monthWord(last, today.slice(0, 7))}${year}`;
 }

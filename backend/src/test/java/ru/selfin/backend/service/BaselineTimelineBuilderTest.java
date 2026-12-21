@@ -183,10 +183,10 @@ class BaselineTimelineBuilderTest {
         when(capitalService.trajectory(any(), any())).thenReturn(new CapitalTrajectoryDto(List.of(
                 new CapitalTrajectoryDto.Point(LocalDate.of(2026, 1, 31),
                         new BigDecimal("3500000"), new BigDecimal("4000000"),
-                        new BigDecimal("4500000"), new BigDecimal("500000")),
+                        new BigDecimal("4500000"), new BigDecimal("500000"), new BigDecimal("4000000")),
                 new CapitalTrajectoryDto.Point(LocalDate.of(2026, 2, 28),
                         new BigDecimal("3600000"), new BigDecimal("4100000"),
-                        new BigDecimal("4600000"), new BigDecimal("500000"))
+                        new BigDecimal("4600000"), new BigDecimal("500000"), new BigDecimal("4100000"))
         )));
 
         List<StrategyTimelinePointDto> result = builder.enrichWithCapital(points);

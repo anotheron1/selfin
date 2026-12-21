@@ -257,7 +257,7 @@ public class CapitalService {
             BigDecimal assets = sums.getOrDefault(CapitalItemKind.ASSET, BigDecimal.ZERO);
             BigDecimal liabilities = liabilitiesAt(t, sums);
             result.add(new CapitalTrajectoryDto.Point(
-                    t, liquid.add(assets).subtract(liabilities), liquid, assets, liabilities));
+                    t, liquid.add(assets).subtract(liabilities), liquid, assets, liabilities, cashLiquidAt(t)));
         }
         return new CapitalTrajectoryDto(result);
     }

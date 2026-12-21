@@ -30,9 +30,9 @@ const summary = (items: CapitalItem[]): CapitalSummary => ({
     deltas: { month: 12400, quarter: 0, year: 0 },
 });
 const points = (first: string): CapitalTrajectory['points'] => [
-    { date: first, capital: 612000, liquid: 0, assets: 0, liabilities: 0 },
-    { date: '2026-06-30', capital: 630000, liquid: 0, assets: 0, liabilities: 0 },
-    { date: '2026-11-22', capital: 653800, liquid: 0, assets: 0, liabilities: 0 },
+    { date: first, capital: 612000, liquid: 0, assets: 0, liabilities: 0, cards: 0 },
+    { date: '2026-06-30', capital: 630000, liquid: 0, assets: 0, liabilities: 0, cards: 0 },
+    { date: '2026-11-22', capital: 653800, liquid: 0, assets: 0, liabilities: 0, cards: 0 },
 ];
 
 const noop = () => {};

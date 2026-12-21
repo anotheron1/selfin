@@ -105,7 +105,7 @@ describe('строка карты', () => {
 });
 
 describe('граница периода — существующий день (ревью Gemini на #241)', () => {
-    const p = (dates: string[]) => dates.map(date => ({ date, capital: 1, liquid: 0, assets: 0, liabilities: 0 }));
+    const p = (dates: string[]) => dates.map(date => ({ date, capital: 1, liquid: 0, assets: 0, liabilities: 0, cards: 0 }));
 
     it('квартал от 31 мая берёт конец февраля, от 31 июля — конец апреля', () => {
         expect(rangePoints(p(['2026-01-31', '2026-02-28', '2026-05-31']), 'quarter', '2026-05-31').map(x => x.date))
@@ -168,7 +168,7 @@ describe('график капитала (п. 8)', () => {
     });
 
     const pts = (dates: [string, number][]): CapitalTrajectory['points'] =>
-        dates.map(([date, capital]) => ({ date, capital, liquid: 0, assets: 0, liabilities: 0 }));
+        dates.map(([date, capital]) => ({ date, capital, liquid: 0, assets: 0, liabilities: 0, cards: 0 }));
     const all = pts([['2025-05-31', 500], ['2026-05-31', 612000], ['2026-08-31', 630000], ['2026-10-31', 640000], ['2026-11-22', 653800]]);
 
     it('период — точки с начала периода', () => {

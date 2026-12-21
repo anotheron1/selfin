@@ -59,7 +59,10 @@ class BalanceSheetIT {
 
     @BeforeEach
     void reset() {
+        // Копилки — до счетов: копилка на счёте держит его (П8.2 заводит копилку без счёта).
+        jdbc.update("DELETE FROM fund_transactions");
         jdbc.update("DELETE FROM financial_events");
+        jdbc.update("DELETE FROM target_funds");
         jdbc.update("DELETE FROM balance_checkpoints");
         jdbc.update("DELETE FROM accounts WHERE user_id = ? AND name NOT IN ('Основная карта', 'Наличные')", me);
         jdbc.update("UPDATE accounts SET is_default = TRUE WHERE user_id = ? AND name = 'Основная карта'", me);
@@ -279,7 +282,60 @@ class BalanceSheetIT {
         assertThat(checkpoints(wallet)).isEmpty();
     }
 
+    // ── «на картах» на дату (П8.2, спека 2026-12-18-p8-totals-design.md, раздел 5) ──
+
+    @Test
+    @DisplayName("траектория: «на картах» сегодняшней точки — то же число, что у шапки (/pocket), без вклада и с деньгами "
+            + "копилки без счёта (Р10-А); «ликвид» — со вкладом")
+    void trajectoryCards_equalsPocketCards_withoutDeposit() throws Exception {
+        anchor(null, today.minusDays(1), "60000");
+        fact(today, "1500");
+        String wallet = everyday("Кошелёк", "DEBIT");
+        anchor(wallet, today.minusDays(2), "20000");
+        create("""
+                {"name":"Вклад","purpose":"SAVINGS","balance":100000}""");
+        // Копилка без счёта: её деньги лежат на основной и остаются «на картах» (у «Стратегии» прошлые месяцы — без них).
+        String fund = json(mvc.perform(post("/api/v1/funds").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\":\"Отпуск листа\",\"targetAmount\":100000}")).andExpect(status().isOk())).get("id").asText();
+        mvc.perform(post("/api/v1/funds/{id}/transfer", fund).header("Idempotency-Key", UUID.randomUUID().toString())
+                .contentType(MediaType.APPLICATION_JSON).content("{\"amount\":5000}")).andExpect(status().is2xxSuccessful());
+
+        JsonNode point = todayPoint();
+        assertThat(new BigDecimal(point.get("cards").asText())).isEqualByComparingTo(pocketCards())
+                .isEqualByComparingTo("78500");
+        assertThat(new BigDecimal(point.get("liquid").asText())).isEqualByComparingTo("178500");
+    }
+
+    @Test
+    @DisplayName("траектория: обновлений остатка нет — «на картах» все записи с нуля, как у шапки (ANO-28); "
+            + "у конца прошлого месяца — на свою дату")
+    void trajectoryCards_withoutUpdates_equalsPocketCards() throws Exception {
+        LocalDate lastMonthEnd = today.withDayOfMonth(1).minusDays(1);
+        fact(lastMonthEnd.withDayOfMonth(1), "700");
+        fact(today, "1500");
+
+        assertThat(new BigDecimal(pointOn(today).get("cards").asText())).isEqualByComparingTo(pocketCards())
+                .isEqualByComparingTo("-2200");
+        assertThat(new BigDecimal(pointOn(lastMonthEnd).get("cards").asText())).isEqualByComparingTo("-700");
+    }
+
     // ── оснастка ─────────────────────────────────────────────────────────────
+
+    private JsonNode todayPoint() throws Exception {
+        return pointOn(today);
+    }
+
+    private JsonNode pointOn(LocalDate date) throws Exception {
+        JsonNode points = json(mvc.perform(get("/api/v1/capital/trajectory?from={f}&to={t}", today.minusMonths(1), today))
+                .andExpect(status().isOk())).get("points");
+        for (JsonNode p : points) if (p.get("date").asText().equals(date.toString())) return p;
+        throw new AssertionError("нет точки " + date + ": " + points);
+    }
+
+    private BigDecimal pocketCards() throws Exception {
+        return new BigDecimal(json(mvc.perform(get("/api/v1/pocket")).andExpect(status().isOk()))
+                .get("currentBalance").asText());
+    }
 
     private BigDecimal checkpointOn(String account, LocalDate date) {
         return jdbc.queryForObject("SELECT amount FROM balance_checkpoints WHERE account_id = ?::uuid AND date = ?",
