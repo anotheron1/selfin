@@ -16,7 +16,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * <p>Откуда числа. Telegram отвечает «state too long» на state длиннее 256 знаков (замер 22.12: 256 проходит, 257 — нет).
  * Keycloak кладёт в state, который уходит в Telegram, наш state и адрес возврата бэка; со state Spring по умолчанию
  * (32 байта — 44 знака) вход падал, как только публичный адрес бэка до {@code /login/…} длиннее 32 знаков.
- * 16 случайных байт — 22 знака base64url без «=» — дают запас около 29 знаков, а угадать их по-прежнему нельзя.
+ * 16 случайных байт — 22 знака base64url без «=»: адрес бэка до {@code /login} — до 54 знаков вместо 32, а угадать
+ * state по-прежнему нельзя.
  */
 class ProviderHintTest {
 
@@ -34,7 +35,10 @@ class ProviderHintTest {
     @Test
     @DisplayName("state — 22 знака base64url и с подсказкой Telegram, и без неё: Telegram не принимает state длиннее 256")
     void stateIsShort() {
-        assertThat(signIn("telegram").getState()).matches("[A-Za-z0-9_-]{22}");
+        OAuth2AuthorizationRequest telegram = signIn("telegram");
+        assertThat(telegram.getState()).matches("[A-Za-z0-9_-]{22}");
+        // В Keycloak уходит готовый адрес, а не поле: state в нём — тот же короткий.
+        assertThat(telegram.getAuthorizationRequestUri()).containsPattern("[?&]state=" + telegram.getState() + "(&|$)");
         assertThat(signIn(null).getState()).matches("[A-Za-z0-9_-]{22}");
         assertThat(hint.resolve(request(null), "keycloak").getState()).matches("[A-Za-z0-9_-]{22}");
     }
