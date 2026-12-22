@@ -24,6 +24,8 @@ import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.crypto.keygen.Base64StringKeyGenerator;
+import org.springframework.security.crypto.keygen.StringKeyGenerator;
 import org.springframework.security.oauth2.client.oidc.authentication.OidcIdTokenDecoderFactory;
 import org.springframework.security.oauth2.client.oidc.authentication.OidcIdTokenValidator;
 import org.springframework.security.oauth2.client.oidc.web.logout.OidcClientInitiatedLogoutSuccessHandler;
@@ -57,6 +59,7 @@ import ru.selfin.backend.service.OwnerService;
 
 import java.io.IOException;
 import java.time.Duration;
+import java.util.Base64;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -225,16 +228,24 @@ public class SecurityConfig {
      * Кнопка экрана входа называет провайдера, и Keycloak уводит прямо к нему, без своей страницы (ANO-152):
      * {@code ?provider=telegram} → {@code kc_idp_hint=telegram}. Только известные провайдеры. Без подсказки — страница
      * Keycloak: ею входит тестовый человек стенда и живая проверка входа.
+     *
+     * <p>State — 16 случайных байт, 22 знака, а не 44 по умолчанию Spring: Keycloak вкладывает его вместе с адресом
+     * возврата в state для Telegram, а Telegram длиннее 256 знаков не принимает — вход падал на адресе бэка длиннее
+     * 32 знаков (спека docs/superpowers/specs/2026-12-22-telegram-state-length-design.md).
      */
     static final class ProviderHint implements OAuth2AuthorizationRequestResolver {
 
         private static final Set<String> PROVIDERS = Set.of("telegram");
 
+        private static final StringKeyGenerator STATE = new Base64StringKeyGenerator(Base64.getUrlEncoder().withoutPadding(), 16);
+
         private final OAuth2AuthorizationRequestResolver resolver;
 
         ProviderHint(ClientRegistrationRepository registrations) {
-            resolver = new DefaultOAuth2AuthorizationRequestResolver(registrations,
+            DefaultOAuth2AuthorizationRequestResolver defaults = new DefaultOAuth2AuthorizationRequestResolver(registrations,
                     OAuth2AuthorizationRequestRedirectFilter.DEFAULT_AUTHORIZATION_REQUEST_BASE_URI);
+            defaults.setAuthorizationRequestCustomizer(authorization -> authorization.state(STATE.generateKey()));
+            resolver = defaults;
         }
 
         @Override
