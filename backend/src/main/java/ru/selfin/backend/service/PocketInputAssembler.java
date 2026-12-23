@@ -102,8 +102,8 @@ public class PocketInputAssembler {
         // 0. Материализация recurring-правил ДО резолюции горизонта (ANO-14 §6):
         //    нематериализованный доход не должен ронять NEXT/SECOND_INCOME в фолбэк,
         //    а расходы за пределами сгенерированных строк — теряться из траектории.
-        //    Сбой продления не роняет чтение и не прячет платежи: недописанное считается в памяти (REQUIRES_NEW,
-        //    зеркально FundPlannerService; спека 2026-12-18-recurring-extend-fallback-design.md).
+        //    Сбой продления не роняет чтение и не прячет платежи: недописанное считается в памяти (REQUIRES_NEW;
+        //    спека 2026-12-18-recurring-extend-fallback-design.md).
         LocalDate through = PocketScope.maxEnd(asOfDate);
         List<FinancialEvent> unsaved = List.of();
         try {

@@ -26,7 +26,7 @@ public class Category {
     @Column(name = "user_id", nullable = false, updatable = false)
     private UUID userId;
 
-    // Уникально в пределах владельца — держит база (uq_categories_owner_name, V31).
+    // Уникально среди живых категорий владельца — держит база (uq_categories_owner_live_name, V48).
     @Column(nullable = false)
     private String name;
 

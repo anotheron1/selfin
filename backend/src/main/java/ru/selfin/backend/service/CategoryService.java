@@ -48,6 +48,9 @@ public class CategoryService {
     static final int ORDER_DAYS_BACK = 90;
     static final int ORDER_DAYS_AHEAD = 30;
 
+    /** Пометка удалённой, чьё имя взяла живая; та же — в форме правки (frontend/src/lib/eventCard.ts). */
+    private static final String ARCHIVED = " (в архиве)";
+
     /**
      * Живые категории в одном порядке для формы «+» и «Настроек» (срез 3 п. 14, ANO-255): расходы, затем доходы;
      * внутри типа первыми — у кого больше живых строк, записей и планов, с датой от 90 дней назад до 30 вперёд.
@@ -84,6 +87,7 @@ public class CategoryService {
      */
     @Transactional
     public CategoryDto create(CategoryCreateDto dto) {
+        archiveNamesake(dto.name());
         Category category = Category.builder()
                 .name(dto.name())
                 .type(dto.type())
@@ -92,6 +96,18 @@ public class CategoryService {
         category.setForecastEnabled(dto.forecastEnabled() != null && dto.forecastEnabled());
         category.setPrimaryIncome(resolvePrimaryIncome(dto, dto.type(), false));
         return toDto(categoryRepository.save(category));
+    }
+
+    /**
+     * Живая берёт имя — удалённая его уступает: «Кафе» → «Кафе (в архиве)», следующая — «Кафе 2 (в архиве)». Отчёты,
+     * «к концу ~» и подсказки к плану ищут категорию по имени, поэтому двух одинаковых у человека быть не должно.
+     */
+    private void archiveNamesake(String name) {
+        for (Category old : categoryRepository.findAllByNameAndDeletedTrue(name)) {
+            String archived = name + ARCHIVED;
+            for (int n = 2; categoryRepository.existsByName(archived); n++) archived = name + " " + n + ARCHIVED;
+            old.setName(archived);
+        }
     }
 
     /**
@@ -127,6 +143,7 @@ public class CategoryService {
                     "Cannot change type: category has active events");
         }
 
+        archiveNamesake(dto.name());
         category.setName(dto.name());
         category.setType(dto.type());
         category.setPriority(dto.priority() != null ? dto.priority() : Priority.MEDIUM);
@@ -177,6 +194,8 @@ public class CategoryService {
         Category category = categoryRepository.findBySystemKind(kind)
                 .orElseGet(() -> Category.builder().name(freeName(kind)).systemKind(kind).build());
         if (category.getId() != null && !category.isDeleted()) return category;
+        // Имя удалённой взяла своя категория (archiveNamesake) — ожившей пометка не нужна.
+        if (category.getName().endsWith(ARCHIVED)) category.setName(freeName(kind));
         category.setDeleted(false);
         category.setSystem(true);
         category.setType(CategoryType.EXPENSE);
@@ -188,13 +207,15 @@ public class CategoryService {
     }
 
     /**
-     * Имя новой системной категории: имя у владельца уникально (uq_categories_owner_name), а своя категория
-     * с ним может уже быть. «Накопление» тогда — под старым именем, как в V37; остальные — с «2».
+     * Имя новой системной категории — и ожившей, чьё взяла своя. У живых владельца имя уникально
+     * (uq_categories_owner_live_name), а занято и то, что держит удалённая. У «Накопления» запасное — старое имя, как
+     * в V37; дальше, как у остальных, — по счёту: «Кредит 2», «Кредит 3».
      */
     private String freeName(SystemCategory kind) {
-        if (!categoryRepository.existsByName(kind.title)) return kind.title;
-        // ponytail: одна запасная попытка; занято и запасное имя — вставка откажет, как отказывала и до V37
-        return kind == SystemCategory.FUND_TRANSFER ? "Переводы в копилки" : kind.title + " 2";
+        String name = kind.title;
+        if (kind == SystemCategory.FUND_TRANSFER && categoryRepository.existsByName(name)) name = "Переводы в копилки";
+        for (int n = 2; categoryRepository.existsByName(name); n++) name = kind.title + " " + n;
+        return name;
     }
 
     /**

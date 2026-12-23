@@ -70,7 +70,7 @@ class OwnerInDataMigrationIT {
     }
 
     @Test
-    @DisplayName("ANO-145: у 11 таблиц — user_id NOT NULL со ссылкой на users, по умолчанию — владелец сеанса (V33); у budget_snapshots — нет")
+    @DisplayName("ANO-145: у 11 таблиц — user_id NOT NULL со ссылкой на users, по умолчанию — владелец сеанса (V33)")
     void everyOwnedTable_hasOwnerColumn() {
         for (String table : OWNED) {
             Map<String, Object> column = jdbc.queryForMap("""
@@ -86,10 +86,6 @@ class OwnerInDataMigrationIT {
                       AND c.confrelid = 'users'::regclass AND a.attname = 'user_id'
                     """, Integer.class, table)).as(table + ": ссылка на users").isEqualTo(1);
         }
-        assertThat(jdbc.queryForObject("""
-                SELECT count(*) FROM information_schema.columns
-                WHERE table_schema = 'public' AND table_name = 'budget_snapshots' AND column_name = 'user_id'
-                """, Integer.class)).as("снимки остаются ничьими — решение 28.09").isZero();
     }
 
     @Test

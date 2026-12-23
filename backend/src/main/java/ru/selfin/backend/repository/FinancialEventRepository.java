@@ -54,12 +54,6 @@ public interface FinancialEventRepository extends JpaRepository<FinancialEvent, 
     /** All non-deleted events with given priority, ordered by createdAt. */
     List<FinancialEvent> findAllByDeletedFalseAndPriorityOrderByCreatedAtAsc(Priority priority);
 
-    /** Планировщик фондов: все не-удалённые PLANы с любым статусом кроме CANCELLED */
-    @Query("SELECT e FROM FinancialEvent e WHERE e.deleted = false " +
-           "AND e.eventKind = ru.selfin.backend.model.EventKind.PLAN " +
-           "AND e.status <> :excludeStatus")
-    List<FinancialEvent> findAllByDeletedFalseAndStatusNot(@Param("excludeStatus") EventStatus excludeStatus);
-
     /**
      * Агрегаты фактов по родительским планам для обогащения DTO.
      * Возвращает (parentEventId, count, totalAmount) для каждого уникального parentEventId из списка.
@@ -93,7 +87,7 @@ public interface FinancialEventRepository extends JpaRepository<FinancialEvent, 
                                                 @Param("to") LocalDate to);
 
     /**
-     * FACT-записи в диапазоне дат (для FundPlannerService).
+     * FACT-записи в диапазоне дат.
      * Возвращает только eventKind=FACT записи с factAmount != null.
      */
     @Query("""
@@ -163,30 +157,6 @@ public interface FinancialEventRepository extends JpaRepository<FinancialEvent, 
     List<FinancialEvent> findSpendingByDateRange(
         @Param("startDate") LocalDate startDate,
         @Param("endDate") LocalDate endDate);
-
-    /**
-     * Просроченные обязательные (HIGH) расходы текущего месяца, которые ещё не исполнены
-     * и не имеют привязанного FACT-ребёнка (чтобы не резервировать дважды).
-     * Используется для резервирования в балансе кармашка и прогнозах.
-     */
-    @Query("""
-        SELECT COALESCE(SUM(e.plannedAmount), 0) FROM FinancialEvent e
-        WHERE e.eventKind = ru.selfin.backend.model.EventKind.PLAN
-          AND e.type = ru.selfin.backend.model.enums.EventType.EXPENSE
-          AND e.priority = ru.selfin.backend.model.enums.Priority.HIGH
-          AND e.status = ru.selfin.backend.model.enums.EventStatus.PLANNED
-          AND e.date >= :monthStart
-          AND e.date < :today
-          AND e.deleted = false
-          AND NOT EXISTS (
-              SELECT 1 FROM FinancialEvent f
-              WHERE f.parentEventId = e.id
-                AND f.deleted = false
-          )
-        """)
-    BigDecimal sumOverdueMandatoryExpenses(
-        @Param("monthStart") LocalDate monthStart,
-        @Param("today") LocalDate today);
 
     // --- Strategy ---
 
