@@ -156,6 +156,10 @@ final class EntryApiFixture {
                 json(exchange, 200, Map.of("today", today, "funds", Map.of("total", 2, "truncated", false,
                         "items", List.of(Map.of("id", REF, "name", "Ремонт",
                                 "linkedAccount", Map.of("id", CARD, "name", "Накопительный счёт"))))));
+            } else if (query.endsWith("&section=categories")) {
+                json(exchange, 200, Map.of("today", today, "categories", Map.of("total", 1, "truncated", false,
+                        "items", List.of(Map.of("id", REF, "name", "Здоровье", "type", "EXPENSE", "priority", "MEDIUM",
+                                "recent", List.of("Орбита", "Лепка, занятие"))))));
             } else {
                 json(exchange, 200, Map.of("today", today, "cards", Map.of("total", 1, "truncated", false,
                         "items", List.of(Map.of("id", CARD, "name", "Основная")))));

@@ -224,8 +224,9 @@ class TwoPeopleIsolationIT {
                 .formatted(monthly, p.id("category"), 2_000 * k, monthly), key("recurring")), "$.recurringRuleId"));
         ok(p, POST, "/api/v1/events/" + p.id("plan") + "/facts", """
                 {"date":"%s","factAmount":%d}""".formatted(TODAY, 3_000 * k), key("fact"));
+        // Название у обоих одно: чужая запись, попади она в recent справочника, забрала бы его из своей категории.
         p.save("standaloneFact", ok(p, POST, "/api/v1/events/facts", """
-                {"date":"%s","categoryId":"%s","type":"EXPENSE","factAmount":%d}"""
+                {"date":"%s","categoryId":"%s","type":"EXPENSE","factAmount":%d,"description":"Абонемент"}"""
                 .formatted(TODAY, p.id("category"), 1_500 * k), key("standalone")));
         // Первая строка — k месяцев назад (срез 5, п. 4): у второго раньше, чем у первого, — чужая сдвинула бы первый месяц.
         ok(p, POST, "/api/v1/events/facts", """
