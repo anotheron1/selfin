@@ -6,6 +6,7 @@
 #
 # Фронт: http://localhost:5174   API: http://localhost:8081   БД: localhost:5433
 # Боевой стенд (5173/8080/5432) не затрагивается.
+# Порты — только на 127.0.0.1: с другого устройства стенд не открыть, наружу — туннелем с этой машины.
 #
 # Keycloak (ANO-143): http://127.0.0.1:8180 — не localhost: его BotFather в Redirect URIs не принимает.
 # Админка — admin / KC_ADMIN_PASSWORD из .env (без него — admin).
@@ -34,13 +35,13 @@ services:
     container_name: selfin-test-db
     restart: unless-stopped
     ports: !override
-      - "5433:5432"
+      - "127.0.0.1:5433:5432"
 
   backend:
     container_name: selfin-test-backend
     restart: unless-stopped
     ports: !override
-      - "8081:8080"
+      - "127.0.0.1:8081:8080"
     # Вход (ANO-195): браузер видит Keycloak по адресу на машине — от него и издатель токенов,
     # сервер — по имени сервиса: 127.0.0.1 внутри контейнера — сам контейнер.
     environment:
@@ -53,7 +54,7 @@ services:
     container_name: selfin-test-frontend
     restart: unless-stopped
     ports: !override
-      - "5174:80"
+      - "127.0.0.1:5174:80"
 
   # Своя база Keycloak — отдельным контейнером: init-скрипты образа Postgres работают только на пустом
   # томе, а том стенда уже есть. Дампы и сброс нашей базы Keycloak не задевают.
@@ -87,7 +88,7 @@ services:
       # Секрет клиента selfin — тот же, что у сервера (ANO-195).
       SELFIN_CLIENT_SECRET: ${SELFIN_CLIENT_SECRET:-selfin-dev-secret}
     ports:
-      - "8180:8080"
+      - "127.0.0.1:8180:8080"
     volumes:
       - ./keycloak/selfin-realm.json:/opt/keycloak/data/import/selfin-realm.json:ro
     depends_on:
