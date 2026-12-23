@@ -10,3 +10,7 @@ id = "age-secret-key-pq"
 description = "Закрытый ключ age, постквантовый"
 regex = '''AGE-SECRET-KEY-PQ-1[QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L]{58}'''
 keywords = ["age-secret-key-pq-1"]
+
+[[allowlists]]
+description = "Адрес базы внутри compose: jdbc:postgresql://keycloak-db:… — «keycloak» читается как «key»"
+regexes = ['''^5432/keycloak$''']
