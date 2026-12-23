@@ -1,0 +1,439 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Selfin — дотяну ли до следующего дохода</title>
+<meta name="description" content="Один месяц от зарплаты до зарплаты: сколько можно потратить и хватит ли до следующего дохода. Считать не придётся.">
+<meta name="color-scheme" content="light dark">
+<!--
+  Вариант В: история одного месяца. Цвета, скругления и формы гор — из frontend/src/ds/tokens.css и frontend/src/lib/landscape.ts.
+  Числа придуманы и сходятся: 80 000 − (8 000 + 30 000 + 16 000 + 6 000 + 12 000) = 8 000.
+  Владельцу: адрес входа — в двух ссылках class="btn" (href="#"); /privacy — политика из приложения.
+-->
+<style>
+:root {
+  color-scheme: light;
+  --sf-page: #FFFCF6; --sf-ink: #262A22; --sf-muted: #5F6355; --sf-rule: #E2D6BE; --sf-chip: #F1EADB; --sf-plate: #F6EEDD;
+  --sf-tile: rgba(255, 252, 246, .8);
+  --sf-accent: #2F6B55; --sf-accent-hover: #2E634F; --sf-accent-press: #2D5B49; --sf-on-accent: #FFFFFF;
+  --sf-accent-soft: #E0E6DE; --sf-accent-soft-hover: #D7E0D7;
+  --sf-kind-ozh: #8E6526; --sf-bar-go: #D6C4A2;
+  --sf-sky-top: #F2DCC8; --sf-sky-mid: #F8E7D2; --sf-sky-bottom: #FBF0E0;
+  --sf-orb: #F2B766; --sf-sun-disc: #FFF1D6; --sf-sun-glow: #FCD9A4;
+  --sf-land-far: #D9DCCC; --sf-land-far-air: #FBF0E0; --sf-land-mid: #B4C6AB; --sf-land-mid-air: #F6EEDD;
+  --sf-land-near: #8DB096; --sf-land-near-air: #DCE6D4; --sf-land-label: #F1ECE0;
+  --sf-slope: #5E987A; --sf-usual: #3A7256; --sf-water: #8EAEBE; --sf-water-deep: #6F93A6;
+  --sf-dot: #262A22; --sf-dot-rim: #FBF0E0; --sf-ring: #FFFCF6; --sf-ring-rim: #262A22;
+  --sf-shadow-capsule: 0 10px 30px rgba(52, 44, 28, .16), 0 0 0 1px rgba(52, 44, 28, .07);
+  --glow-a: .95; --glow-b: .45;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --sf-page: #131A21; --sf-ink: #ECEFE8; --sf-muted: #9BA6AB; --sf-rule: #2A343E; --sf-chip: #1F2932; --sf-plate: #1B242D;
+    --sf-tile: rgba(255, 255, 255, .08);
+    --sf-accent: #8CD3B2; --sf-accent-hover: #98D6B8; --sf-accent-press: #A3DABF; --sf-on-accent: #0F1C17;
+    --sf-accent-soft: #253637; --sf-accent-soft-hover: #2A3D3D;
+    --sf-kind-ozh: #E9C46A; --sf-bar-go: #3A4753;
+    --sf-sky-top: #0F1823; --sf-sky-mid: #1B2939; --sf-sky-bottom: #2A3C4F;
+    --sf-orb: #F2E8CE; --sf-sun-disc: #F2E8CE; --sf-sun-glow: #BFD0DE;
+    --sf-land-far: #2E4255; --sf-land-far-air: #3D5367; --sf-land-mid: #25384A; --sf-land-mid-air: #33485C;
+    --sf-land-near: #1A2832; --sf-land-near-air: #2C3E51; --sf-land-label: #E6ECE6;
+    --sf-slope: #4F957C; --sf-usual: #2A5F50; --sf-water: #335E78; --sf-water-deep: #284D63;
+    --sf-dot: #ECEFE8; --sf-dot-rim: #131A21; --sf-ring: #131A21; --sf-ring-rim: #ECEFE8;
+    --sf-shadow-capsule: 0 10px 30px rgba(0, 0, 0, .5), 0 0 0 1px rgba(255, 255, 255, .06);
+    --glow-a: .5; --glow-b: .2;
+  }
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+body, h1, h2, p, ol, ul, figure { margin: 0; padding: 0; }
+ol, ul { list-style: none; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  background: var(--sf-page); color: var(--sf-ink);
+  font: 400 17px/1.55 'Geologica', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+}
+.defs { position: absolute; }
+.wrap { width: 100%; max-width: 1180px; margin-inline: auto; padding-inline: 20px; }
+a { color: var(--sf-accent); text-underline-offset: 4px; }
+a:focus-visible, .switch input:focus-visible + span { outline: 2px solid var(--sf-accent); outline-offset: 3px; border-radius: 4px; }
+.sum { white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+/* Кнопка входа */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; height: 52px; padding-inline: 28px; border-radius: 999px;
+  background: var(--sf-accent); color: var(--sf-on-accent); font-size: 17px; font-weight: 600; text-decoration: none; white-space: nowrap;
+}
+.btn:hover { background: var(--sf-accent-hover); }
+.btn:active { background: var(--sf-accent-press); }
+.btn:focus-visible { border-radius: 999px; }
+
+/* Небо и пейзаж */
+.sky { background: linear-gradient(180deg, var(--sf-sky-top) 0%, var(--sf-sky-mid) 52%, var(--sf-sky-bottom) 100%); }
+.land { position: relative; overflow-x: clip; }
+.view { position: relative; }
+.land svg { display: block; width: 100%; height: auto; overflow: visible; }
+.wide { display: none; }
+.tag { position: absolute; transform: translateY(-50%); font-size: 13px; line-height: 1; font-weight: 500; white-space: nowrap; color: var(--sf-ink); }
+.tag.c { transform: translate(-50%, -50%); }
+.axis { position: relative; height: 62px; background: var(--sf-usual); color: var(--sf-land-label); font-size: 13px; line-height: 1; font-weight: 500; }
+.axis span { position: absolute; top: 12px; white-space: nowrap; }
+.axis .mid { transform: translateX(-50%); }
+
+/* Первый экран */
+.mark { display: inline-flex; align-items: center; gap: 10px; font-size: 20px; font-weight: 600; letter-spacing: -.02em; padding-block: 18px; }
+.mark i { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 8px; background: var(--sf-accent); color: var(--sf-on-accent); font-size: 16px; font-style: normal; line-height: 1; }
+h1 { margin-top: 14px; font-size: clamp(37px, 4.6vw, 66px); line-height: 1.06; font-weight: 300; letter-spacing: -.04em; text-wrap: balance; }
+.lead { margin-top: 18px; max-width: 33em; font-size: 18px; line-height: 1.5; }
+.act { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 24px; margin-top: 24px; }
+.act a:not(.btn) { color: var(--sf-ink); padding-block: 10px; }
+.hero .land { margin-top: -8px; }
+
+/* Лист страницы внахлёст на пейзаж, как в приложении */
+main { position: relative; margin-top: -28px; border-radius: 28px 28px 0 0; background: var(--sf-page); padding-top: 20px; }
+
+/* День: строка с датой и деньгами держится сверху, пока идёт его рассказ */
+.day { padding-bottom: 72px; }
+.bar { position: sticky; top: 0; z-index: 2; background: var(--sf-page); padding-top: 14px; }
+.bar .wrap { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; }
+h2 { font-size: 30px; line-height: 1.1; font-weight: 300; letter-spacing: -.03em; }
+.bar h2 { white-space: nowrap; }
+.now-money { display: flex; flex-direction: column; align-items: flex-end; gap: 1px; font-size: 14px; line-height: 1.3; color: var(--sf-muted); text-align: right; }
+.now-money b { color: var(--sf-ink); font-weight: 600; }
+.strip { flex: 0 0 calc(100% + 3px); height: 6px; margin-top: 12px;
+  background: linear-gradient(var(--sf-accent) 0 0) 0 0 / calc(var(--d) / 31 * 100%) 100% no-repeat, var(--sf-bar-go);
+  -webkit-mask: repeating-linear-gradient(90deg, #000 0 calc(100% / 31 - 3px), transparent 0 calc(100% / 31));
+  mask: repeating-linear-gradient(90deg, #000 0 calc(100% / 31 - 3px), transparent 0 calc(100% / 31)); }
+.story { padding-top: 32px; }
+.say { font-size: clamp(25px, 3vw, 38px); line-height: 1.2; font-weight: 400; letter-spacing: -.025em; max-width: 20em; text-wrap: balance; }
+.text { max-width: 35em; }
+.say + .text, .say + .turn { margin-top: 20px; }
+.text p + p { margin-top: 16px; }
+.pair .text + .text { margin-top: 28px; }
+.key { font-size: 21px; line-height: 1.3; letter-spacing: -.01em; }
+.text .key + p { margin-top: 8px; }
+.small { color: var(--sf-muted); font-size: 15px; }
+
+/* Зарплата целиком и по делам: ширина куска — его доля */
+.whole { margin-top: 28px; display: flex; align-items: center; height: 56px; padding-inline: 18px; border-radius: 14px; background: var(--sf-accent); color: var(--sf-on-accent); font-weight: 600; }
+.split { margin-top: 28px; display: grid; gap: 14px; }
+.split li { display: grid; grid-template-columns: 1fr auto; column-gap: 12px; align-items: baseline; }
+.split li::before { content: ''; grid-column: 1 / -1; order: 3; height: 12px; margin-top: 5px; margin-left: calc(var(--from) * 1%); width: calc(var(--w) * 1% - 2px); border-radius: 4px; background: var(--sf-bar-go); }
+.split small { font-size: 14px; color: var(--sf-muted); }
+.split .free { font-weight: 600; }
+.split .free::before { background: var(--sf-accent); }
+.turn, .after { display: grid; gap: 16px; margin-top: 28px; }
+
+/* Экран продукта */
+.pair { display: grid; gap: 36px; margin-top: 24px; }
+.app { max-width: 390px; margin-inline: auto; width: 100%; }
+.screen { border-radius: 28px; overflow: hidden; background: var(--sf-page); box-shadow: var(--sf-shadow-capsule); }
+.screen .sky { padding-top: 16px; }
+.hero > .wrap, .head { position: relative; z-index: 1; }
+.head { padding-inline: 20px; font-size: 15px; line-height: 1.35; }
+.head .t { color: var(--sf-muted); }
+.money { display: block; margin-top: 6px; font-size: 64px; line-height: 1; font-weight: 300; letter-spacing: -.045em; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.money small { font-size: .6em; letter-spacing: 0; }
+.head .n { margin-top: 10px; font-size: 14px; color: var(--sf-muted); }
+.tiles { display: flex; gap: 8px; margin-top: 14px; }
+.tiles span { flex: 1; display: grid; padding: 7px 12px; border-radius: 14px; background: var(--sf-tile); font-size: 15px; line-height: 1.25; font-weight: 500; font-variant-numeric: tabular-nums; }
+.tiles small { font-size: 13px; font-weight: 400; color: var(--sf-muted); }
+.sheet { position: relative; margin-top: -28px; padding: 14px 14px 16px; border-radius: 28px 28px 0 0; background: var(--sf-page); }
+.plate { padding: 14px 16px; border-radius: 20px; background: var(--sf-plate); font-size: 15px; line-height: 1.35; }
+.plate b { font-weight: 600; }
+.duo { display: flex; gap: 2px; height: 14px; margin: 10px 0 8px; }
+.duo i { border-radius: 4px; background: var(--sf-bar-go); }
+.duo i + i { background: var(--sf-accent); }
+.row { display: flex; justify-content: space-between; gap: 12px; padding-block: 7px; }
+.row small { display: block; font-size: 13px; color: var(--sf-muted); }
+.row.sumup { border-top: 1px solid var(--sf-rule); margin-top: 4px; padding-top: 11px; font-weight: 600; }
+.move { display: flex; align-items: center; gap: 12px; margin-top: 10px; padding-top: 12px; border-top: 1px solid var(--sf-rule); }
+.move > span { flex: 1; }
+.move small { display: block; font-size: 13px; color: var(--sf-muted); }
+.switch { position: relative; cursor: pointer; }
+.switch input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.switch > span { display: inline-flex; align-items: center; height: 44px; padding-inline: 18px; border-radius: 999px; background: var(--sf-accent); color: var(--sf-on-accent); font-weight: 600; }
+.switch input:focus-visible + span { border-radius: 999px; }
+.switch:hover > span { background: var(--sf-accent-hover); }
+figcaption { margin-top: 14px; padding-inline: 14px; font-size: 14px; line-height: 1.4; color: var(--sf-muted); text-align: center; }
+
+/* «Сдвинуть»: два состояния одного экрана */
+.app .now, .bar .now { display: none; }
+.app g.now { display: inline; opacity: 0; }
+g.was, g.now { transition: opacity .45s ease; }
+#dotyanu:has(#move:checked) :is(.app, .bar) .was { display: none; }
+#dotyanu:has(#move:checked) :is(.app, .bar) .now { display: revert; }
+#dotyanu:has(#move:checked) .app g.was { display: inline; opacity: 0; }
+#dotyanu:has(#move:checked) .app g.now { display: inline; opacity: 1; }
+
+/* Данные и нейронка */
+.facts { border-top: 1px solid var(--sf-rule); padding-block: 56px; }
+.facts .wrap { display: grid; gap: 24px; }
+
+/* Твой месяц */
+.yours { padding-top: 56px; }
+.yours h2 { font-size: clamp(37px, 5.4vw, 74px); line-height: 1.06; letter-spacing: -.04em; }
+.ask { counter-reset: q; margin-top: 22px; display: grid; gap: 10px; font-size: 19px; line-height: 1.35; }
+.ask li { counter-increment: q; display: grid; grid-template-columns: 1.3em 1fr; }
+.ask li::before { content: counter(q); color: var(--sf-muted); font-variant-numeric: tabular-nums; }
+.yours .small { margin-top: 14px; max-width: 30em; }
+footer { background: var(--sf-usual); color: var(--sf-land-label); font-size: 15px; }
+footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 24px; padding-block: 18px 26px; }
+footer a { color: inherit; padding-block: 6px; }
+footer span { padding-block: 6px; }
+footer a:focus-visible { outline-color: var(--sf-land-label); }
+
+@media (min-width: 620px) {
+  .narrow { display: none; }
+  .wide { display: block; }
+}
+@media (min-width: 900px) {
+  body { font-size: 18px; }
+  h1 span { display: block; }
+  .say { font-size: 42px; }
+  .key { font-size: 26px; }
+  .mark { padding-block: 22px; }
+  .lead { font-size: 20px; margin-top: 22px; }
+  .act { margin-top: 30px; }
+  .hero .land { margin-top: -24px; }
+  main { padding-top: 28px; margin-top: -32px; border-radius: 32px 32px 0 0; }
+  .axis { height: 68px; }
+  .day { padding-bottom: 120px; }
+  .bar { padding-top: 18px; }
+  .bar h2 { font-size: 40px; }
+  .now-money { flex-direction: row; gap: 28px; font-size: 17px; padding-bottom: 5px; }
+  .strip { height: 8px; margin-top: 14px; }
+  .story { padding-top: 48px; }
+  .whole { height: 72px; margin-top: 36px; padding-inline: 24px; font-size: 20px; }
+  .turn, .say + .turn { grid-template-columns: 1fr 1fr; gap: 48px; margin-top: 36px; }
+  .split { display: flex; gap: 0; margin-top: 40px; }
+  .split li { flex: var(--w) 1 0; min-width: 0; display: block; line-height: 1.35; font-size: 15px; white-space: nowrap; }
+  .split li > *, .split small { display: block; }
+  .split li::before { display: block; width: auto; height: 72px; margin: 0 3px 12px 0; border-radius: 14px; }
+  .split li:last-child::before { margin-right: 0; }
+  .after { grid-template-columns: 1fr 1fr; gap: 48px; margin-top: 40px; }
+  .pair { grid-template-columns: 1fr 390px; gap: 96px; margin-top: 0; align-items: start; }
+  .pair.flip { grid-template-columns: 390px 1fr; }
+  .pair.flip .app { order: -1; }
+  .pair > div { display: flex; flex-direction: column; height: calc(100% - 54px); }
+  .pair .say + .text { margin-top: 32px; }
+  .pair .text + .text { margin-top: auto; padding-top: 40px; }
+  .facts { padding-block: 88px; }
+  .facts .wrap { grid-template-columns: 1fr 1fr; gap: 32px 48px; }
+  .ai { grid-column: 2; }
+  .facts h2 { font-size: 40px; }
+  .yours { padding-top: 88px; }
+  .yours .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 48px; align-items: end; }
+  .ask { margin-top: 0; }
+  .yours .land { margin-top: -40px; }
+}
+@media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<svg width="0" height="0" class="defs" aria-hidden="true"><defs><radialGradient id="glow"><stop offset="0" stop-color="var(--sf-sun-glow)" style="stop-opacity:var(--glow-a)"/><stop offset=".35" stop-color="var(--sf-sun-glow)" style="stop-opacity:var(--glow-b)"/><stop offset="1" stop-color="var(--sf-sun-glow)" stop-opacity="0"/></radialGradient><linearGradient id="water" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--sf-water)" stop-opacity=".72"/><stop offset="1" stop-color="var(--sf-water-deep)" stop-opacity=".92"/></linearGradient><symbol id="art-n" viewBox="0 0 390 270"><linearGradient id="art-n0" gradientUnits="userSpaceOnUse" x1="0" y1="30" x2="0" y2="120"><stop offset="0" stop-color="var(--sf-land-far-air)" stop-opacity="0"/><stop offset="1" stop-color="var(--sf-land-far-air)" stop-opacity="0.95"/></linearGradient><polygon points="0,270 0,90 44,70 70,76 112,40 128,50 150,58 182,48 206,38 236,14 252,26 266,30 300,62 330,56 360,74 390,66 390,270" fill="var(--sf-land-far)"/><polygon points="0,270 0,90 44,70 70,76 112,40 128,50 150,58 182,48 206,38 236,14 252,26 266,30 300,62 330,56 360,74 390,66 390,270" fill="url(#art-n0)"/><linearGradient id="art-n1" gradientUnits="userSpaceOnUse" x1="0" y1="80" x2="0" y2="130"><stop offset="0" stop-color="var(--sf-land-mid-air)" stop-opacity="0"/><stop offset="1" stop-color="var(--sf-land-mid-air)" stop-opacity="0.9"/></linearGradient><polygon points="0,270 0,106 34,92 58,98 96,74 118,90 160,102 196,86 214,94 244,104 284,82 300,90 334,106 364,96 390,102 390,270" fill="var(--sf-land-mid)"/><polygon points="0,270 0,106 34,92 58,98 96,74 118,90 160,102 196,86 214,94 244,104 284,82 300,90 334,106 364,96 390,102 390,270" fill="url(#art-n1)"/><linearGradient id="art-n2" gradientUnits="userSpaceOnUse" x1="0" y1="118" x2="0" y2="150"><stop offset="0" stop-color="var(--sf-land-near-air)" stop-opacity="0"/><stop offset="1" stop-color="var(--sf-land-near-air)" stop-opacity="0.35"/></linearGradient><polygon points="0,270 0,128.1 5,128.1 10,128.1 15,128.2 20,128.2 25,128.3 30,128.4 35,128.5 40,128.7 45,128.8 50,129 55,129.2 60,129.5 65,129.7 70,130 75,130.3 80,130.6 85,130.8 90,131.1 95,131.4 100,131.6 105,131.8 110,131.9 115,132 120,132 125,132 130,131.9 135,131.8 140,131.6 145,131.4 150,131.1 155,130.8 160,130.6 165,130.3 170,130 175,129.7 180,129.5 185,129.2 190,129 195,128.8 200,128.6 205,128.4 210,128.2 215,128 220,127.8 225,127.6 230,127.3 235,127 240,126.7 245,126.3 250,125.8 255,125.4 260,124.9 265,124.3 270,123.8 275,123.3 280,122.9 285,122.5 290,122.2 295,122.1 300,122 305,122.1 310,122.2 315,122.5 320,122.9 325,123.3 330,123.8 335,124.3 340,124.8 345,125.3 350,125.8 355,126.2 360,126.6 365,126.9 370,127.2 375,127.4 380,127.5 385,127.7 390,127.8 390,270" fill="var(--sf-land-near)"/><polygon points="0,270 0,128.1 5,128.1 10,128.1 15,128.2 20,128.2 25,128.3 30,128.4 35,128.5 40,128.7 45,128.8 50,129 55,129.2 60,129.5 65,129.7 70,130 75,130.3 80,130.6 85,130.8 90,131.1 95,131.4 100,131.6 105,131.8 110,131.9 115,132 120,132 125,132 130,131.9 135,131.8 140,131.6 145,131.4 150,131.1 155,130.8 160,130.6 165,130.3 170,130 175,129.7 180,129.5 185,129.2 190,129 195,128.8 200,128.6 205,128.4 210,128.2 215,128 220,127.8 225,127.6 230,127.3 235,127 240,126.7 245,126.3 250,125.8 255,125.4 260,124.9 265,124.3 270,123.8 275,123.3 280,122.9 285,122.5 290,122.2 295,122.1 300,122 305,122.1 310,122.2 315,122.5 320,122.9 325,123.3 330,123.8 335,124.3 340,124.8 345,125.3 350,125.8 355,126.2 360,126.6 365,126.9 370,127.2 375,127.4 380,127.5 385,127.7 390,127.8 390,270" fill="url(#art-n2)"/><path d="M210,130 L214,102 L218,130 Z M222.5,129.5 L226,109.5 L229.5,129.5 Z M233.5,128.8 L238,94.8 L242.5,128.8 Z M272.5,125.2 L276,103.2 L279.5,125.2 Z M285.3,124.2 L290,86.2 L294.8,124.2 Z M300.3,124 L304,100 L307.8,124 Z M347.8,128 L352,96 L356.3,128 Z M362.5,128.9 L366,109.9 L369.5,128.9 Z" fill="var(--sf-land-near)"/></symbol><symbol id="art-w" viewBox="0 0 1440 300"><linearGradient id="art-w0" gradientUnits="userSpaceOnUse" x1="0" y1="64" x2="0" y2="154"><stop offset="0" stop-color="var(--sf-land-far-air)" stop-opacity="0"/><stop offset="1" stop-color="var(--sf-land-far-air)" stop-opacity="0.95"/></linearGradient><polygon points="0,300 0,124 44,104 70,110 112,74 128,84 150,92 182,82 206,72 236,48 252,60 266,64 300,96 330,90 360,108 390,100 423,106.2 456,94.1 489,98.9 526.4,77.1 541.8,74.5 559.4,66.4 592.4,83.8 618.8,91.2 654,98.8 678.2,93.6 695.8,86.9 742,112.9 770.6,109.2 819,124 863,106.6 889,111.5 931,80.5 947,88.8 969,95.4 1001,86.6 1025,77.9 1055,57.2 1071,67.3 1085,70.5 1119,97.4 1149,92.1 1179,107.1 1209,100 1239,108 1269,90 1299,96 1333,64 1347,60 1363,48 1393,72 1417,82 1449,92 1471,84 1487,74 1529,110 1555,104 1599,124 1599,300" fill="var(--sf-land-far)"/><polygon points="0,300 0,124 44,104 70,110 112,74 128,84 150,92 182,82 206,72 236,48 252,60 266,64 300,96 330,90 360,108 390,100 423,106.2 456,94.1 489,98.9 526.4,77.1 541.8,74.5 559.4,66.4 592.4,83.8 618.8,91.2 654,98.8 678.2,93.6 695.8,86.9 742,112.9 770.6,109.2 819,124 863,106.6 889,111.5 931,80.5 947,88.8 969,95.4 1001,86.6 1025,77.9 1055,57.2 1071,67.3 1085,70.5 1119,97.4 1149,92.1 1179,107.1 1209,100 1239,108 1269,90 1299,96 1333,64 1347,60 1363,48 1393,72 1417,82 1449,92 1471,84 1487,74 1529,110 1555,104 1599,124 1599,300" fill="url(#art-w0)"/><linearGradient id="art-w1" gradientUnits="userSpaceOnUse" x1="0" y1="114" x2="0" y2="164"><stop offset="0" stop-color="var(--sf-land-mid-air)" stop-opacity="0"/><stop offset="1" stop-color="var(--sf-land-mid-air)" stop-opacity="0.9"/></linearGradient><polygon points="0,300 0,140 34,126 58,132 96,108 118,124 160,136 196,120 214,128 244,138 284,116 300,124 334,140 364,130 390,136 418.6,131.9 451.6,139 489,127.9 506.6,122.3 550.6,137.8 583.6,130.9 603.4,125.4 643,136.7 689.2,128.4 713.4,117.3 755.2,134.2 781.6,130.1 819,140 853,128 877,133.1 915,112.7 937,126.2 979,136.4 1015,122.7 1033,129.5 1063,137.9 1103,119.2 1119,125.9 1153,139.5 1183,130.9 1209,136 1235,130 1265,140 1299,124 1315,116 1355,138 1385,128 1403,120 1439,136 1481,124 1503,108 1541,132 1565,126 1599,140 1599,300" fill="var(--sf-land-mid)"/><polygon points="0,300 0,140 34,126 58,132 96,108 118,124 160,136 196,120 214,128 244,138 284,116 300,124 334,140 364,130 390,136 418.6,131.9 451.6,139 489,127.9 506.6,122.3 550.6,137.8 583.6,130.9 603.4,125.4 643,136.7 689.2,128.4 713.4,117.3 755.2,134.2 781.6,130.1 819,140 853,128 877,133.1 915,112.7 937,126.2 979,136.4 1015,122.7 1033,129.5 1063,137.9 1103,119.2 1119,125.9 1153,139.5 1183,130.9 1209,136 1235,130 1265,140 1299,124 1315,116 1355,138 1385,128 1403,120 1439,136 1481,124 1503,108 1541,132 1565,126 1599,140 1599,300" fill="url(#art-w1)"/><linearGradient id="art-w2" gradientUnits="userSpaceOnUse" x1="0" y1="152" x2="0" y2="184"><stop offset="0" stop-color="var(--sf-land-near-air)" stop-opacity="0"/><stop offset="1" stop-color="var(--sf-land-near-air)" stop-opacity="0.35"/></linearGradient><polygon points="0,300 0,162.1 5,162.1 10,162.1 15,162.2 20,162.2 25,162.3 30,162.4 35,162.5 40,162.7 45,162.8 50,163 55,163.2 60,163.5 65,163.7 70,164 75,164.3 80,164.6 85,164.8 90,165.1 95,165.4 100,165.6 105,165.8 110,165.9 115,166 120,166 125,166 130,165.9 135,165.8 140,165.6 145,165.4 150,165.1 155,164.8 160,164.6 165,164.3 170,164 175,163.7 180,163.5 185,163.2 190,163 195,162.8 200,162.6 205,162.4 210,162.2 215,162 220,161.8 225,161.6 230,161.3 235,161 240,160.7 245,160.3 250,159.8 255,159.4 260,158.9 265,158.3 270,157.8 275,157.3 280,156.9 285,156.5 290,156.2 295,156.1 300,156 305,156.1 310,156.2 315,156.5 320,156.9 325,157.3 330,157.8 335,158.3 340,158.8 345,159.3 350,159.8 355,160.2 360,160.6 365,160.9 370,161.2 375,161.4 380,161.5 385,161.7 390,161.8 395,161.8 400,161.9 405,161.9 410,162 415,162 420,162 425,162 430,162 435,162 440,162 445,162 450,162 455,162 460,162 465,162 470,162 475,162 480,162 485,162 490,162 495,162 500,162 505,162 510,162 515,162 520,161.9 525,161.9 530,161.9 535,161.9 540,161.9 545,161.8 550,161.8 555,161.7 560,161.6 565,161.6 570,161.5 575,161.4 580,161.2 585,161.1 590,161 595,160.8 600,160.6 605,160.4 610,160.2 615,159.9 620,159.7 625,159.4 630,159.2 635,158.9 640,158.6 645,158.4 650,158.1 655,157.9 660,157.7 665,157.5 670,157.3 675,157.2 680,157.1 685,157 690,157 695,157 700,157.1 705,157.2 710,157.3 715,157.5 720,157.7 725,157.9 730,158.1 735,158.4 740,158.7 745,158.9 750,159.2 755,159.5 760,159.8 765,160.1 770,160.3 775,160.6 780,160.8 785,161.1 790,161.3 795,161.5 800,161.7 805,161.9 810,162.1 815,162.3 820,162.5 825,162.7 830,162.9 835,163.1 840,163.3 845,163.5 850,163.7 855,163.9 860,164.1 865,164.3 870,164.5 875,164.7 880,164.9 885,165.1 890,165.3 895,165.4 900,165.6 905,165.7 910,165.8 915,165.9 920,165.9 925,166 930,166 935,166 940,165.9 945,165.9 950,165.8 955,165.7 960,165.6 965,165.4 970,165.3 975,165.1 980,164.9 985,164.7 990,164.5 995,164.3 1000,164 1005,163.8 1010,163.6 1015,163.3 1020,163 1025,162.8 1030,162.5 1035,162.2 1040,161.9 1045,161.5 1050,161.2 1055,160.9 1060,160.5 1065,160.1 1070,159.8 1075,159.5 1080,159.1 1085,158.8 1090,158.6 1095,158.4 1100,158.2 1105,158.1 1110,158.1 1115,158.1 1120,158.2 1125,158.3 1130,158.4 1135,158.7 1140,158.9 1145,159.2 1150,159.4 1155,159.7 1160,160 1165,160.3 1170,160.5 1175,160.7 1180,160.9 1185,161.1 1190,161.2 1195,161.3 1200,161.4 1205,161.5 1210,161.5 1215,161.5 1220,161.4 1225,161.4 1230,161.3 1235,161.2 1240,161 1245,160.8 1250,160.6 1255,160.4 1260,160.2 1265,159.9 1270,159.6 1275,159.3 1280,159 1285,158.7 1290,158.4 1295,158.1 1300,157.8 1305,157.6 1310,157.4 1315,157.2 1320,157.1 1325,157 1330,157 1335,157 1340,157.1 1345,157.2 1350,157.4 1355,157.6 1360,157.8 1365,158.1 1370,158.4 1375,158.7 1380,159 1385,159.3 1390,159.6 1395,159.9 1400,160.2 1405,160.4 1410,160.6 1415,160.9 1420,161 1425,161.2 1430,161.4 1435,161.5 1440,161.6 1440,300" fill="var(--sf-land-near)"/><polygon points="0,300 0,162.1 5,162.1 10,162.1 15,162.2 20,162.2 25,162.3 30,162.4 35,162.5 40,162.7 45,162.8 50,163 55,163.2 60,163.5 65,163.7 70,164 75,164.3 80,164.6 85,164.8 90,165.1 95,165.4 100,165.6 105,165.8 110,165.9 115,166 120,166 125,166 130,165.9 135,165.8 140,165.6 145,165.4 150,165.1 155,164.8 160,164.6 165,164.3 170,164 175,163.7 180,163.5 185,163.2 190,163 195,162.8 200,162.6 205,162.4 210,162.2 215,162 220,161.8 225,161.6 230,161.3 235,161 240,160.7 245,160.3 250,159.8 255,159.4 260,158.9 265,158.3 270,157.8 275,157.3 280,156.9 285,156.5 290,156.2 295,156.1 300,156 305,156.1 310,156.2 315,156.5 320,156.9 325,157.3 330,157.8 335,158.3 340,158.8 345,159.3 350,159.8 355,160.2 360,160.6 365,160.9 370,161.2 375,161.4 380,161.5 385,161.7 390,161.8 395,161.8 400,161.9 405,161.9 410,162 415,162 420,162 425,162 430,162 435,162 440,162 445,162 450,162 455,162 460,162 465,162 470,162 475,162 480,162 485,162 490,162 495,162 500,162 505,162 510,162 515,162 520,161.9 525,161.9 530,161.9 535,161.9 540,161.9 545,161.8 550,161.8 555,161.7 560,161.6 565,161.6 570,161.5 575,161.4 580,161.2 585,161.1 590,161 595,160.8 600,160.6 605,160.4 610,160.2 615,159.9 620,159.7 625,159.4 630,159.2 635,158.9 640,158.6 645,158.4 650,158.1 655,157.9 660,157.7 665,157.5 670,157.3 675,157.2 680,157.1 685,157 690,157 695,157 700,157.1 705,157.2 710,157.3 715,157.5 720,157.7 725,157.9 730,158.1 735,158.4 740,158.7 745,158.9 750,159.2 755,159.5 760,159.8 765,160.1 770,160.3 775,160.6 780,160.8 785,161.1 790,161.3 795,161.5 800,161.7 805,161.9 810,162.1 815,162.3 820,162.5 825,162.7 830,162.9 835,163.1 840,163.3 845,163.5 850,163.7 855,163.9 860,164.1 865,164.3 870,164.5 875,164.7 880,164.9 885,165.1 890,165.3 895,165.4 900,165.6 905,165.7 910,165.8 915,165.9 920,165.9 925,166 930,166 935,166 940,165.9 945,165.9 950,165.8 955,165.7 960,165.6 965,165.4 970,165.3 975,165.1 980,164.9 985,164.7 990,164.5 995,164.3 1000,164 1005,163.8 1010,163.6 1015,163.3 1020,163 1025,162.8 1030,162.5 1035,162.2 1040,161.9 1045,161.5 1050,161.2 1055,160.9 1060,160.5 1065,160.1 1070,159.8 1075,159.5 1080,159.1 1085,158.8 1090,158.6 1095,158.4 1100,158.2 1105,158.1 1110,158.1 1115,158.1 1120,158.2 1125,158.3 1130,158.4 1135,158.7 1140,158.9 1145,159.2 1150,159.4 1155,159.7 1160,160 1165,160.3 1170,160.5 1175,160.7 1180,160.9 1185,161.1 1190,161.2 1195,161.3 1200,161.4 1205,161.5 1210,161.5 1215,161.5 1220,161.4 1225,161.4 1230,161.3 1235,161.2 1240,161 1245,160.8 1250,160.6 1255,160.4 1260,160.2 1265,159.9 1270,159.6 1275,159.3 1280,159 1285,158.7 1290,158.4 1295,158.1 1300,157.8 1305,157.6 1310,157.4 1315,157.2 1320,157.1 1325,157 1330,157 1335,157 1340,157.1 1345,157.2 1350,157.4 1355,157.6 1360,157.8 1365,158.1 1370,158.4 1375,158.7 1380,159 1385,159.3 1390,159.6 1395,159.9 1400,160.2 1405,160.4 1410,160.6 1415,160.9 1420,161 1425,161.2 1430,161.4 1435,161.5 1440,161.6 1440,300" fill="url(#art-w2)"/><path d="M210,164 L214,136 L218,164 Z M222.5,163.5 L226,143.5 L229.5,163.5 Z M233.5,162.8 L238,128.8 L242.5,162.8 Z M272.5,159.2 L276,137.2 L279.5,159.2 Z M285.3,158.2 L290,120.2 L294.8,158.2 Z M300.3,158 L304,134 L307.8,158 Z M347.8,162 L352,130 L356.3,162 Z M362.5,162.9 L366,143.9 L369.5,162.9 Z M615.5,161.7 L620,134.1 L624.5,161.7 Z M654.5,159.7 L658,141.7 L661.5,159.7 Z M667.3,159.2 L672,128.4 L676.8,159.2 Z M682.3,159 L686,139.4 L689.8,159 Z M954,167.6 L958,143.5 L962,167.6 Z M970.5,167.1 L974,147.1 L977.5,167.1 Z M985.5,166.5 L990,137.3 L994.5,166.5 Z M1016.5,165 L1020,143 L1023.5,165 Z M1033.3,164 L1038,131.4 L1042.8,164 Z M1052.3,162.8 L1056,138.8 L1059.8,162.8 Z M1091.8,160.3 L1096,132.8 L1100.3,160.3 Z M1110.5,160.1 L1114,141.1 L1117.5,160.1 Z M1345.3,159.4 L1350,125 L1354.8,159.4 Z M1360.3,160.1 L1364,138.3 L1367.8,160.1 Z M1407.8,162.7 L1412,133.7 L1416.3,162.7 Z" fill="var(--sf-land-near)"/></symbol></defs></svg>
+<header class="hero sky">
+  <div class="wrap">
+    <span class="mark"><i aria-hidden="true">S</i>Selfin</span>
+    <h1><span>Сколько я могу потратить</span> <span>и дотяну ли до следующего дохода?</span></h1>
+    <p class="lead">Тебе не придётся считать. Selfin помнит всё, что уйдёт до зарплаты, и показывает одно число — сколько можно тратить.</p>
+    <p class="act"><a class="btn" href="#">Войти через Telegram</a><a href="#month">Посмотреть месяц на примере</a></p>
+  </div>
+  <div class="land narrow"><div class="view"><svg viewBox="0 0 390 270" aria-hidden="true"><g><circle cx="300" cy="60" r="132" fill="url(#glow)"/><circle cx="300" cy="60" r="22" fill="var(--sf-sun-disc)"/></g><use href="#art-n" width="390" height="270"/><path d="M0,270 L0,114.9 L20,114.9 C24,120.9 28.1,132.6 32.1,132.9 C36.1,133.2 40.1,133.3 44.1,133.4 C48.1,133.6 52.2,133.7 56.2,133.8 C60.2,134 64.3,134 68.3,134.3 C72.3,134.6 76.3,178.3 80.3,178.6 C84.3,178.9 88.4,178.8 92.4,179.1 C96.4,179.4 100.5,185.1 104.5,185.4 C108.5,185.7 112.6,185.6 116.6,185.8 C120.6,185.9 124.6,186.2 128.6,186.3 C132.6,186.5 136.7,186.5 140.7,186.7 C144.7,186.9 148.8,187 152.8,187.2 C156.8,187.3 160.8,187.5 164.8,187.6 C168.8,187.8 172.9,187.8 176.9,188.1 C180.9,188.4 185,190.8 189,194 C193,197.2 197,207.1 201,207.1 C205,207.1 209.1,207.1 213.1,207.1 C217.1,207.1 221.2,207.1 225.2,207.1 C229.2,207.1 233.2,207.1 237.2,207.1 C241.2,207.1 245.3,207.1 249.3,207.1 C253.3,207.1 257.4,207.1 261.4,207.1 C265.4,207.1 269.4,213 273.4,213 C277.4,213 281.5,213 285.5,213 C289.5,213 293.6,230.5 297.6,230.5 C301.6,230.5 305.7,230.5 309.7,230.5 C313.7,230.5 317.7,230.5 321.7,230.5 C325.7,230.5 329.8,230.5 333.8,230.5 C337.8,230.5 341.9,230.5 345.9,230.5 C349.9,230.5 353.9,230.5 357.9,230.5 C361.9,230.5 366,230.5 370,230.5 C376.7,230.5 383.3,152.5 390,113.5 L390,270 Z" fill="var(--sf-slope)"/><circle cx="20" cy="97.9" r="7" fill="var(--sf-orb)"/><path d="M80.3,134.3 V104.3" stroke="var(--sf-ink)" stroke-width="1.3"/><path d="M80.3,104.3 l13,4.5 l-13,4.5 Z" fill="var(--sf-accent)"/><path d="M201,194 V164" stroke="var(--sf-ink)" stroke-width="1.3"/><path d="M201,164 l13,4.5 l-13,4.5 Z" fill="var(--sf-accent)"/><path d="M297.6,213 V183" stroke="var(--sf-ink)" stroke-width="1.3"/><path d="M297.6,183 l13,4.5 l-13,4.5 Z" fill="var(--sf-accent)"/><circle cx="20" cy="114.9" r="4.5" fill="var(--sf-dot)" stroke="var(--sf-dot-rim)" stroke-width="2"/></svg><span class="tag" style="left:3.6%;top:30%">зарплата</span><span class="tag" style="left:24.9%;top:40.3%">аренда</span><span class="tag" style="left:55.9%;top:62.4%">зуб</span><span class="tag c" style="left:79.9%;top:64.4%">страховка</span><span class="tag c" style="left:76.9%;top:9.3%">зарплата · 5 дек.</span></div><div class="axis" aria-hidden="true"><span style="left:5.1%">5 нояб.</span><span style="left:51.5%" class="mid">20 нояб.</span><span style="right:5.1%">4 дек.</span></div></div><div class="land wide"><div class="view"><svg viewBox="0 0 1440 300" aria-hidden="true"><g><circle cx="1218" cy="92" r="144" fill="url(#glow)"/><circle cx="1218" cy="92" r="24" fill="var(--sf-sun-disc)"/></g><use href="#art-w" width="1440" height="300"/><path d="M0,300 L0,125.7 L150,125.7 C163.1,133.2 176.2,147.9 189.3,148.2 C202.4,148.5 215.5,148.5 228.6,148.7 C241.7,148.9 254.8,149.1 267.9,149.3 C281,149.5 294.1,149.5 307.2,149.9 C320.3,150.3 333.5,204.9 346.6,205.3 C359.7,205.7 372.8,205.5 385.9,205.9 C399,206.3 412.1,213.3 425.2,213.7 C438.3,214.1 451.4,214.1 464.5,214.3 C477.6,214.5 490.7,214.7 503.8,214.9 C516.9,215.1 530,215.2 543.1,215.4 C556.2,215.6 569.3,215.8 582.4,216 C595.5,216.2 608.6,216.4 621.7,216.6 C634.8,216.8 647.9,216.8 661,217.1 C674.1,217.4 687.2,220.4 700.3,224.4 C713.4,228.4 726.6,240.9 739.7,240.9 C752.8,240.9 765.9,240.9 779,240.9 C792.1,240.9 805.2,240.9 818.3,240.9 C831.4,240.9 844.5,240.9 857.6,240.9 C870.7,240.9 883.8,240.9 896.9,240.9 C910,240.9 923.1,240.9 936.2,240.9 C949.3,240.9 962.4,248.2 975.5,248.2 C988.6,248.2 1001.7,248.2 1014.8,248.2 C1027.9,248.2 1041,270.2 1054.1,270.2 C1067.2,270.2 1080.3,270.2 1093.4,270.2 C1106.5,270.2 1119.7,270.2 1132.8,270.2 C1145.9,270.2 1159,270.2 1172.1,270.2 C1185.2,270.2 1198.3,270.2 1211.4,270.2 C1224.5,270.2 1237.6,270.2 1250.7,270.2 C1263.8,270.2 1276.9,270.2 1290,270.2 C1340,270.2 1390,172.6 1440,123.8 L1440,300 Z" fill="var(--sf-slope)"/><circle cx="150" cy="108.7" r="9" fill="var(--sf-orb)"/><path d="M346.6,149.9 V115.9" stroke="var(--sf-ink)" stroke-width="1.3"/><path d="M346.6,115.9 l13,4.5 l-13,4.5 Z" fill="var(--sf-accent)"/><path d="M739.7,224.4 V190.4" stroke="var(--sf-ink)" stroke-width="1.3"/><path d="M739.7,190.4 l13,4.5 l-13,4.5 Z" fill="var(--sf-accent)"/><path d="M1054.1,248.2 V214.2" stroke="var(--sf-ink)" stroke-width="1.3"/><path d="M1054.1,214.2 l13,4.5 l-13,4.5 Z" fill="var(--sf-accent)"/><circle cx="150" cy="125.7" r="4.5" fill="var(--sf-dot)" stroke="var(--sf-dot-rim)" stroke-width="2"/></svg><span class="tag" style="left:11.7%;top:36.2%">зарплата</span><span class="tag" style="left:25.4%;top:40.1%">аренда</span><span class="tag" style="left:52.7%;top:65%">зуб</span><span class="tag" style="left:74.5%;top:72.9%">страховка</span><span class="tag c" style="left:84.6%;top:18.3%">зарплата · 5 дек.</span></div><div class="axis" aria-hidden="true"><span style="left:10.4%">5 нояб.</span><span style="left:24.1%" class="mid">10 нояб.</span><span style="left:37.7%" class="mid">15 нояб.</span><span style="left:51.4%" class="mid">20 нояб.</span><span style="left:65%" class="mid">25 нояб.</span><span style="left:78.7%" class="mid">30 нояб.</span><span style="right:10.4%">4 дек.</span></div></div>
+</header>
+
+<main id="month">
+
+  <section class="day">
+    <div class="bar">
+      <div class="wrap">
+        <h2>5 ноября</h2>
+        <p class="now-money"><span>на карте <b class="sum">80 000 ₽</b></span><span>свободно <b>вроде бы всё</b></span></p>
+      </div>
+      <div class="wrap" aria-hidden="true"><div class="strip" style="--d:1"></div></div>
+    </div>
+    <div class="wrap story">
+      <p class="say">Пришла зарплата. Сегодня кажется, что это много.</p>
+      <p class="whole sum">80 000 ₽ на карте</p>
+      <div class="turn">
+        <div class="text"><p>Но у большей части уже есть дела. Аренда десятого, страховка в конце месяца, еда каждую неделю. Их пока просто не видно.</p></div>
+        <div class="text"><p>Поэтому дели деньги сразу, когда пришли, а не когда тратишь. Сначала взнос на отпуск и обязательное. Остальное — твоё.</p></div>
+      </div>
+      <ul class="split" aria-label="Как разложились 80 000 ₽">
+        <li style="--w:10;--from:0"><span>Отпуск <small>сразу</small></span> <span class="sum">8 000 ₽</span></li>
+        <li style="--w:37.5;--from:10"><span>Аренда <small>10-го</small></span> <span class="sum">30 000 ₽</span></li>
+        <li style="--w:20;--from:47.5"><span>Продукты <small>каждую неделю</small></span> <span class="sum">около 16 000 ₽</span></li>
+        <li style="--w:7.5;--from:67.5"><span>Кеды <small>22-го</small></span> <span class="sum">6 000 ₽</span></li>
+        <li style="--w:15;--from:75"><span>Страховка <small>28-го</small></span> <span class="sum">12 000 ₽</span></li>
+        <li class="free" style="--w:10;--from:90"><span>Свободно</span> <span class="sum">8 000 ₽</span></li>
+      </ul>
+      <div class="after">
+        <div class="text"><p>До 5 декабря свободно восемь тысяч. Немного, зато трать на что хочешь: всё важное уже посчитано.</p></div>
+        <div class="text"><p class="small">Способ известный — «заплати сначала себе». Selfin считает его за тебя, по датам.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="day">
+    <div class="bar">
+      <div class="wrap">
+        <h2>18 ноября</h2>
+        <p class="now-money"><span>на карте <b class="sum">30 000 ₽</b></span><span>свободно <b class="sum">4 000 ₽</b></span></p>
+      </div>
+      <div class="wrap" aria-hidden="true"><div class="strip" style="--d:14"></div></div>
+    </div>
+    <div class="wrap story pair">
+      <div>
+        <p class="say">На карте 30 000 ₽, до зарплаты 17 дней. Это много или мало?</p>
+        <div class="text">
+          <p>Обычно тут начинаешь складывать в уме. Аренда ушла, страховка ещё будет, еда на две недели. Через три дня — заново.</p>
+          <p>Selfin держит этот список за тебя. У 26 000 ₽ уже есть дела, свободно 4 000. На кафе хватит, на концерт — нет, и видно это сегодня, а не в день страховки.</p>
+        </div>
+        <div class="text">
+          <p class="key">Мелочь записывать не обязательно.</p>
+          <p>Кофе, такси, подарок другу — за две недели мимо плана ушло 4 000 ₽. Впиши остаток с карты, и число пересчитается. Хочешь следить за чем-то подробнее — следи только за этим.</p>
+        </div>
+      </div>
+      <figure class="app">
+        <div class="screen">
+          <div class="sky">
+            <div class="head">
+              <p class="t">Свободно до 5 дек.</p>
+              <span class="money">4 000 <small>₽</small></span>
+              <p class="n">По плану на 5 дек. — 84 000 ₽</p>
+              <p class="tiles"><span>30 000 ₽ <small>на картах, 18 нояб.</small></span><span>28 нояб. <small>самый низкий</small></span></p>
+            </div>
+            <div class="land"><div class="view"><svg viewBox="0 0 390 270" aria-hidden="true"><g><circle cx="300" cy="60" r="132" fill="url(#glow)"/><circle cx="300" cy="60" r="22" fill="var(--sf-sun-disc)"/></g><use href="#art-n" width="390" height="270"/><path d="M0,270 L0,122.9 L20,122.9 C27.3,127.8 34.6,137.5 41.9,137.5 C49.2,137.5 56.5,137.5 63.8,137.5 C71.1,137.5 78.3,137.5 85.6,137.5 C92.9,137.5 100.2,159.3 107.5,159.3 C114.8,159.3 122.1,159.3 129.4,159.3 C136.7,159.3 144,159.3 151.3,159.3 C158.6,159.3 165.8,159.3 173.1,159.3 C180.4,159.3 187.7,173.8 195,173.8 C202.3,173.8 209.6,173.8 216.9,173.8 C224.2,173.8 231.5,217.5 238.8,217.5 C246.1,217.5 253.3,217.5 260.6,217.5 C267.9,217.5 275.2,217.5 282.5,217.5 C289.8,217.5 297.1,217.5 304.4,217.5 C311.7,217.5 319,217.5 326.3,217.5 C333.6,217.5 340.8,217.5 348.1,217.5 C355.4,217.5 362.7,217.5 370,217.5 C376.7,217.5 383.3,137.8 390,98 L390,270 Z" fill="var(--sf-slope)"/><circle cx="20" cy="122.9" r="4.5" fill="var(--sf-dot)" stroke="var(--sf-dot-rim)" stroke-width="2"/><circle cx="238.8" cy="217.5" r="5" fill="var(--sf-ring)" stroke="var(--sf-ring-rim)" stroke-width="2"/></svg><span class="tag c" style="left:76.9%;top:10%">Зарплата · 5 дек.</span></div><div class="axis" aria-hidden="true"><span style="left:5.1%">сегодня</span><span style="left:50%" class="mid">26 нояб.</span><span style="right:5.1%">4 дек.</span></div></div>
+          </div>
+          <div class="sheet">
+            <div class="plate">
+              <b>Из чего число</b>
+              <div class="duo" aria-hidden="true"><i style="flex:26"></i><i style="flex:4"></i></div>
+              <div class="row"><span>На картах</span><span class="sum">30 000 ₽</span></div>
+              <div class="row"><span>Ещё уйдёт до 28 ноября<small>по плану: Продукты ×2, Кеды, Страховка</small></span><span class="sum">-26 000 ₽</span></div>
+              <div class="row sumup"><span>Свободно</span><span class="sum">4 000 ₽</span></div>
+            </div>
+          </div>
+        </div>
+        <figcaption>Склон — сколько останется по дням. Это пример: экран «Сегодня» показан не целиком, числа придуманы.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section class="day" id="dotyanu">
+    <div class="bar">
+      <div class="wrap">
+        <h2>20 ноября</h2>
+        <p class="now-money"><span>на карте <b class="sum">17 000 ₽</b></span><span class="was">не хватит <b class="sum">5 000 ₽</b></span><span class="now">свободно <b class="sum">1 000 ₽</b></span></p>
+      </div>
+      <div class="wrap" aria-hidden="true"><div class="strip" style="--d:16"></div></div>
+    </div>
+    <div class="wrap story pair flip">
+      <div>
+        <p class="say">Заболел зуб. 9 000 ₽, и ждать он не будет. Дотяну ли?</p>
+        <div class="text">
+          <p>Знакомый вечер: считаешь дни до зарплаты и поглядываешь на кредитку.</p>
+          <p>Selfin называет день и сумму: 28 ноября, когда платить за страховку, не хватит 5 000 ₽ — склон уходит под воду. До этого ещё восемь дней, можно спокойно что-то сдвинуть.</p>
+        </div>
+        <div class="text">
+          <p class="key">Попробуй: нажми на экране «Сдвинуть».</p>
+          <p>Кеды подождут зарплаты, и на остальное хватит. Взнос на отпуск цел, кредитка не понадобилась.</p>
+        </div>
+      </div>
+      <figure class="app">
+        <div class="screen">
+          <div class="sky">
+            <div class="head" aria-live="polite">
+              <div class="was">
+                <p class="t">28 ноября по плану не хватит</p>
+                <span class="money">5 000 <small>₽</small></span>
+                <p class="n">В этот день — «Страховка». Доход 05.12 закроет разрыв, останется 75 000 ₽.</p>
+              </div>
+              <div class="now">
+                <p class="t">Свободно до 5 дек.</p>
+                <span class="money">1 000 <small>₽</small></span>
+                <p class="n">Самый низкий остаток — 28 нояб. По плану на 5 дек. — 81 000 ₽.</p>
+              </div>
+            </div>
+            <div class="land"><div class="view"><svg viewBox="0 0 390 270" aria-hidden="true"><g><circle cx="300" cy="60" r="132" fill="url(#glow)"/><circle cx="300" cy="60" r="22" fill="var(--sf-sun-disc)"/></g><use href="#art-n" width="390" height="270"/><g class="was"><path d="M0,270 L0,121.4 L20,121.4 C28.3,121.4 36.7,121.4 45,121.4 C53.3,121.4 61.7,149.6 70,149.6 C78.3,149.6 86.7,149.6 95,149.6 C103.3,149.6 111.7,149.6 120,149.6 C128.3,149.6 136.7,149.6 145,149.6 C153.3,149.6 161.7,168.5 170,168.5 C178.3,168.5 186.7,168.5 195,168.5 C203.3,168.5 211.7,224.9 220,224.9 C228.3,224.9 236.7,224.9 245,224.9 C253.3,224.9 261.7,224.9 270,224.9 C278.3,224.9 286.7,224.9 295,224.9 C303.3,224.9 311.7,224.9 320,224.9 C328.3,224.9 336.7,224.9 345,224.9 C353.3,224.9 361.7,224.9 370,224.9 C376.7,224.9 383.3,140.3 390,98 L390,270 Z" fill="var(--sf-slope)"/><rect y="201.4" width="390" height="68.6" fill="url(#water)"/><circle cx="220" cy="224.9" r="5" fill="var(--sf-ring)" stroke="var(--sf-ring-rim)" stroke-width="2"/></g><g class="now"><path d="M0,270 L0,121.4 L20,121.4 C28.3,121.4 36.7,121.4 45,121.4 C53.3,121.4 61.7,121.4 70,121.4 C78.3,121.4 86.7,121.4 95,121.4 C103.3,121.4 111.7,121.4 120,121.4 C128.3,121.4 136.7,121.4 145,121.4 C153.3,121.4 161.7,140.2 170,140.2 C178.3,140.2 186.7,140.2 195,140.2 C203.3,140.2 211.7,196.7 220,196.7 C228.3,196.7 236.7,196.7 245,196.7 C253.3,196.7 261.7,196.7 270,196.7 C278.3,196.7 286.7,196.7 295,196.7 C303.3,196.7 311.7,196.7 320,196.7 C328.3,196.7 336.7,196.7 345,196.7 C353.3,196.7 361.7,196.7 370,196.7 C376.7,196.7 383.3,130.9 390,98 L390,270 Z" fill="var(--sf-slope)"/><circle cx="220" cy="196.7" r="5" fill="var(--sf-ring)" stroke="var(--sf-ring-rim)" stroke-width="2"/></g><circle cx="20" cy="121.4" r="4.5" fill="var(--sf-dot)" stroke="var(--sf-dot-rim)" stroke-width="2"/></svg><span class="tag c" style="left:76.9%;top:10%">Зарплата · 5 дек.</span></div><div class="axis" aria-hidden="true"><span style="left:5.1%">сегодня</span><span style="left:50%" class="mid">27 нояб.</span><span style="right:5.1%">4 дек.</span></div></div>
+          </div>
+          <div class="sheet">
+            <div class="plate">
+              <b>Можно сдвинуть на после 5 дек.</b>
+              <div class="move">
+                <span class="was">Кеды<small>22 нояб. · 6 000 ₽</small><small>→ разрыва не будет</small></span>
+                <span class="now">Кеды<small>6 дек. · 6 000 ₽</small><small>на остальное хватает</small></span>
+                <label class="switch"><input type="checkbox" id="move" aria-label="Сдвинуть кеды на 6 декабря"><span><span class="was">Сдвинуть</span><span class="now">Вернуть</span></span></label>
+              </div>
+            </div>
+          </div>
+        </div>
+        <figcaption>Тоже пример: экран показан не целиком, числа придуманы.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section class="day">
+    <div class="bar">
+      <div class="wrap">
+        <h2>5 декабря</h2>
+        <p class="now-money"><span>на карте <b class="sum">81 000 ₽</b></span><span>свободно <b class="sum">21 000 ₽</b></span></p>
+      </div>
+      <div class="wrap" aria-hidden="true"><div class="strip" style="--d:31"></div></div>
+    </div>
+    <div class="wrap story">
+      <p class="say">Снова зарплата. До неё хватило.</p>
+      <div class="turn">
+        <div class="text"><p>На отпуск отложено уже 16 000 ₽. Это не то, что чудом осталось: взнос ушёл первым.</p></div>
+        <div class="text"><p>Деньги опять делятся сразу. Страховки в декабре нет, поэтому свободно больше — 21 000 ₽. Захочешь — посмотришь и дальше: на три месяца, на полгода, на годы.</p></div>
+      </div>
+      <ul class="split" aria-label="Как разложились 81 000 ₽">
+        <li style="--w:9.9;--from:0"><span>Отпуск <small>сразу</small></span> <span class="sum">8 000 ₽</span></li>
+        <li style="--w:7.4;--from:9.9"><span>Кеды <small>6-го</small></span> <span class="sum">6 000 ₽</span></li>
+        <li style="--w:37;--from:17.3"><span>Аренда <small>10-го</small></span> <span class="sum">30 000 ₽</span></li>
+        <li style="--w:19.8;--from:54.3"><span>Продукты <small>каждую неделю</small></span> <span class="sum">около 16 000 ₽</span></li>
+        <li class="free" style="--w:25.9;--from:74.1"><span>Свободно</span> <span class="sum">21 000 ₽</span></li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="facts">
+    <div class="wrap">
+      <h2>Что с твоими данными</h2>
+      <div class="text">
+        <p>Selfin не подключается к банку и не спрашивает номер карты: остаток и платежи вписываешь сам.</p>
+        <p>Из Telegram он берёт имя и ник. Телефон, контакты и переписку не получает.</p>
+        <p>Другие люди твоих записей не видят, в рекламу и рассылки они не идут. Попросишь удалить — сотрём и записи, и учётную запись. Где всё хранится, сколько и у кого есть доступ — в <a href="/privacy">политике обработки данных</a>.</p>
+      </div>
+      <p class="text ai">Пользуешься нейронкой? Подключи её к Selfin по MCP: ответит, сколько свободно, и запишет траты, когда подтвердишь.</p>
+    </div>
+  </section>
+</main>
+
+<section class="yours sky">
+  <div class="wrap cols">
+    <div>
+      <h2>Теперь твой месяц</h2>
+      <p class="act"><a class="btn" href="#">Войти через Telegram</a></p>
+      <p class="small">Selfin пока в тестовом режиме. Войти может любой, у кого есть Telegram.</p>
+    </div>
+    <div>
+      <ol class="ask" aria-label="Что Selfin спросит в начале">
+        <li>Сколько сейчас на карте?</li>
+        <li>Когда и сколько следующий доход?</li>
+        <li>Что точно уйдёт до него?</li>
+        <li>Сколько обычно уходит на продукты, транспорт, кафе?</li>
+      </ol>
+      <p class="small">Больше в начале настраивать нечего. Два последних вопроса можно пропустить.</p>
+    </div>
+  </div>
+  <div class="land narrow"><div class="view"><svg viewBox="0 0 390 270" aria-hidden="true"><use href="#art-n" width="390" height="270"/><circle cx="300" cy="60" r="28" fill="none" stroke="var(--sf-kind-ozh)" stroke-width="1.5" stroke-dasharray="3 5"/><path d="M0,172 H390 V270 H0 Z" fill="var(--sf-slope)"/><circle cx="20" cy="172" r="4.5" fill="var(--sf-dot)" stroke="var(--sf-dot-rim)" stroke-width="2"/></svg><span class="tag" style="left:8.2%;top:58.5%">ты здесь</span><span class="tag c" style="left:76.9%;top:7%">твой доход</span></div></div><div class="land wide"><div class="view"><svg viewBox="0 0 1440 300" aria-hidden="true"><use href="#art-w" width="1440" height="300"/><circle cx="1218" cy="92" r="30" fill="none" stroke="var(--sf-kind-ozh)" stroke-width="1.5" stroke-dasharray="3 5"/><path d="M0,196 H1440 V300 H0 Z" fill="var(--sf-slope)"/><circle cx="150" cy="196" r="4.5" fill="var(--sf-dot)" stroke="var(--sf-dot-rim)" stroke-width="2"/></svg><span class="tag" style="left:11.3%;top:60.7%">ты здесь</span><span class="tag c" style="left:84.6%;top:16.3%">твой доход</span></div></div>
+</section>
+<footer>
+  <div class="wrap"><span>Selfin</span><a href="/privacy">Политика обработки данных</a></div>
+</footer>
+</body>
+</html>

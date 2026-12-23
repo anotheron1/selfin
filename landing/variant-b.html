@@ -1,0 +1,369 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Selfin — сколько можно потратить до следующего дохода</title>
+<meta name="description" content="Сколько я могу потратить и дотяну ли до следующего дохода? Selfin отвечает одним числом. Тебе не придётся считать.">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F8E7D2" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0F1823" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='10' fill='%232F6B55'/%3E%3Ctext x='16' y='23' font-family='system-ui,sans-serif' font-size='19' font-weight='600' text-anchor='middle' fill='%23fff'%3ES%3C/text%3E%3C/svg%3E">
+<!--
+  Лендинг Selfin, вариант Б «Число». Один файл, без внешних запросов.
+  Цвета, скругления и высоты — из frontend/src/ds/tokens.css. Пейзаж на экране-примере построен
+  buildLandscape из frontend/src/lib/landscape.ts по тем же придуманным числам, что и вся страница:
+  60 000 на карте, 8 000 на отпуск, 30 000 аренда, 10 000 продукты, 12 000 свободно, 25-го +70 000.
+  Адрес входа в двух кнопках «Войти через Telegram» (href="#") подставит владелец.
+-->
+<style>
+:root {
+  color-scheme: light dark;
+  --page: #FFFCF6; --ink: #262A22; --muted: #5F6355; --rule: #E2D6BE; --chip: #F1EADB; --plate: #F6EEDD;
+  --tile: rgba(255, 252, 246, .8); --switch-on: #FFFCF6; --capsule: #FFFCF6;
+  --accent: #2F6B55; --accent-hover: #2E634F; --accent-press: #2D5B49; --on-accent: #FFFFFF;
+  --sky-top: #F2DCC8; --sky-mid: #F8E7D2; --sky-bottom: #FBF0E0; --orb: #F2B766; --sun-disc: #FFF1D6; --sun-glow: #FCD9A4;
+  --land-far: #D9DCCC; --land-far-air: #FBF0E0; --land-mid: #B4C6AB; --land-mid-air: #F6EEDD;
+  --land-near: #8DB096; --land-near-air: #DCE6D4; --slope: #5E987A; --dot-rim: #FBF0E0; --ring: #FFFCF6; --bar-go: #D6C4A2;
+  --shadow: 0 10px 30px rgba(52, 44, 28, .16), 0 0 0 1px rgba(52, 44, 28, .07);
+  /* Поля экранов: каждый — одна краска пейзажа */
+  --f-hero: var(--sky-mid);
+  --f-promise: var(--accent); --t-promise: #FFFFFF;
+  --f-days: var(--land-mid); --t-days: var(--ink); --a-days: #1F4638;
+  --f-depth: var(--sky-top);
+  --f-data: var(--ink); --t-data: var(--page);
+  --f-start: var(--orb); --t-start: var(--ink);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #131A21; --ink: #ECEFE8; --muted: #9BA6AB; --rule: #2A343E; --chip: #1F2932; --plate: #1B242D;
+    --tile: rgba(255, 255, 255, .08); --switch-on: #34414D; --capsule: #222C36;
+    --accent: #8CD3B2; --accent-hover: #98D6B8; --accent-press: #A3DABF; --on-accent: #0F1C17;
+    --sky-top: #0F1823; --sky-mid: #1B2939; --sky-bottom: #2A3C4F; --orb: #F2E8CE; --sun-disc: #F2E8CE; --sun-glow: #BFD0DE;
+    --land-far: #2E4255; --land-far-air: #3D5367; --land-mid: #25384A; --land-mid-air: #33485C;
+    --land-near: #1A2832; --land-near-air: #2C3E51; --slope: #4F957C; --dot-rim: #131A21; --ring: #131A21; --bar-go: #3A4753;
+    --shadow: 0 10px 30px rgba(0, 0, 0, .5), 0 0 0 1px rgba(255, 255, 255, .06);
+    --f-hero: var(--sky-top);
+    --f-promise: #2A5F50; --t-promise: var(--ink);
+    --a-days: var(--accent);
+    --f-depth: var(--sky-mid);
+    --f-data: var(--sky-bottom); --t-data: var(--ink);
+    --f-start: var(--sky-top); --t-start: var(--orb);
+  }
+}
+
+* { box-sizing: border-box; margin: 0; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  background: var(--page); color: var(--ink);
+  font: 400 18px/1.5 Geologica, "Segoe UI Variable Display", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+a { color: inherit; text-underline-offset: 3px; }
+:focus-visible { outline: 3px solid currentColor; outline-offset: 4px; }
+
+section { min-height: 100svh; padding: clamp(56px, 7vw, 104px) var(--x); display: flex; flex-direction: column; }
+body { --x: clamp(20px, 2.8vw, 64px); }
+h1, h2 { font-weight: 600; letter-spacing: -.045em; line-height: .96; text-wrap: balance; }
+p { max-width: 34em; text-wrap: pretty; }
+.big { font-size: clamp(46px, 12.8vw, 72px); }
+.num { font-weight: 300; letter-spacing: -.05em; line-height: .8; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.lead { font-size: clamp(18px, 1.7vw, 26px); line-height: 1.42; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; min-height: 56px; padding: 0 32px; border-radius: 999px;
+  background: var(--accent); color: var(--on-accent); font-size: 18px; font-weight: 600; text-decoration: none; white-space: nowrap;
+}
+.btn:hover { background: var(--accent-hover); }
+.btn:active { background: var(--accent-press); }
+.btn:focus-visible { outline-color: var(--ink); }
+.small { font-size: 15px; line-height: 1.45; }
+
+/* 1. Число */
+.hero { background: var(--f-hero); padding-top: 24px; padding-bottom: clamp(28px, 3vw, 48px); }
+.mark { display: inline-flex; align-items: center; gap: 10px; font-size: 20px; font-weight: 600; letter-spacing: -.02em; }
+.mark i { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; background: var(--accent); color: var(--on-accent); font: inherit; font-size: 16px; line-height: 1; }
+.hero h1 { margin-top: clamp(36px, 4.4vw, 72px); font-size: clamp(33px, 4.6vw, 88px); font-weight: 500; line-height: 1.04; max-width: 17em; letter-spacing: -.035em; }
+.hero svg { display: block; width: 100%; max-width: calc(46svh * 3.6); margin-top: auto; overflow: visible; fill: currentColor; }
+.hero svg text { font-size: 100px; font-weight: 300; }
+.answer { font-size: clamp(25px, 3.1vw, 60px); font-weight: 500; letter-spacing: -.03em; line-height: 1.1; }
+.foot { margin-top: clamp(22px, 2.4vw, 44px); }
+.go { display: flex; flex-direction: column; align-items: flex-start; gap: 12px 20px; }
+.hero .go { margin-top: 26px; }
+
+/* 2. Обещание */
+.promise { background: var(--f-promise); color: var(--t-promise); justify-content: space-between; gap: 40px; }
+.promise h2 { font-size: min(20vw, 27svh); line-height: .92; letter-spacing: -.055em; text-wrap: wrap; }
+
+/* 3. Раздели */
+.split { justify-content: space-between; gap: clamp(28px, 3vw, 48px); }
+.split fieldset { border: 0; padding: 0; min-width: 0; }
+.split .row { display: flex; align-items: center; gap: 14px; min-height: 58px; border-top: 1.5px solid var(--rule); font-size: clamp(20px, 2.3vw, 36px); letter-spacing: -.02em; line-height: 1.15; }
+.split .row b { font-weight: 400; min-width: 3em; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+div.row { padding-left: 40px; }
+.split label { cursor: pointer; }
+.split input { appearance: none; flex: none; width: 26px; height: 26px; border-radius: 6px; border: 2px solid var(--muted); display: grid; place-items: center; cursor: pointer; margin: 0; }
+.split input:checked { background: var(--accent); border-color: var(--accent); }
+.split input:checked::after { content: ""; width: 7px; height: 13px; margin-top: -3px; border: solid var(--on-accent); border-width: 0 2.5px 2.5px 0; rotate: 45deg; }
+.split input:not(:checked) ~ * { color: var(--muted); text-decoration: line-through; text-decoration-thickness: 1.5px; }
+.split legend { padding: 0; margin-bottom: 14px; color: var(--muted); }
+.split .rest { color: var(--accent); max-width: none; }
+.split .rest .word { display: block; font-size: clamp(25px, 3.1vw, 60px); font-weight: 500; letter-spacing: -.03em; line-height: 1.1; margin-bottom: clamp(14px, 1.8vw, 28px); }
+.split .rest .num { display: block; font-size: 29.5vw; margin-left: -.05em; }
+
+/* 4. Остаток по дням: кегль цифр — и есть остаток */
+.days { background: var(--f-days); color: var(--t-days); justify-content: space-between; gap: 36px; --k: .275vw; }
+.days .text { display: flex; flex-direction: column; gap: 22px; }
+.days ol { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 18px; }
+.days li { display: flex; align-items: baseline; gap: clamp(8px, 1.2vw, 20px); font-size: clamp(16px, 1.45vw, 28px); line-height: 1.2; white-space: nowrap; }
+.days li .num { font-size: calc(var(--v) * var(--k)); line-height: .86; margin-left: -.04em; }
+.days .low { color: var(--a-days); font-weight: 600; }
+.days .low .num { font-weight: 600; letter-spacing: -.02em; font-size: max(calc(var(--v) * var(--k)), 20px); }
+
+/* 5. Глубина */
+.depth { background: var(--f-depth); justify-content: space-between; gap: 44px; }
+.depth h2 { display: flex; flex-direction: column; gap: .32em; font-size: 17.4vw; line-height: .94; letter-spacing: -.05em; }
+.depth h2 span:nth-child(2) { font-size: .59em; font-weight: 400; letter-spacing: -.035em; }
+.depth h2 span:nth-child(3) { font-size: .35em; font-weight: 300; letter-spacing: -.02em; }
+
+/* 6. Экран */
+.screen { gap: 32px; align-items: center; }
+.screen figure { width: 100%; max-width: 390px; }
+.screen figcaption { margin-top: 18px; color: var(--muted); text-align: center; }
+.app { border-radius: 36px; overflow: hidden; background: var(--page); box-shadow: var(--shadow); font-size: 14px; line-height: 17px; }
+.app svg { display: block; }
+.app .ico { flex: none; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.7; }
+.sky { background: linear-gradient(180deg, var(--sky-top) 0%, var(--sky-mid) 52%, var(--sky-bottom) 100%); padding-top: 14px; }
+.pad { padding-inline: 20px; }
+.sky .top { display: flex; align-items: center; justify-content: space-between; height: 44px; color: var(--muted); }
+.sky .top .ico { color: var(--ink); }
+.sky .num { font-size: 68px; line-height: 1; letter-spacing: -.045em; }
+.sky .num small { font-size: .6em; letter-spacing: 0; }
+.tiles { display: flex; gap: 8px; margin-top: 14px; }
+.tiles div { flex: 1; display: flex; align-items: center; gap: 7px; height: 44px; padding: 0 12px 0 10px; border-radius: 14px; background: var(--tile); font-weight: 500; }
+.tiles small { display: flex; align-items: center; gap: 3px; font-size: 12px; line-height: 14px; font-weight: 400; color: var(--muted); }
+.land { width: 100%; height: auto; }
+.land .cap { font-size: 13px; font-weight: 600; fill: var(--ink); }
+.land .day { font-size: 13px; font-weight: 600; fill: #141A15; }
+.sheet { position: relative; margin-top: -24px; border-radius: 28px 28px 0 0; background: var(--page); padding: 16px 20px 18px; }
+.sheet h3 { font-size: 16px; line-height: 20px; font-weight: 600; }
+.sheet .sub { font-size: 12px; line-height: 15px; color: var(--muted); }
+.cal { display: flex; justify-content: space-between; align-items: center; }
+.seg { display: flex; padding: 3px; border-radius: 999px; background: var(--chip); }
+.seg span { display: grid; place-items: center; width: 43px; height: 34px; border-radius: 999px; color: var(--muted); }
+.seg span:first-child { background: var(--switch-on); color: var(--ink); box-shadow: 0 1px 2px rgba(0, 0, 0, .16); }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.chips span { flex: auto; display: grid; place-items: center; height: 36px; padding: 0 8px; border-radius: 999px; background: var(--chip); font-size: 13px; white-space: nowrap; }
+.chips span:first-child { background: var(--accent); color: var(--on-accent); font-weight: 600; }
+.why { margin-top: 14px; padding: 12px 16px 10px; border-radius: 20px; background: var(--plate); }
+.why .head { display: flex; justify-content: space-between; align-items: center; font-size: 15px; line-height: 20px; font-weight: 600; }
+.bar { display: flex; gap: 2px; height: 14px; margin: 8px 0 6px; border-radius: 7px; overflow: hidden; }
+.bar i:first-child { flex: 48; background: var(--bar-go); }
+.bar i:last-child { flex: 12; background: var(--accent); }
+.why .line { display: grid; grid-template-columns: 10px 1fr auto; gap: 0 8px; padding: 7px 0; font-variant-numeric: tabular-nums; }
+.why .line::before { content: ""; width: 10px; height: 10px; margin-top: 4px; border-radius: 3px; background: var(--m); }
+.why .line .sub { grid-column: 2 / -1; }
+.why .sum { font-weight: 600; border-top: 1px solid var(--rule); margin-top: 5px; padding-top: 11px; }
+.nav { display: flex; align-items: center; height: 64px; margin-top: 16px; padding: 0 6px; border-radius: 999px; background: var(--capsule); box-shadow: var(--shadow); font-size: 11px; line-height: 13px; color: var(--muted); }
+.nav span { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 3px; }
+.nav span:first-child { color: var(--ink); font-weight: 600; }
+.nav span:first-child .ico { color: var(--accent); }
+.nav .add { flex: none; justify-content: center; width: 52px; height: 52px; margin: 0 4px; border-radius: 50%; background: var(--accent); color: var(--on-accent); }
+
+/* 7. Данные и нейронка */
+.data { background: var(--f-data); color: var(--t-data); justify-content: space-between; gap: 44px; }
+.data div { display: flex; flex-direction: column; gap: 20px; }
+.ai { padding: clamp(40px, 5vw, 80px) var(--x); font-size: clamp(22px, 2.15vw, 40px); line-height: 1.3; letter-spacing: -.02em; max-width: none; text-wrap: balance; }
+
+/* 8. Начало */
+.start { background: var(--f-start); color: var(--t-start); justify-content: space-between; gap: 44px; padding-bottom: 28px; }
+.start .go { gap: 18px; }
+footer { display: flex; flex-wrap: wrap; gap: 6px 24px; margin-top: 12px; }
+footer a { display: inline-block; padding-block: 6px; }
+footer span { padding-block: 6px; }
+
+@media (min-width: 900px) {
+  .big { font-size: 8.8vw; }
+  .hero .go { flex-direction: row; align-items: center; }
+  .foot { display: flex; align-items: flex-end; justify-content: space-between; gap: 40px; }
+  .hero .foot .go { margin-top: 0; }
+  .hero .foot .small span { display: block; }
+  .promise h2 { font-size: min(18.4vw, 25svh); }
+  .split { display: grid; grid-template-columns: 5fr 7fr; align-content: space-between; column-gap: 5vw; }
+  .split h2, .split .lead { grid-column: 1 / -1; }
+  .split h2 { font-size: 7.4vw; }
+  .split .rest { align-self: end; justify-self: end; }
+  .split .rest .num { font-size: 19vw; }
+  .days { display: grid; grid-template-columns: 35fr 65fr; column-gap: 3vw; --k: .24vw; }
+  .days ol { justify-content: space-between; gap: 12px; }
+  .days .text { justify-content: space-between; gap: 40px; }
+  .depth h2 { font-size: 10.6vw; }
+  .screen { display: grid; grid-template: auto 1fr / 1fr 390px; align-items: start; gap: 40px 5vw; padding-right: 9vw; }
+  .screen h2 { font-size: 7.4vw; }
+  .screen figure { display: contents; }
+  .app { grid-area: 1 / 2 / 3; }
+  .screen figcaption { grid-area: 2 / 1; align-self: end; margin: 0; text-align: left; color: inherit; font-size: clamp(18px, 1.7vw, 26px); }
+}
+</style>
+</head>
+<body>
+
+<main>
+<section class="hero">
+  <span class="mark"><i aria-hidden="true">S</i>Selfin</span>
+  <h1>Сколько я могу потратить и&nbsp;дотяну&nbsp;ли до&nbsp;следующего дохода?</h1>
+  <svg viewBox="2.5 0 264.5 73" role="img" aria-label="12 000"><text x="0" y="72" textLength="272">12&#8239;000</text></svg>
+  <div class="foot">
+    <p class="answer">рублей свободно до&nbsp;25-го</p>
+    <div class="go">
+      <a class="btn" href="#">Войти через Telegram</a>
+      <p class="small"><span>Число — пример.</span> <span>У&nbsp;тебя будет своё.</span></p>
+    </div>
+  </div>
+</section>
+
+<section class="promise">
+  <h2>Тебе&nbsp;не придётся считать</h2>
+  <p class="lead">Что уйдёт, когда и&nbsp;сколько, помнит Selfin. Тебе остаётся одно число.</p>
+</section>
+
+<section class="split">
+  <h2 class="big">Раздели деньги, как&nbsp;только пришли</h2>
+  <fieldset>
+    <legend class="small">Нажми на&nbsp;строку — число ответит сразу</legend>
+    <div class="row"><b>60&nbsp;000</b><span>на&nbsp;карте</span></div>
+    <label class="row"><input type="checkbox" value="8000" checked><b>8&nbsp;000</b><span>на&nbsp;отпуск</span></label>
+    <label class="row"><input type="checkbox" value="30000" checked><b>30&nbsp;000</b><span>аренда</span></label>
+    <label class="row"><input type="checkbox" value="10000" checked><b>10&nbsp;000</b><span>продукты, примерно</span></label>
+  </fieldset>
+  <p class="rest"><span class="word">Остальное твоё</span><span class="num" aria-hidden="true">12&nbsp;000</span><output class="sr">12 000 рублей</output></p>
+  <p class="lead">Сначала взнос в&nbsp;цель и&nbsp;обязательное, остальное трать спокойно. Способ известный: «заплати сначала себе». Selfin раскладывает всё по&nbsp;датам за&nbsp;тебя, а&nbsp;деньги как лежали в&nbsp;твоём банке, так и&nbsp;лежат.</p>
+</section>
+
+<section class="days">
+  <div class="text">
+    <h2 class="big">Дотяну ли?</h2>
+    <p class="lead">Selfin проходит по&nbsp;дням до&nbsp;следующего дохода и&nbsp;находит самый низкий остаток. Столько и&nbsp;свободно. А&nbsp;если где-то не&nbsp;хватит, скажет заранее: в&nbsp;какой день, сколько и&nbsp;что можно сдвинуть.</p>
+  </div>
+  <ol aria-label="Остаток по дням, пример">
+    <li style="--v:60"><span class="num">60&nbsp;000</span> 10-е, сегодня</li>
+    <li style="--v:30"><span class="num">30&nbsp;000</span> 12-е, аренда</li>
+    <li style="--v:20"><span class="num">20&nbsp;000</span> 18-е, продукты</li>
+    <li style="--v:12" class="low"><span class="num">12&nbsp;000</span> 20-е, отпуск. Самый низкий</li>
+    <li style="--v:82"><span class="num">82&nbsp;000</span> 25-е, доход</li>
+  </ol>
+</section>
+
+<section class="depth">
+  <h2><span>Аренда — с&nbsp;датой.</span> <span>Продукты — одной&nbsp;суммой.</span> <span>Кофе — как хочешь.</span></h2>
+  <p class="lead">Сколько записывать, решаешь ты. Обычные траты стоят в&nbsp;плане одной суммой, остаток раз в&nbsp;пару недель сверяешь с&nbsp;банком. Захочешь подробнее — веди хоть каждую чашку.</p>
+</section>
+
+<section class="screen">
+  <h2 class="big">Сверху число. Ниже&nbsp;— откуда&nbsp;оно взялось</h2>
+  <figure>
+    <div class="app" role="img" aria-label="Экран «Сегодня»: свободно до 25 ноября 12 000 рублей, остаток по дням нарисован склоном. На картах 60 000, до 20 ноября уйдёт 40 000 на аренду и продукты, 8 000 — взнос на отпуск.">
+      <div class="sky">
+        <div class="pad">
+          <div class="top">Свободно до 25 нояб.<svg class="ico" width="20" height="20" viewBox="0 0 24 24"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></div>
+          <div class="num">12&nbsp;000<small>&nbsp;₽</small></div>
+          <div class="tiles">
+            <div><svg class="ico" width="16" height="16" viewBox="0 0 24 24"><rect width="20" height="14" x="2" y="5" rx="2"/><path d="M2 10h20"/></svg><span>60&nbsp;000&nbsp;₽<small><svg class="ico" style="stroke-width:2.4" width="10" height="10" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8M21 3v5h-5M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16M8 16H3v5"/></svg>10 нояб.</small></span></div>
+            <div><svg width="16" height="16" viewBox="0 0 18 18"><circle cx="9" cy="9" r="5" fill="var(--ring)" stroke="var(--ink)" stroke-width="2"/></svg><span>20 нояб.<small>самый низкий</small></span></div>
+          </div>
+        </div>
+        <svg class="land" viewBox="0 0 390 270">
+<defs>
+<linearGradient id="air0" gradientUnits="userSpaceOnUse" x1="0" y1="30" x2="0" y2="120"><stop offset="0" stop-color="var(--land-far-air)" stop-opacity="0"/><stop offset="1" stop-color="var(--land-far-air)" stop-opacity="0.95"/></linearGradient>
+<linearGradient id="air1" gradientUnits="userSpaceOnUse" x1="0" y1="80" x2="0" y2="130"><stop offset="0" stop-color="var(--land-mid-air)" stop-opacity="0"/><stop offset="1" stop-color="var(--land-mid-air)" stop-opacity="0.9"/></linearGradient>
+<linearGradient id="air2" gradientUnits="userSpaceOnUse" x1="0" y1="118" x2="0" y2="150"><stop offset="0" stop-color="var(--land-near-air)" stop-opacity="0"/><stop offset="1" stop-color="var(--land-near-air)" stop-opacity="0.35"/></linearGradient>
+<radialGradient id="glow"><stop offset="0" stop-color="var(--sun-glow)" stop-opacity=".95"/><stop offset=".35" stop-color="var(--sun-glow)" stop-opacity=".45"/><stop offset="1" stop-color="var(--sun-glow)" stop-opacity="0"/></radialGradient>
+<linearGradient id="fade" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="60"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#fff"/></linearGradient>
+<mask id="mask"><rect width="390" height="270" fill="url(#fade)"/></mask>
+</defs>
+<circle cx="300" cy="60" r="132" fill="url(#glow)" mask="url(#mask)"/>
+<circle cx="300" cy="60" r="22" fill="var(--sun-disc)"/>
+<polygon points="0,270 0,90 44,70 70,76 112,40 128,50 150,58 182,48 206,38 236,14 252,26 266,30 300,62 330,56 360,74 390,66 390,270" fill="var(--land-far)"/><polygon points="0,270 0,90 44,70 70,76 112,40 128,50 150,58 182,48 206,38 236,14 252,26 266,30 300,62 330,56 360,74 390,66 390,270" fill="url(#air0)"/>
+<polygon points="0,270 0,106 34,92 58,98 96,74 118,90 160,102 196,86 214,94 244,104 284,82 300,90 334,106 364,96 390,102 390,270" fill="var(--land-mid)"/><polygon points="0,270 0,106 34,92 58,98 96,74 118,90 160,102 196,86 214,94 244,104 284,82 300,90 334,106 364,96 390,102 390,270" fill="url(#air1)"/>
+<polygon points="0,270 0,128.1 5,128.1 10,128.1 15,128.2 20,128.2 25,128.3 30,128.4 35,128.5 40,128.7 45,128.8 50,129 55,129.2 60,129.5 65,129.7 70,130 75,130.3 80,130.6 85,130.8 90,131.1 95,131.4 100,131.6 105,131.8 110,131.9 115,132 120,132 125,132 130,131.9 135,131.8 140,131.6 145,131.4 150,131.1 155,130.8 160,130.6 165,130.3 170,130 175,129.7 180,129.5 185,129.2 190,129 195,128.8 200,128.6 205,128.4 210,128.2 215,128 220,127.8 225,127.6 230,127.3 235,127 240,126.7 245,126.3 250,125.8 255,125.4 260,124.9 265,124.3 270,123.8 275,123.3 280,122.9 285,122.5 290,122.2 295,122.1 300,122 305,122.1 310,122.2 315,122.5 320,122.9 325,123.3 330,123.8 335,124.3 340,124.8 345,125.3 350,125.8 355,126.2 360,126.6 365,126.9 370,127.2 375,127.4 380,127.5 385,127.7 390,127.8 390,270" fill="var(--land-near)"/><polygon points="0,270 0,128.1 5,128.1 10,128.1 15,128.2 20,128.2 25,128.3 30,128.4 35,128.5 40,128.7 45,128.8 50,129 55,129.2 60,129.5 65,129.7 70,130 75,130.3 80,130.6 85,130.8 90,131.1 95,131.4 100,131.6 105,131.8 110,131.9 115,132 120,132 125,132 130,131.9 135,131.8 140,131.6 145,131.4 150,131.1 155,130.8 160,130.6 165,130.3 170,130 175,129.7 180,129.5 185,129.2 190,129 195,128.8 200,128.6 205,128.4 210,128.2 215,128 220,127.8 225,127.6 230,127.3 235,127 240,126.7 245,126.3 250,125.8 255,125.4 260,124.9 265,124.3 270,123.8 275,123.3 280,122.9 285,122.5 290,122.2 295,122.1 300,122 305,122.1 310,122.2 315,122.5 320,122.9 325,123.3 330,123.8 335,124.3 340,124.8 345,125.3 350,125.8 355,126.2 360,126.6 365,126.9 370,127.2 375,127.4 380,127.5 385,127.7 390,127.8 390,270" fill="url(#air2)"/>
+<path d="M210,130 L214,102 L218,130 Z M222.5,129.5 L226,109.5 L229.5,129.5 Z M233.5,128.8 L238,94.8 L242.5,128.8 Z M272.5,125.2 L276,103.2 L279.5,125.2 Z M285.3,124.2 L290,86.2 L294.8,124.2 Z M300.3,124 L304,100 L307.8,124 Z M347.8,128 L352,96 L356.3,128 Z M362.5,128.9 L366,109.9 L369.5,128.9 Z" fill="var(--land-near)"/>
+<path d="M0,270 L0,141.5 L20,141.5 C28.3,141.5 36.7,141.5 45,141.5 C53.3,141.5 61.7,181.8 70,181.8 C78.3,181.8 86.7,181.8 95,181.8 C103.3,181.8 111.7,181.8 120,181.8 C128.3,181.8 136.7,181.8 145,181.8 C153.3,181.8 161.7,181.8 170,181.8 C178.3,181.8 186.7,181.8 195,181.8 C203.3,181.8 211.7,195.2 220,195.2 C228.3,195.2 236.7,195.2 245,195.2 C253.3,195.2 261.7,205.9 270,205.9 C278.3,205.9 286.7,205.9 295,205.9 C303.3,205.9 311.7,205.9 320,205.9 C328.3,205.9 336.7,205.9 345,205.9 C353.3,205.9 361.7,205.9 370,205.9 C376.7,205.9 383.3,143.3 390,112 L390,112 L390,270 Z" fill="var(--slope)"/>
+<text x="300" y="97" class="cap" text-anchor="middle">Зарплата · 25 нояб.</text>
+<text x="20" y="234" class="day" text-anchor="start">сегодня</text>
+<text x="195" y="234" class="day" text-anchor="middle">17 нояб.</text>
+<text x="370" y="234" class="day" text-anchor="end">24 нояб.</text>
+<circle cx="20" cy="141.5121951219512" r="4" fill="var(--ink)" stroke="var(--dot-rim)" stroke-width="2"/>
+<circle cx="270" cy="205.90243902439025" r="5" fill="var(--ring)" stroke="var(--ink)" stroke-width="2"/>
+</svg>
+      </div>
+      <div class="sheet">
+        <div class="cal">
+          <div><h3>Кассовый календарь</h3><span class="sub">остаток по дням</span></div>
+          <div class="seg"><span><svg class="ico" width="20" height="20" viewBox="0 0 24 24"><path d="m8 3 4 8 5-5 5 15H2L8 3z"/></svg></span><span><svg class="ico" width="20" height="20" viewBox="0 0 24 24"><rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/></svg></span></div>
+        </div>
+        <div class="chips"><span>До дохода</span><span>2-й доход</span><span>3 мес</span><span>6 мес</span></div>
+        <div class="why">
+          <div class="head">Из чего число<svg class="ico" width="18" height="18" viewBox="0 0 24 24"><path d="m18 15-6-6-6 6"/></svg></div>
+          <div class="bar"><i></i><i></i></div>
+          <div class="line" style="--m:linear-gradient(90deg, var(--bar-go) 50%, var(--accent) 50%)"><span>На картах</span><span>60&nbsp;000&nbsp;₽</span><span class="sub">по сверке 10 ноября</span></div>
+          <div class="line" style="--m:var(--bar-go)"><span>Ещё уйдёт до 20 ноября</span><span>−40&nbsp;000&nbsp;₽</span><span class="sub">по плану: Аренда, Продукты</span></div>
+          <div class="line" style="--m:var(--bar-go)"><span>Взносы в копилки</span><span>−8&nbsp;000&nbsp;₽</span><span class="sub">Отпуск; сначала взнос, остальное твоё</span></div>
+          <div class="line sum" style="--m:var(--accent)"><span>Свободно</span><span>12&nbsp;000&nbsp;₽</span></div>
+        </div>
+        <div class="nav">
+          <span><svg class="ico" width="22" height="22" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2m-7.07-17.07 1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>Сегодня</span>
+          <span><svg class="ico" width="22" height="22" viewBox="0 0 24 24"><path d="M3 5h.01M3 12h.01M3 19h.01M8 5h13M8 12h13M8 19h13"/></svg>Журнал</span>
+          <span class="add"><svg class="ico" style="stroke-width:2" width="24" height="24" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg></span>
+          <span><svg class="ico" width="22" height="22" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg>Цели</span>
+          <span><svg class="ico" width="22" height="22" viewBox="0 0 24 24"><rect width="20" height="14" x="2" y="5" rx="2"/><path d="M2 10h20"/></svg>Деньги</span>
+        </div>
+      </div>
+    </div>
+    <figcaption class="small">Экран «Сегодня». Это пример, числа придуманы.</figcaption>
+  </figure>
+</section>
+
+<section class="data">
+  <h2 class="big">Ни&nbsp;номера карты, ни&nbsp;доступа к&nbsp;банку</h2>
+  <div>
+    <p class="lead">Остаток и&nbsp;планы вносишь ты — столько, сколько захочешь. Из&nbsp;Telegram Selfin возьмёт только имя и&nbsp;ник, телефона не&nbsp;получит. Твои данные не&nbsp;продаются и&nbsp;не&nbsp;идут в&nbsp;рекламу. Напишешь — удалим всё в&nbsp;течение 30&nbsp;дней.</p>
+    <p class="small"><a href="/privacy">Политика обработки данных</a></p>
+  </div>
+</section>
+
+<p class="ai">Есть своя нейронка? Подключи её к&nbsp;Selfin по&nbsp;MCP и&nbsp;спроси: «Сколько у&nbsp;меня свободно?»</p>
+
+<section class="start">
+  <h2 class="big">Сколько сейчас у&nbsp;тебя на&nbsp;карте?</h2>
+  <div class="go">
+    <p class="lead">С&nbsp;этого вопроса Selfin и&nbsp;начинает. Второй — когда следующий доход. Дальше ты увидишь своё число.</p>
+    <a class="btn" href="#">Войти через Telegram</a>
+    <footer class="small"><span>Selfin работает в&nbsp;тестовом режиме</span> <a href="/privacy">Политика обработки данных</a> <a href="/consent">Согласие на&nbsp;обработку</a></footer>
+  </div>
+</section>
+</main>
+
+<script>
+/* «Раздели деньги»: сняли строку — «остальное твоё» пересчиталось. Без скрипта остаётся 12 000. */
+(() => {
+  const split = document.querySelector('.split'), num = split.querySelector('.rest .num'), out = split.querySelector('output');
+  const calm = matchMedia('(prefers-reduced-motion: reduce)');
+  const ru = n => n.toLocaleString('ru-RU');
+  let shown = 12000, frame;
+  const update = () => {
+    const from = shown, to = [...split.querySelectorAll('input:checked')].reduce((left, i) => left - i.value, 60000);
+    const start = performance.now();
+    out.textContent = ru(to) + ' рублей';
+    cancelAnimationFrame(frame);
+    (function step(now) {
+      const t = calm.matches ? 1 : Math.min(Math.max(now - start, 0) / 450, 1);
+      shown = t === 1 ? to : Math.round((from + (to - from) * (1 - (1 - t) ** 3)) / 100) * 100;
+      num.textContent = ru(shown);
+      if (t < 1) frame = requestAnimationFrame(step);
+    })(start);
+  };
+  split.addEventListener('change', update);
+  update(); /* браузер мог вернуть снятые галочки после «Назад» */
+})();
+</script>
+</body>
+</html>
