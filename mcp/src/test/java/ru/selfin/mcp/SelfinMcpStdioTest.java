@@ -235,6 +235,17 @@ class SelfinMcpStdioTest {
     }
 
     @Test
+    void passesRecentNamesOfCategoriesToTheModel() throws Exception {
+        try (var mcp = new StdioMcp(baseUrl)) {
+            mcp.initialize();
+            mcp.call(2, "get_entry_context", Map.of("section", "categories"));
+            assertEquals(Map.of("total", 1, "truncated", false, "items", List.of(Map.of("id", EntryApiFixture.REF,
+                    "name", "Здоровье", "type", "EXPENSE", "priority", "MEDIUM", "recent", List.of("Орбита", "Лепка, занятие")))),
+                    structured(mcp, 2).get("categories"));
+        }
+    }
+
+    @Test
     void reportsMissingImportRowsBeforePreparingAnyDraft() throws Exception {
         try (var mcp = new StdioMcp(baseUrl)) {
             mcp.initialize();

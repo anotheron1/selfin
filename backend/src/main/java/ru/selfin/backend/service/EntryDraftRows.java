@@ -16,6 +16,7 @@ import ru.selfin.backend.model.*;
 import ru.selfin.backend.model.enums.*;
 import ru.selfin.backend.repository.CategoryRepository;
 import ru.selfin.backend.repository.FinancialEventRepository;
+import ru.selfin.backend.repository.FinancialEventRepository.NameInCategory;
 import ru.selfin.backend.repository.TargetFundRepository;
 
 import java.math.BigDecimal;
@@ -265,9 +266,11 @@ class EntryDraftRows {
     ObjectNode context(LocalDate today, String section, int offset, int limit) {
         ObjectNode result = json.createObjectNode().put("today", today.toString());
         if (section == null || section.equals("categories")) {
+            var recent = recentNames(events.findNamesInCategories());
             var list = categories.findAllByDeletedFalse().stream().filter(EntryDraftRows::eligible)
                     .sorted(Comparator.comparing(Category::getName).thenComparing(Category::getId))
-                    .map(this::categoryView).toList();
+                    .map(c -> categoryView(c).<ObjectNode>set("recent",
+                            json.valueToTree(recent.getOrDefault(c.getId(), List.of())))).toList();
             result.set("categories", page(list, offset, limit));
         }
         if (section == null || section.equals("funds")) {
@@ -294,6 +297,23 @@ class EntryDraftRows {
             result.set("cards", page(list, offset, limit));
         }
         return result;
+    }
+
+    /** Что человек записывал в категории. Название стоит в одной категории своего направления — где оно записано последним. */
+    // ponytail: читает все разные названия человека; станет долго — row_number() по категории в запросе.
+    static Map<UUID, List<String>> recentNames(List<NameInCategory> rows) {
+        var seen = new HashSet<String>();
+        var recent = new HashMap<UUID, List<String>>();
+        for (var row : rows) {
+            String name = row.getName().strip(), key = normalize(name);
+            if (key.isBlank()) continue;
+            var names = recent.computeIfAbsent(row.getCategoryId(), id -> new ArrayList<>());
+            if (seen.add(row.getType() + key) && names.size() < 15) {
+                // По знакам, а не по char: половинка смайлика — битый JSON для клиента.
+                names.add(name.substring(0, name.offsetByCodePoints(0, Math.min(name.codePointCount(0, name.length()), 60))));
+            }
+        }
+        return recent;
     }
 
     ObjectNode page(List<? extends ObjectNode> items, int offset, int limit) {

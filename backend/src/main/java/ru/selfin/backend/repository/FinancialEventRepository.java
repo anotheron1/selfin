@@ -6,6 +6,7 @@ import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import ru.selfin.backend.model.FinancialEvent;
+import ru.selfin.backend.model.enums.CategoryType;
 import ru.selfin.backend.model.enums.EventStatus;
 import ru.selfin.backend.model.enums.EventType;
 import ru.selfin.backend.model.enums.Priority;
@@ -39,6 +40,24 @@ public interface FinancialEventRepository extends JpaRepository<FinancialEvent, 
     /** Все живые строки человека с категорией одним запросом — для поиска по журналу (срез 3, п. 9). */
     @Query("SELECT e FROM FinancialEvent e JOIN FETCH e.category WHERE e.deleted = false")
     List<FinancialEvent> findAllLiveWithCategory();
+
+    /** Название записи или плана и категория, в которой оно лежит. */
+    interface NameInCategory {
+        UUID getCategoryId();
+        CategoryType getType();
+        String getName();
+    }
+
+    /** Названия в живых категориях (решение 97): сначала из записей, свежие первыми, потом — которые есть только в планах.
+     *  У записи без своего названия — а «Оплачено» шлёт именно такую — название её плана, как в журнале. */
+    @Query("SELECT c.id AS categoryId, c.type AS type, COALESCE(NULLIF(TRIM(e.description), ''), p.description) AS name " +
+           "FROM FinancialEvent e JOIN e.category c LEFT JOIN FinancialEvent p ON p.id = e.parentEventId " +
+           "WHERE e.deleted = false AND c.deleted = false AND c.systemKind IS NULL " +
+           "AND COALESCE(NULLIF(TRIM(e.description), ''), p.description) IS NOT NULL " +
+           "GROUP BY c.id, c.type, name " +
+           "ORDER BY MAX(CASE WHEN e.eventKind = ru.selfin.backend.model.EventKind.FACT THEN e.createdAt END) DESC NULLS LAST, " +
+           "MAX(e.createdAt) DESC")
+    List<NameInCategory> findNamesInCategories();
 
     boolean existsByCategoryIdAndDeletedFalse(UUID categoryId);
 

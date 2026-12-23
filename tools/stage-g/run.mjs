@@ -430,8 +430,7 @@ function independentRows(before, after) {
 async function scenario(number, foreign, surface, set) {
   const item = set && sets[set][number - 1];
   const state = await seed(item ? item.like ?? 1 : number, 'stage-g-' + randomUUID());
-  if (item?.past) {
-    const {category, ...past} = item.past(state);
+  for (const {category, ...past} of [item?.past?.(state) ?? []].flat()) {
     await api(state.bearer, 'POST', '/events/facts', {...past, factAmount: past.amount, type: 'EXPENSE', date: state.today,
       categoryId: state.categories[category]});
   }
