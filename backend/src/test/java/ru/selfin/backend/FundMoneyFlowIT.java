@@ -469,7 +469,7 @@ class FundMoneyFlowIT {
     @Test
     @DisplayName("Р10-А, ревью Codex на #139: удалённая «Цели» — «потрачено» возвращает её, а не падает на уникальности имени")
     void delete_spent_revivesDeletedGoalsCategory() throws Exception {
-        // Имя категории уникально во всей таблице, вместе с удалёнными; удаляет категории сам человек.
+        // Категория вида у владельца одна, считая удалённую (uq_categories_owner_system_kind); удаляет категории сам человек.
         jdbc.update("DELETE FROM categories WHERE name = 'Цели' OR system_kind = 'GOAL_SPENDING'");
         String deletedId = jdbc.queryForObject("""
                 INSERT INTO categories (id, name, type, is_deleted, is_system, primary_income, forecast_enabled, system_kind)
@@ -486,7 +486,7 @@ class FundMoneyFlowIT {
                 SELECT id::text AS id, type, is_deleted, is_system, primary_income, forecast_enabled
                 FROM categories WHERE name = 'Цели'
                 """);
-        assertThat(goals.get("id")).as("та же строка: вторую с этим именем не завести").isEqualTo(deletedId);
+        assertThat(goals.get("id")).as("та же строка: вторую этого вида не завести").isEqualTo(deletedId);
         assertThat(goals.get("is_deleted")).isEqualTo(false);
         assertThat(goals.get("is_system")).isEqualTo(true);
         assertThat(goals.get("type")).isEqualTo("EXPENSE");
@@ -512,7 +512,7 @@ class FundMoneyFlowIT {
                 SELECT id::text AS id, type, is_deleted, is_system, primary_income, forecast_enabled
                 FROM categories WHERE name = 'Переводы в копилки'
                 """);
-        assertThat(category.get("id")).as("та же строка: вторую с этим именем не завести").isEqualTo(deletedId);
+        assertThat(category.get("id")).as("та же строка: вторую этого вида не завести").isEqualTo(deletedId);
         assertThat(category.get("is_deleted")).isEqualTo(false);
         assertThat(category.get("is_system")).as("«Настройки» больше не дадут её удалить").isEqualTo(true);
         assertThat(category.get("type")).isEqualTo("EXPENSE");
@@ -544,6 +544,33 @@ class FundMoneyFlowIT {
                 String.class, fundId)).isEqualTo(deletedId);
         assertThat(jdbc.queryForObject(
                 "SELECT is_deleted FROM categories WHERE id = ?::uuid", Boolean.class, deletedId)).isFalse();
+    }
+
+    @Test
+    @DisplayName("ANO-268: имя удалённой системной «Накопление» и запасное взяли свои — перевод возвращает системную следующей по счёту, своя не тронута")
+    void transfer_ownCategoriesTookSystemNames_revivesSystemUnderNextName() throws Exception {
+        String systemId = deletedCategory("Накопление", "FUND_TRANSFER");
+        try {
+            String ownId = ownCategory("Накопление");
+            ownCategory("Переводы в копилки");
+            anchorDefaultAccount("500000");
+            String fundId = createFund("Отпуск");
+
+            transfer(fundId, new BigDecimal("20000"), null).andExpect(status().isOk());
+
+            String state = "SELECT name, is_deleted, is_system FROM categories WHERE id = ?::uuid";
+            assertThat(jdbc.queryForMap(state, systemId)).as("две живые с одним именем база не пустит — перевод отвечал бы 409")
+                    .containsEntry("name", "Накопление 2").containsEntry("is_deleted", false).containsEntry("is_system", true);
+            assertThat(jdbc.queryForMap(state, ownId))
+                    .containsEntry("name", "Накопление").containsEntry("is_deleted", false).containsEntry("is_system", false);
+            assertThat(jdbc.queryForObject(
+                    "SELECT category_id::text FROM financial_events WHERE target_fund_id = ?::uuid",
+                    String.class, fundId)).isEqualTo(systemId);
+        } finally {
+            // resetMoneyState категорий не чистит: свои достались бы соседним тестам.
+            resetMoneyState();
+            jdbc.update("DELETE FROM categories WHERE name IN ('Накопление', 'Переводы в копилки') OR system_kind = 'FUND_TRANSFER'");
+        }
     }
 
     @Test
@@ -783,7 +810,7 @@ class FundMoneyFlowIT {
 
     /**
      * Удалённая категория — как после «Настроек», с признаками, которых у системной быть не должно.
-     * Имя уникально во всей таблице, вместе с удалёнными, поэтому прежняя строка с ним убирается.
+     * Категория вида у владельца одна, считая удалённую (uq_categories_owner_system_kind), поэтому прежняя убирается.
      */
     private String deletedCategory(String name, String kind) {
         jdbc.update("DELETE FROM categories WHERE name = ? OR system_kind = ?", name, kind);
@@ -791,6 +818,14 @@ class FundMoneyFlowIT {
                 INSERT INTO categories (id, name, type, is_deleted, is_system, primary_income, forecast_enabled, system_kind)
                 VALUES (gen_random_uuid(), ?, 'INCOME', TRUE, FALSE, TRUE, TRUE, ?) RETURNING id::text
                 """, String.class, name, kind);
+    }
+
+    /** Своя категория — через API, как из «Настроек». */
+    private String ownCategory(String name) throws Exception {
+        return objectMapper.readTree(mockMvc.perform(post("/api/v1/categories")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\": \"" + name + "\", \"type\": \"EXPENSE\"}"))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString()).get("id").asText();
     }
 
     private boolean isDeleted(String fundId) {

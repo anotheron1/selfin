@@ -242,6 +242,10 @@ describe('editChips', () => {
         expect(editChips(chips(), e, 'EXPENSE', true).rest).toContainEqual({ id: 'old', name: 'Старое (в архиве)', transfer: false });
         expect(editChips(chips(), e, 'EXPENSE', false).rest).not.toContainEqual(expect.objectContaining({ id: 'old' }));
     });
+    it('имя уже с пометкой — бэк поставил, когда его взяла живая (ANO-268): второй не дописываем', () => {
+        const e = fact({ categoryId: 'old', categoryName: 'Кафе (в архиве)' });
+        expect(editChips(chips(), e, 'EXPENSE', true).rest).toContainEqual({ id: 'old', name: 'Кафе (в архиве)', transfer: false });
+    });
     it('сменил тип плана — архивная категория прежнего типа не предлагается', () => {
         expect(editChips(chips(), ev({ categoryId: 'old' }), 'INCOME', true).rest).not.toContainEqual(expect.objectContaining({ id: 'old' }));
     });

@@ -97,11 +97,11 @@ export function CategoryRow({ c, readiness, onCycle, onForecast, onEdit, onRemov
 }
 
 /**
- * Отказ сохранения словами. 409 — имя держит категория, в том числе удалённая (ограничение базы): повтор не поможет,
- * поэтому без «попробуйте ещё раз».
+ * Отказ сохранения словами. 409 — имя держит живая категория, расходов или доходов: повтор не поможет, поэтому без
+ * «попробуйте ещё раз». Удалённая имя уступает (ANO-268).
  */
 export const saveFailure = (err: unknown): string =>
-    err instanceof ApiError && err.status === 409 ? 'Такое имя у категории уже было — выбери другое' : WRITE_FAILED;
+    err instanceof ApiError && err.status === 409 ? 'Категория с таким именем уже есть — выбери другое' : WRITE_FAILED;
 
 /** Новая категория и правка — одна форма листом: имя, расход или доход, прогноз или «основной доход». */
 export function CategorySheet({ start, onClose, onSaved }: { start: Draft; onClose: () => void; onSaved: (created: boolean) => void }) {
