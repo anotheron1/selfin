@@ -1,0 +1,16 @@
+# Правила — встроенные в gitleaks. Спека: docs/superpowers/specs/2026-12-22-s11-secrets-and-stand-design.md
+title = "Selfin"
+
+[extend]
+useDefault = true
+
+# Встроенное правило знает только прежние ключи age. С age 1.4 (декабрь 2026) age-keygen по умолчанию выдаёт такие.
+[[rules]]
+id = "age-secret-key-pq"
+description = "Закрытый ключ age, постквантовый"
+regex = '''AGE-SECRET-KEY-PQ-1[QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L]{58}'''
+keywords = ["age-secret-key-pq-1"]
+
+[[allowlists]]
+description = "Адрес базы внутри compose: jdbc:postgresql://keycloak-db:… — «keycloak» читается как «key»"
+regexes = ['''^5432/keycloak$''']

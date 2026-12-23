@@ -164,7 +164,7 @@ class CreditPaymentsIT {
 
         assertThat(livePayments(c.getId())).hasSize(12);
         assertThat(categoryRepository.findById(deletedId).orElseThrow().isDeleted())
-                .as("та же строка: вторую с этим именем не завести").isFalse();
+                .as("та же строка: вторую этого вида не завести").isFalse();
     }
 
     @Test

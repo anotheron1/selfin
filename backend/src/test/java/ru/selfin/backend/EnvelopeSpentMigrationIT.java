@@ -146,7 +146,7 @@ class EnvelopeSpentMigrationIT {
         Map<String, Object> row = jdbc.queryForMap("""
                 SELECT is_deleted, is_system, type, primary_income, forecast_enabled FROM categories WHERE id = ?::uuid
                 """, goals);
-        assertThat(row.get("is_deleted")).as("имя уникально и среди удалённых — вторую «Цели» не завести").isEqualTo(false);
+        assertThat(row.get("is_deleted")).as("имя было уникально и среди удалённых — второй «Цели» было не завести").isEqualTo(false);
         assertThat(row.get("is_system")).isEqualTo(true);
         assertThat(row.get("type")).isEqualTo("EXPENSE");
         assertThat(row.get("primary_income")).isEqualTo(false);

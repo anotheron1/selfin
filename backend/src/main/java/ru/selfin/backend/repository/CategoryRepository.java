@@ -17,9 +17,10 @@ public interface CategoryRepository extends JpaRepository<Category, UUID> {
 
     List<Category> findAllByDeletedFalseAndType(CategoryType type);
 
-    /** Категория по имени, удалённая тоже: имя уникально у владельца (uq_categories_owner_name). */
-    Optional<Category> findByName(String name);
+    /** Удалённые с этим именем: живая его берёт — они уступают ({@code CategoryService.archiveNamesake}). */
+    List<Category> findAllByNameAndDeletedTrue(String name);
 
+    /** Занято ли имя — живой или удалённой. */
     boolean existsByName(String name);
 
     /** Системная категория этого вида, удалённая тоже: у владельца она одна (uq_categories_owner_system_kind, V37). */

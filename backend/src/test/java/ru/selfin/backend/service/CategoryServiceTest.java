@@ -21,6 +21,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -272,6 +273,76 @@ class CategoryServiceTest {
         verify(categoryRepository).save(saved.capture());
         assertThat(saved.getValue().isSystem()).isFalse();
         assertThat(saved.getValue().getSystemKind()).isNull();
+    }
+
+    // ---------- ANO-268: живая берёт имя — удалённая его уступает ----------
+
+    @Test
+    @DisplayName("Новая берёт имя удалённой — та становится «Кафе (в архиве)», занято и это — «Кафе 2 (в архиве)» и дальше по счёту")
+    void create_takesNameOfDeleted() {
+        List<Category> old = List.of(cat("Кафе", CategoryType.EXPENSE, Priority.MEDIUM),
+                cat("Кафе", CategoryType.EXPENSE, Priority.MEDIUM), cat("Кафе", CategoryType.EXPENSE, Priority.MEDIUM));
+        List<String> taken = new ArrayList<>();
+        when(categoryRepository.findAllByNameAndDeletedTrue("Кафе"))
+                .thenReturn(List.of(old.get(0)), List.of(old.get(1)), List.of(old.get(2)));
+        when(categoryRepository.existsByName(any())).thenAnswer(i -> taken.contains(i.<String>getArgument(0)));
+        when(categoryRepository.save(any())).thenAnswer(i -> i.getArgument(0));
+
+        for (Category deleted : old) {
+            assertThat(categoryService.create(new CategoryCreateDto("Кафе", CategoryType.EXPENSE, Priority.MEDIUM, null)).name())
+                    .isEqualTo("Кафе");
+            taken.add(deleted.getName());
+        }
+
+        assertThat(old).extracting(Category::getName)
+                .containsExactly("Кафе (в архиве)", "Кафе 2 (в архиве)", "Кафе 3 (в архиве)");
+    }
+
+    @Test
+    @DisplayName("Переименование в имя удалённой — так же: живая получает имя, удалённая — пометку")
+    void update_takesNameOfDeleted() {
+        Category mine = cat("Еда вне дома", CategoryType.EXPENSE, Priority.MEDIUM);
+        Category deleted = cat("Кафе", CategoryType.EXPENSE, Priority.MEDIUM);
+        when(categoryRepository.findById(mine.getId())).thenReturn(Optional.of(mine));
+        when(categoryRepository.findAllByNameAndDeletedTrue("Кафе")).thenReturn(List.of(deleted));
+        when(categoryRepository.save(mine)).thenReturn(mine);
+
+        categoryService.update(mine.getId(), new CategoryCreateDto("Кафе", CategoryType.EXPENSE, Priority.MEDIUM, null));
+
+        assertThat(mine.getName()).isEqualTo("Кафе");
+        assertThat(deleted.getName()).isEqualTo("Кафе (в архиве)");
+    }
+
+    @Test
+    @DisplayName("Имя удалённой системной взяла своя — оживает без пометки: «Цели», занято — «Цели 2»; под своим именем его сохраняет")
+    void systemCategory_archivedName_isNotKept() {
+        // Третья — под своим именем: его держит её же строка, и проверка «занято ли» дала бы «Цели 2».
+        when(categoryRepository.existsByName("Цели")).thenReturn(false, true);
+        when(categoryRepository.save(any())).thenAnswer(i -> i.getArgument(0));
+
+        assertThat(revivedGoals("Цели (в архиве)").getName()).isEqualTo("Цели");
+        assertThat(revivedGoals("Цели (в архиве)").getName()).isEqualTo("Цели 2");
+        assertThat(revivedGoals("Цели").getName()).isEqualTo("Цели");
+    }
+
+    @Test
+    @DisplayName("Занято и запасное имя системной — следующее по счёту: занятое база не пустит, и действие отвечало бы 409 каждый раз")
+    void systemCategory_spareNameTaken_takesNextNumber() {
+        List<String> taken = List.of("Кредит", "Кредит 2", "Накопление", "Переводы в копилки");
+        when(categoryRepository.findBySystemKind(any())).thenReturn(Optional.empty());
+        when(categoryRepository.existsByName(any())).thenAnswer(i -> taken.contains(i.<String>getArgument(0)));
+        when(categoryRepository.save(any())).thenAnswer(i -> i.getArgument(0));
+
+        assertThat(categoryService.systemCategory(SystemCategory.CREDIT).getName()).isEqualTo("Кредит 3");
+        assertThat(categoryService.systemCategory(SystemCategory.FUND_TRANSFER).getName()).isEqualTo("Накопление 2");
+    }
+
+    private Category revivedGoals(String name) {
+        Category goals = cat(name, CategoryType.EXPENSE, Priority.MEDIUM);
+        goals.setSystemKind(SystemCategory.GOAL_SPENDING);
+        goals.setDeleted(true);
+        when(categoryRepository.findBySystemKind(SystemCategory.GOAL_SPENDING)).thenReturn(Optional.of(goals));
+        return categoryService.systemCategory(SystemCategory.GOAL_SPENDING);
     }
 
     private static Category cat(String name, CategoryType type, Priority priority) {

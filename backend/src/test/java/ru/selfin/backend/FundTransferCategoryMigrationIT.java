@@ -53,7 +53,7 @@ class FundTransferCategoryMigrationIT {
         applyMigration();
 
         Map<String, Object> row = category(id);
-        assertThat(row.get("is_deleted")).as("имя уникально и среди удалённых — вторую не завести").isEqualTo(false);
+        assertThat(row.get("is_deleted")).as("имя было уникально и среди удалённых — вторую было не завести").isEqualTo(false);
         assertThat(row.get("is_system")).isEqualTo(true);
         assertThat(row.get("type")).isEqualTo("EXPENSE");
         assertThat(row.get("primary_income")).isEqualTo(false);
