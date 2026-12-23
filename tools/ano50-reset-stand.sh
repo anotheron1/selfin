@@ -7,8 +7,8 @@
 set -euo pipefail
 
 DUMP="${1:-}"
-# До DROP DATABASE: опечатка в пути оставила бы стенд с пустой базой.
-[ -z "$DUMP" ] || [ -r "$DUMP" ] || { echo "нет файла дампа: $DUMP — стенд не тронут" >&2; exit 1; }
+# До DROP DATABASE: опечатка в пути, пустой или обрезанный дамп оставили бы стенд без базы. Метку пишет pg_dump последней.
+[ $# -eq 0 ] || grep -qs '^-- PostgreSQL database dump complete' "$DUMP" || { echo "нет целого дампа: $DUMP — стенд не тронут" >&2; exit 1; }
 COMPOSE="docker compose -f docker-compose.yml -f docker-compose.test.yml"
 export COMPOSE_PROJECT_NAME=selfin-test
 
