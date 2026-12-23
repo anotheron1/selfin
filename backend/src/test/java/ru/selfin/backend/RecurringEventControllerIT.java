@@ -589,15 +589,15 @@ class RecurringEventControllerIT {
     }
 
     // ─────────────────────────────────────────────────────────────────────────
-    // Task 4.5 — indefinite rule lazy-extends through getPlanner
+    // Task 4.5 — indefinite rule lazy-extends through GET /pocket
     // ─────────────────────────────────────────────────────────────────────────
 
     @Test
-    void indefiniteRule_lazyExtend_through_planner() throws Exception {
+    void indefiniteRule_lazyExtend_through_pocket() throws Exception {
         // Per spec: createFromDto generates up to now+36mo horizon.
-        // extendIndefiniteRules is called by FundPlannerService.getPlanner().
+        // extendIndefiniteRules is called by PocketInputAssembler.build().
         //
-        // Simulating gap in coverage by soft-deleting the tail; planner must lazily
+        // Simulating gap in coverage by soft-deleting the tail; the pocket must lazily
         // regenerate them via extendIndefiniteRules.
         //
         // The partial unique index uq_events_rule_date_active only covers active rows
@@ -666,11 +666,11 @@ class RecurringEventControllerIT {
                 .as("After soft-deleting 3 tail events, active count should be ~33")
                 .isEqualTo(totalBeforeDeletion - 3);
 
-        // GET planner triggers extendIndefiniteRules — must regenerate the missing tail
-        mockMvc.perform(get("/api/v1/funds/planner"))
+        // GET pocket triggers extendIndefiniteRules — must regenerate the missing tail
+        mockMvc.perform(get("/api/v1/pocket"))
                 .andExpect(status().isOk());
 
-        // Count events after planner call
+        // Count events after pocket call
         long countAfter = eventRepository.findAll().stream()
                 .filter(e -> !e.isDeleted()
                         && e.getRecurringRule() != null
@@ -1076,7 +1076,7 @@ class RecurringEventControllerIT {
                 .andExpect(status().isOk());
         assertThat(eventsOfRule(ruleId, start, end)).hasSize(4);
 
-        // 4. Indefinite WEEKLY rule appears in /indefinite-plan-rules with dayOfWeek and lazy-extends via /funds/planner
+        // 4. Indefinite WEEKLY rule appears in /indefinite-plan-rules with dayOfWeek and lazy-extends via /pocket
         LocalDate indefStart = LocalDate.now().plusDays(1);
         int indefDow = indefStart.getDayOfWeek().getValue();
         String indefResp = mockMvc.perform(post("/api/v1/events")
@@ -1100,6 +1100,10 @@ class RecurringEventControllerIT {
         assertThat(weeklyRuleDto.frequency()).isEqualTo(RecurringFrequency.WEEKLY);
         assertThat(weeklyRuleDto.dayOfWeek()).isEqualTo(indefDow);
 
+        // Заведение ставит строки до «сегодня + 36 месяцев», кармашек — до конца 36-го месяца (PocketScope.maxEnd): первое
+        // чтение дописывает разницу, и только после него счёт строк ниже не зависит от дня прогона.
+        mockMvc.perform(get("/api/v1/pocket")).andExpect(status().isOk());
+
         // Soft-delete last 3 weekly occurrences and verify lazy-extend regenerates them
         List<ru.selfin.backend.model.FinancialEvent> indefEvents = eventRepository.findAll().stream()
                 .filter(e -> !e.isDeleted() && e.getRecurringRule() != null && e.getRecurringRule().getId().equals(indefRuleId))
@@ -1111,7 +1115,7 @@ class RecurringEventControllerIT {
             ev.setDeleted(true);
             eventRepository.save(ev);
         }
-        mockMvc.perform(get("/api/v1/funds/planner")).andExpect(status().isOk());
+        mockMvc.perform(get("/api/v1/pocket")).andExpect(status().isOk());
         long restoredCount = eventRepository.findAll().stream()
                 .filter(e -> !e.isDeleted() && e.getRecurringRule() != null && e.getRecurringRule().getId().equals(indefRuleId))
                 .count();
@@ -1538,7 +1542,7 @@ class RecurringEventControllerIT {
         LocalDate last2 = LocalDate.parse((String) rows2.getLast().get("date"));
         shift((String) rows2.getLast().get("id"), last2.minusDays(5), cat2);
 
-        mockMvc.perform(get("/api/v1/funds/planner")).andExpect(status().isOk());
+        mockMvc.perform(get("/api/v1/pocket")).andExpect(status().isOk());
 
         assertThat(datesOfRule(ruleId, start, to)).hasSize(rows.size() - 1).doesNotContain(last);
         assertThat(datesOfRule(rule2, start, to)).hasSize(rows2.size()).contains(last2.minusDays(5).toString())

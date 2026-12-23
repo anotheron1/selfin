@@ -34,7 +34,6 @@ import type {
     FactCreateDto,
     FinancialEvent,
     FinancialEventCreateDto,
-    FundPlannerData,
     FundMoney,
     FundsOverview,
     MultiMonthReport,
@@ -243,10 +242,6 @@ export const previewContributions = (q: { amount: number; targetDate: string; ac
 
 /** «Поставить взносы» у цели без них (срез 6, п. 2): по нынешнему остатку и сроку. Без срока — 400. */
 export const scheduleContributions = (id: string) => post<GoalContributions>(`/funds/${id}/contributions`, {});
-
-/** Загружает данные планировщика копилок: доходы и расходы по месяцам. */
-export const fetchPlannerData = (): Promise<FundPlannerData> =>
-    get('/funds/planner');
 
 /**
  * Удаляет целевой фонд (soft delete). Если в копилке лежат деньги, сервер ждёт ответа, что с ними

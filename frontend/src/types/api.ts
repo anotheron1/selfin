@@ -544,21 +544,6 @@ export interface AccountUpdateDto {
     sortOrder?: number | null;
 }
 
-// --- Fund Planner ---
-
-export interface FundPlannerMonth {
-    yearMonth: string;
-    plannedIncome: number;
-    mandatoryExpenses: number;
-    allPlannedExpenses: number;
-    factExpenses: number | null;
-    factIncome: number | null;
-}
-
-export interface FundPlannerData {
-    months: FundPlannerMonth[];
-}
-
 // --- Capital ---
 
 export type CapitalItemKind = 'ASSET' | 'LIABILITY';

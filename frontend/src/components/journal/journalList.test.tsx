@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { FinancialEvent } from '../../types/api';
 import { journalView } from '../../lib/journalSections';
-import JournalList from './JournalList';
+import JournalList, { iconOf } from './JournalList';
 import type { JournalOpen } from '../../lib/screenSync';
 
 const ev = (over: Partial<FinancialEvent>): FinancialEvent => ({
@@ -75,6 +75,13 @@ describe('журнал по дням', () => {
         const html = render(AHEAD);
         expect(html).not.toMatch(/border-left|borderLeft|border-l-/);
         expect(html).toContain('Вид: бронь. Нажми — сменить');
+    });
+
+    it('имя удалённой взяла живая (ANO-268) — у прежних записей значок тот же', () => {
+        const icon = (categoryName: string) => iconOf(ev({ categoryName }));
+        expect(icon('Кафе и доставка')).not.toBe(icon('Своя'));
+        expect(icon('Кафе и доставка (в архиве)')).toBe(icon('Кафе и доставка'));
+        expect(icon('Кафе и доставка 2 (в архиве)')).toBe(icon('Кафе и доставка'));
     });
 });
 

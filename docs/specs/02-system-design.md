@@ -109,7 +109,7 @@ flowchart LR
 
 У Hibernate свой фильтр ([`OwnerTenantConfig.java`](../../backend/src/main/java/ru/selfin/backend/config/OwnerTenantConfig.java)). У сущностей есть поле `@TenantId`: ко всем их запросам, загрузке по id и ленивым связям Hibernate дописывает `user_id = владелец`, а при вставке ставит владельца сам. Без владельца арендатор — «никто», нулевой UUID: ни одной строки, а запись упрётся во внешний ключ на `users`.
 
-Уникальности тоже действуют в пределах владельца ([`V31__owner_in_data.sql`](../../backend/src/main/resources/db/migration/V31__owner_in_data.sql)): имя категории, ключ настройки, ключ идемпотентности. Глобальная уникальность связывала бы людей: вставка с чужим ключом падала бы и выдавала, что такой ключ у кого-то уже есть.
+Уникальности тоже действуют в пределах владельца ([`V31__owner_in_data.sql`](../../backend/src/main/resources/db/migration/V31__owner_in_data.sql)): имя живой категории ([`V48__data_tails.sql`](../../backend/src/main/resources/db/migration/V48__data_tails.sql)), ключ настройки, ключ идемпотентности. Глобальная уникальность связывала бы людей: вставка с чужим ключом падала бы и выдавала, что такой ключ у кого-то уже есть.
 
 ### 3.4. Как проверяется
 
@@ -122,7 +122,7 @@ flowchart LR
 * Удаление мягкое: столбец `is_deleted`, в сущностях — поле `deleted` (например, [`FinancialEvent.java`](../../backend/src/main/java/ru/selfin/backend/model/FinancialEvent.java)).
 * «Сегодня» бэк берёт из бина `Clock` ([`AppConfig.java`](../../backend/src/main/java/ru/selfin/backend/config/AppConfig.java)); в сервисах и контроллерах это держит правило ArchUnit ([`ArchitectureRulesTest.java`](../../backend/src/test/java/ru/selfin/backend/architecture/ArchitectureRulesTest.java)). Зона контейнера бэка — `Europe/Moscow` ([`deploy/docker-compose.yml`](../../deploy/docker-compose.yml)).
 * Журнал удалений людей — таблица `ops.deletions` в отдельной схеме ([`V35__deletion_journal.sql`](../../backend/src/main/resources/db/migration/V35__deletion_journal.sql)). Права `selfin_app` есть только на схему `public`, поэтому приложению журнал недоступен. Зачем он — раздел 7.
-* Таблица `budget_snapshots` осталась без кода. «Снимки бюджета» убраны 29.09.2026 (ANO-121, [`2026-09-29-budget-snapshots-removed-design.md`](../superpowers/specs/2026-09-29-budget-snapshots-removed-design.md)), а таблицу и её строки владелец решил оставить. Владельца строк у неё нет ([`V31`](../../backend/src/main/resources/db/migration/V31__owner_in_data.sql)), у `selfin_app` к ней нет доступа ([`V32`](../../backend/src/main/resources/db/migration/V32__row_level_security.sql)).
+* Таблица `budget_snapshots` — без кода с 29.09.2026, когда убраны «Снимки бюджета» (ANO-121, [`2026-09-29-budget-snapshots-removed-design.md`](../superpowers/specs/2026-09-29-budget-snapshots-removed-design.md)): пустую убирает [`V48`](../../backend/src/main/resources/db/migration/V48__data_tails.sql), а где снимки есть, она остаётся с ними — без владельца строк и без доступа у `selfin_app`.
 
 ## 5. Остатки, прогноз и «Свободно»
 
@@ -229,7 +229,7 @@ flowchart LR
 
 Те же, что в README:
 
-* Продление повторяющихся платежей выполняется при чтении прогноза ([`PocketInputAssembler.java`](../../backend/src/main/java/ru/selfin/backend/service/PocketInputAssembler.java), шаг 0; [`EntryDraftPocket.java`](../../backend/src/main/java/ru/selfin/backend/service/EntryDraftPocket.java); [`FundPlannerService.java`](../../backend/src/main/java/ru/selfin/backend/service/FundPlannerService.java)). При росте нагрузки его стоит вынести в фоновую задачу.
+* Продление повторяющихся платежей выполняется при чтении прогноза ([`PocketInputAssembler.java`](../../backend/src/main/java/ru/selfin/backend/service/PocketInputAssembler.java), шаг 0; [`EntryDraftPocket.java`](../../backend/src/main/java/ru/selfin/backend/service/EntryDraftPocket.java)). При росте нагрузки его стоит вынести в фоновую задачу.
 * Измеренных SLO, RPO и RTO нет. Один хост на Docker Compose ([`deploy/docker-compose.yml`](../../deploy/docker-compose.yml)).
 
 ## 10. Где подробнее

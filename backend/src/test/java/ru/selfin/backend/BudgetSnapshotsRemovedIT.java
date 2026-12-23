@@ -20,7 +20,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  *
  * <p>Снимок писался, но не читался: ручка отдавала только даты, сравнения «план изначальный
  * vs факт», которое обещала подпись в «Настройках», не было ни на одном экране. Функция ушла
- * вместе с блоком; накопленные снимки остаются в {@code budget_snapshots} — миграции нет.
+ * вместе с блоком; накопленные снимки остаются в {@code budget_snapshots}, пустую таблицу убирает {@code V48}.
  *
  * <p>Спека: {@code docs/superpowers/specs/2026-09-29-budget-snapshots-removed-design.md}.
  */

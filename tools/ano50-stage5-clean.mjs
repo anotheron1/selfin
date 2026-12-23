@@ -58,7 +58,6 @@ const SCREENS = [
   ['журнал', `/events?startDate=${today}&endDate=${shift(60)}`],
   ['якоря', '/balance-checkpoints'],
   ['копилки', '/funds'],
-  ['копилки-планировщик', '/funds/planner'],
   ['капитал-итого', '/capital/summary'],
   ['капитал-строки', '/capital/items'],
   ['капитал-траектория', '/capital/trajectory'],

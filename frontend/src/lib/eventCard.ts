@@ -124,6 +124,9 @@ export function seriesOf(e: FinancialEvent): { title: string; since: string; unt
 export const categoryLocked = (e: FinancialEvent): boolean =>
     e.type === 'FUND_TRANSFER' || (e.parentEventId != null && e.parentPlanPriority !== 'MEDIUM');
 
+/** Пометка удалённой категории; её же бэк дописывает к имени, когда его взяла живая (CategoryService.ARCHIVED). */
+const ARCHIVED = ' (в архиве)';
+
 /**
  * Чипы категорий у правки (п. 16): перевод остаётся переводом, расход и доход переводом не становятся; категория
  * строки в архиве — в списке с пометкой, как раньше в листе правки (categoryChoices); у запертой — только она.
@@ -135,7 +138,8 @@ export function editChips(chips: { top: CategoryChip[]; rest: CategoryChip[] }, 
     const rest = chips.rest.filter(keep);
     const sameType = (e.type === 'INCOME') === (type === 'INCOME');
     if (loaded && sameType && !top.concat(rest).some(c => c.id === e.categoryId)) {
-        rest.push({ id: e.categoryId, name: `${e.categoryName} (в архиве)`, transfer: e.type === 'FUND_TRANSFER' });
+        const name = e.categoryName.endsWith(ARCHIVED) ? e.categoryName : e.categoryName + ARCHIVED;
+        rest.push({ id: e.categoryId, name, transfer: e.type === 'FUND_TRANSFER' });
     }
     if (!categoryLocked(e)) return { top, rest };
     return { top: top.concat(rest).filter(c => c.id === e.categoryId), rest: [] };

@@ -255,7 +255,6 @@ ENDPOINTS=(
   "/analytics/multi-month?startDate=${FROM}&endDate=${TO}"
   "/events?startDate=2000-01-01&endDate=2100-12-31"
   /funds
-  /funds/planner
   /accounts
   /categories
   /balance-checkpoints

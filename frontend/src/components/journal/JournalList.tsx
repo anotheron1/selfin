@@ -19,7 +19,10 @@ import { signedFact } from '../../lib/factSign';
  * (journalView); здесь только вид. Состояние, чтения и записи — у страницы (pages/Budget.tsx).
  */
 
-/** Значок категории в кружке вида — по имени стартовой категории (Registration), иначе общий. */
+/**
+ * Значок категории в кружке вида — по имени стартовой категории (Registration), иначе общий. Удалённая, чьё имя взяла
+ * живая, — «Кафе и доставка 2 (в архиве)» (ANO-268): значок у её записей прежний.
+ */
 const ICONS: Record<string, LucideIcon> = {
     'Жильё и быт': House, 'Связь и подписки': Wifi, 'Образование': GraduationCap, 'Обязательные платежи': Landmark,
     'Транспорт': Car, 'Продукты': ShoppingCart, 'Кафе и доставка': Coffee, 'Здоровье': HeartPulse,
@@ -28,7 +31,8 @@ const ICONS: Record<string, LucideIcon> = {
 };
 
 export const iconOf = (e: FinancialEvent): LucideIcon =>
-    e.type === 'FUND_TRANSFER' ? Target : ICONS[e.categoryName] ?? (e.type === 'INCOME' ? ArrowDownToLine : Receipt);
+    e.type === 'FUND_TRANSFER' ? Target
+        : ICONS[e.categoryName.replace(/( \d+)? \(в архиве\)$/, '')] ?? (e.type === 'INCOME' ? ArrowDownToLine : Receipt);
 
 const MONTHS_GEN = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
 
