@@ -7,7 +7,7 @@
 <meta name="description" content="Один месяц от зарплаты до зарплаты: сколько можно потратить и хватит ли до следующего дохода. Считать не придётся.">
 <meta name="color-scheme" content="light dark">
 <!--
-  Вариант В: история одного месяца. Цвета, скругления и формы гор — из frontend/src/ds/tokens.css и frontend/src/lib/landscape.ts.
+  История одного месяца — решение 98, спека 2026-12-22-s11-landing-design.md. Цвета, скругления и формы гор — из frontend/src/ds/tokens.css и frontend/src/lib/landscape.ts.
   Числа придуманы и сходятся: 80 000 − (8 000 + 30 000 + 16 000 + 6 000 + 12 000) = 8 000.
   Владельцу: адрес входа — в двух ссылках class="btn" (href="#"); /privacy — политика из приложения.
 -->
@@ -96,7 +96,7 @@ main { position: relative; margin-top: -28px; border-radius: 28px 28px 0 0; back
 
 /* День: строка с датой и деньгами держится сверху, пока идёт его рассказ */
 .day { padding-bottom: 72px; }
-.bar { position: sticky; top: 0; z-index: 2; background: var(--sf-page); padding-top: 14px; }
+.bar { position: sticky; top: 0; z-index: 2; background: var(--sf-page); padding-block: 14px 10px; }
 .bar .wrap { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; }
 h2 { font-size: 30px; line-height: 1.1; font-weight: 300; letter-spacing: -.03em; }
 .bar h2 { white-space: nowrap; }
@@ -106,7 +106,7 @@ h2 { font-size: 30px; line-height: 1.1; font-weight: 300; letter-spacing: -.03em
   background: linear-gradient(var(--sf-accent) 0 0) 0 0 / calc(var(--d) / 31 * 100%) 100% no-repeat, var(--sf-bar-go);
   -webkit-mask: repeating-linear-gradient(90deg, #000 0 calc(100% / 31 - 3px), transparent 0 calc(100% / 31));
   mask: repeating-linear-gradient(90deg, #000 0 calc(100% / 31 - 3px), transparent 0 calc(100% / 31)); }
-.story { padding-top: 32px; }
+.story { padding-top: 22px; }
 .say { font-size: clamp(25px, 3vw, 38px); line-height: 1.2; font-weight: 400; letter-spacing: -.025em; max-width: 20em; text-wrap: balance; }
 .text { max-width: 35em; }
 .say + .text, .say + .turn { margin-top: 20px; }
@@ -156,6 +156,7 @@ h2 { font-size: 30px; line-height: 1.1; font-weight: 300; letter-spacing: -.03em
 .switch input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
 .switch > span { display: inline-flex; align-items: center; height: 44px; padding-inline: 18px; border-radius: 999px; background: var(--sf-accent); color: var(--sf-on-accent); font-weight: 600; }
 .switch input:focus-visible + span { border-radius: 999px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .switch:hover > span { background: var(--sf-accent-hover); }
 figcaption { margin-top: 14px; padding-inline: 14px; font-size: 14px; line-height: 1.4; color: var(--sf-muted); text-align: center; }
 
@@ -205,7 +206,7 @@ footer a:focus-visible { outline-color: var(--sf-land-label); }
   .bar h2 { font-size: 40px; }
   .now-money { flex-direction: row; gap: 28px; font-size: 17px; padding-bottom: 5px; }
   .strip { height: 8px; margin-top: 14px; }
-  .story { padding-top: 48px; }
+  .story { padding-top: 38px; }
   .whole { height: 72px; margin-top: 36px; padding-inline: 24px; font-size: 20px; }
   .turn, .say + .turn { grid-template-columns: 1fr 1fr; gap: 48px; margin-top: 36px; }
   .split { display: flex; gap: 0; margin-top: 40px; }
@@ -239,10 +240,10 @@ footer a:focus-visible { outline-color: var(--sf-land-label); }
   <div class="wrap">
     <span class="mark"><i aria-hidden="true">S</i>Selfin</span>
     <h1><span>Сколько я могу потратить</span> <span>и дотяну ли до следующего дохода?</span></h1>
-    <p class="lead">Тебе не придётся считать. Selfin помнит всё, что уйдёт до зарплаты, и показывает одно число — сколько можно тратить.</p>
+    <p class="lead">Тебе не придётся считать. Впиши, что уйдёт до зарплаты, — Selfin запомнит и покажет одно число: сколько можно тратить.</p>
     <p class="act"><a class="btn" href="#">Войти через Telegram</a><a href="#month">Посмотреть месяц на примере</a></p>
   </div>
-  <div class="land narrow"><div class="view"><svg viewBox="0 0 390 270" aria-hidden="true"><g><circle cx="300" cy="60" r="132" fill="url(#glow)"/><circle cx="300" cy="60" r="22" fill="var(--sf-sun-disc)"/></g><use href="#art-n" width="390" height="270"/><path d="M0,270 L0,114.9 L20,114.9 C24,120.9 28.1,132.6 32.1,132.9 C36.1,133.2 40.1,133.3 44.1,133.4 C48.1,133.6 52.2,133.7 56.2,133.8 C60.2,134 64.3,134 68.3,134.3 C72.3,134.6 76.3,178.3 80.3,178.6 C84.3,178.9 88.4,178.8 92.4,179.1 C96.4,179.4 100.5,185.1 104.5,185.4 C108.5,185.7 112.6,185.6 116.6,185.8 C120.6,185.9 124.6,186.2 128.6,186.3 C132.6,186.5 136.7,186.5 140.7,186.7 C144.7,186.9 148.8,187 152.8,187.2 C156.8,187.3 160.8,187.5 164.8,187.6 C168.8,187.8 172.9,187.8 176.9,188.1 C180.9,188.4 185,190.8 189,194 C193,197.2 197,207.1 201,207.1 C205,207.1 209.1,207.1 213.1,207.1 C217.1,207.1 221.2,207.1 225.2,207.1 C229.2,207.1 233.2,207.1 237.2,207.1 C241.2,207.1 245.3,207.1 249.3,207.1 C253.3,207.1 257.4,207.1 261.4,207.1 C265.4,207.1 269.4,213 273.4,213 C277.4,213 281.5,213 285.5,213 C289.5,213 293.6,230.5 297.6,230.5 C301.6,230.5 305.7,230.5 309.7,230.5 C313.7,230.5 317.7,230.5 321.7,230.5 C325.7,230.5 329.8,230.5 333.8,230.5 C337.8,230.5 341.9,230.5 345.9,230.5 C349.9,230.5 353.9,230.5 357.9,230.5 C361.9,230.5 366,230.5 370,230.5 C376.7,230.5 383.3,152.5 390,113.5 L390,270 Z" fill="var(--sf-slope)"/><circle cx="20" cy="97.9" r="7" fill="var(--sf-orb)"/><path d="M80.3,134.3 V104.3" stroke="var(--sf-ink)" stroke-width="1.3"/><path d="M80.3,104.3 l13,4.5 l-13,4.5 Z" fill="var(--sf-accent)"/><path d="M201,194 V164" stroke="var(--sf-ink)" stroke-width="1.3"/><path d="M201,164 l13,4.5 l-13,4.5 Z" fill="var(--sf-accent)"/><path d="M297.6,213 V183" stroke="var(--sf-ink)" stroke-width="1.3"/><path d="M297.6,183 l13,4.5 l-13,4.5 Z" fill="var(--sf-accent)"/><circle cx="20" cy="114.9" r="4.5" fill="var(--sf-dot)" stroke="var(--sf-dot-rim)" stroke-width="2"/></svg><span class="tag" style="left:3.6%;top:30%">зарплата</span><span class="tag" style="left:24.9%;top:40.3%">аренда</span><span class="tag" style="left:55.9%;top:62.4%">зуб</span><span class="tag c" style="left:79.9%;top:64.4%">страховка</span><span class="tag c" style="left:76.9%;top:9.3%">зарплата · 5 дек.</span></div><div class="axis" aria-hidden="true"><span style="left:5.1%">5 нояб.</span><span style="left:51.5%" class="mid">20 нояб.</span><span style="right:5.1%">4 дек.</span></div></div><div class="land wide"><div class="view"><svg viewBox="0 0 1440 300" aria-hidden="true"><g><circle cx="1218" cy="92" r="144" fill="url(#glow)"/><circle cx="1218" cy="92" r="24" fill="var(--sf-sun-disc)"/></g><use href="#art-w" width="1440" height="300"/><path d="M0,300 L0,125.7 L150,125.7 C163.1,133.2 176.2,147.9 189.3,148.2 C202.4,148.5 215.5,148.5 228.6,148.7 C241.7,148.9 254.8,149.1 267.9,149.3 C281,149.5 294.1,149.5 307.2,149.9 C320.3,150.3 333.5,204.9 346.6,205.3 C359.7,205.7 372.8,205.5 385.9,205.9 C399,206.3 412.1,213.3 425.2,213.7 C438.3,214.1 451.4,214.1 464.5,214.3 C477.6,214.5 490.7,214.7 503.8,214.9 C516.9,215.1 530,215.2 543.1,215.4 C556.2,215.6 569.3,215.8 582.4,216 C595.5,216.2 608.6,216.4 621.7,216.6 C634.8,216.8 647.9,216.8 661,217.1 C674.1,217.4 687.2,220.4 700.3,224.4 C713.4,228.4 726.6,240.9 739.7,240.9 C752.8,240.9 765.9,240.9 779,240.9 C792.1,240.9 805.2,240.9 818.3,240.9 C831.4,240.9 844.5,240.9 857.6,240.9 C870.7,240.9 883.8,240.9 896.9,240.9 C910,240.9 923.1,240.9 936.2,240.9 C949.3,240.9 962.4,248.2 975.5,248.2 C988.6,248.2 1001.7,248.2 1014.8,248.2 C1027.9,248.2 1041,270.2 1054.1,270.2 C1067.2,270.2 1080.3,270.2 1093.4,270.2 C1106.5,270.2 1119.7,270.2 1132.8,270.2 C1145.9,270.2 1159,270.2 1172.1,270.2 C1185.2,270.2 1198.3,270.2 1211.4,270.2 C1224.5,270.2 1237.6,270.2 1250.7,270.2 C1263.8,270.2 1276.9,270.2 1290,270.2 C1340,270.2 1390,172.6 1440,123.8 L1440,300 Z" fill="var(--sf-slope)"/><circle cx="150" cy="108.7" r="9" fill="var(--sf-orb)"/><path d="M346.6,149.9 V115.9" stroke="var(--sf-ink)" stroke-width="1.3"/><path d="M346.6,115.9 l13,4.5 l-13,4.5 Z" fill="var(--sf-accent)"/><path d="M739.7,224.4 V190.4" stroke="var(--sf-ink)" stroke-width="1.3"/><path d="M739.7,190.4 l13,4.5 l-13,4.5 Z" fill="var(--sf-accent)"/><path d="M1054.1,248.2 V214.2" stroke="var(--sf-ink)" stroke-width="1.3"/><path d="M1054.1,214.2 l13,4.5 l-13,4.5 Z" fill="var(--sf-accent)"/><circle cx="150" cy="125.7" r="4.5" fill="var(--sf-dot)" stroke="var(--sf-dot-rim)" stroke-width="2"/></svg><span class="tag" style="left:11.7%;top:36.2%">зарплата</span><span class="tag" style="left:25.4%;top:40.1%">аренда</span><span class="tag" style="left:52.7%;top:65%">зуб</span><span class="tag" style="left:74.5%;top:72.9%">страховка</span><span class="tag c" style="left:84.6%;top:18.3%">зарплата · 5 дек.</span></div><div class="axis" aria-hidden="true"><span style="left:10.4%">5 нояб.</span><span style="left:24.1%" class="mid">10 нояб.</span><span style="left:37.7%" class="mid">15 нояб.</span><span style="left:51.4%" class="mid">20 нояб.</span><span style="left:65%" class="mid">25 нояб.</span><span style="left:78.7%" class="mid">30 нояб.</span><span style="right:10.4%">4 дек.</span></div></div>
+  <div class="land narrow" aria-hidden="true"><div class="view"><svg viewBox="0 0 390 270" aria-hidden="true"><g><circle cx="300" cy="60" r="132" fill="url(#glow)"/><circle cx="300" cy="60" r="22" fill="var(--sf-sun-disc)"/></g><use href="#art-n" width="390" height="270"/><path d="M0,270 L0,114.9 L20,114.9 C24,120.9 28.1,132.6 32.1,132.9 C36.1,133.2 40.1,133.3 44.1,133.4 C48.1,133.6 52.2,133.7 56.2,133.8 C60.2,134 64.3,134 68.3,134.3 C72.3,134.6 76.3,178.3 80.3,178.6 C84.3,178.9 88.4,178.8 92.4,179.1 C96.4,179.4 100.5,185.1 104.5,185.4 C108.5,185.7 112.6,185.6 116.6,185.8 C120.6,185.9 124.6,186.2 128.6,186.3 C132.6,186.5 136.7,186.5 140.7,186.7 C144.7,186.9 148.8,187 152.8,187.2 C156.8,187.3 160.8,187.5 164.8,187.6 C168.8,187.8 172.9,187.8 176.9,188.1 C180.9,188.4 185,190.8 189,194 C193,197.2 197,207.1 201,207.1 C205,207.1 209.1,207.1 213.1,207.1 C217.1,207.1 221.2,207.1 225.2,207.1 C229.2,207.1 233.2,207.1 237.2,207.1 C241.2,207.1 245.3,207.1 249.3,207.1 C253.3,207.1 257.4,207.1 261.4,207.1 C265.4,207.1 269.4,213 273.4,213 C277.4,213 281.5,213 285.5,213 C289.5,213 293.6,230.5 297.6,230.5 C301.6,230.5 305.7,230.5 309.7,230.5 C313.7,230.5 317.7,230.5 321.7,230.5 C325.7,230.5 329.8,230.5 333.8,230.5 C337.8,230.5 341.9,230.5 345.9,230.5 C349.9,230.5 353.9,230.5 357.9,230.5 C361.9,230.5 366,230.5 370,230.5 C376.7,230.5 383.3,152.5 390,113.5 L390,270 Z" fill="var(--sf-slope)"/><circle cx="20" cy="97.9" r="7" fill="var(--sf-orb)"/><path d="M80.3,134.3 V104.3" stroke="var(--sf-ink)" stroke-width="1.3"/><path d="M80.3,104.3 l13,4.5 l-13,4.5 Z" fill="var(--sf-accent)"/><path d="M201,194 V164" stroke="var(--sf-ink)" stroke-width="1.3"/><path d="M201,164 l13,4.5 l-13,4.5 Z" fill="var(--sf-accent)"/><path d="M297.6,213 V183" stroke="var(--sf-ink)" stroke-width="1.3"/><path d="M297.6,183 l13,4.5 l-13,4.5 Z" fill="var(--sf-accent)"/><circle cx="20" cy="114.9" r="4.5" fill="var(--sf-dot)" stroke="var(--sf-dot-rim)" stroke-width="2"/></svg><span class="tag" style="left:3.6%;top:30%">зарплата</span><span class="tag" style="left:24.9%;top:40.3%">аренда</span><span class="tag" style="left:55.9%;top:62.4%">зуб</span><span class="tag c" style="left:79.9%;top:64.4%">страховка</span><span class="tag c" style="left:76.9%;top:9.3%">зарплата · 5 дек.</span></div><div class="axis"><span style="left:5.1%">5 нояб.</span><span style="left:51.5%" class="mid">20 нояб.</span><span style="right:5.1%">4 дек.</span></div></div><div class="land wide" aria-hidden="true"><div class="view"><svg viewBox="0 0 1440 300" aria-hidden="true"><g><circle cx="1218" cy="92" r="144" fill="url(#glow)"/><circle cx="1218" cy="92" r="24" fill="var(--sf-sun-disc)"/></g><use href="#art-w" width="1440" height="300"/><path d="M0,300 L0,125.7 L150,125.7 C163.1,133.2 176.2,147.9 189.3,148.2 C202.4,148.5 215.5,148.5 228.6,148.7 C241.7,148.9 254.8,149.1 267.9,149.3 C281,149.5 294.1,149.5 307.2,149.9 C320.3,150.3 333.5,204.9 346.6,205.3 C359.7,205.7 372.8,205.5 385.9,205.9 C399,206.3 412.1,213.3 425.2,213.7 C438.3,214.1 451.4,214.1 464.5,214.3 C477.6,214.5 490.7,214.7 503.8,214.9 C516.9,215.1 530,215.2 543.1,215.4 C556.2,215.6 569.3,215.8 582.4,216 C595.5,216.2 608.6,216.4 621.7,216.6 C634.8,216.8 647.9,216.8 661,217.1 C674.1,217.4 687.2,220.4 700.3,224.4 C713.4,228.4 726.6,240.9 739.7,240.9 C752.8,240.9 765.9,240.9 779,240.9 C792.1,240.9 805.2,240.9 818.3,240.9 C831.4,240.9 844.5,240.9 857.6,240.9 C870.7,240.9 883.8,240.9 896.9,240.9 C910,240.9 923.1,240.9 936.2,240.9 C949.3,240.9 962.4,248.2 975.5,248.2 C988.6,248.2 1001.7,248.2 1014.8,248.2 C1027.9,248.2 1041,270.2 1054.1,270.2 C1067.2,270.2 1080.3,270.2 1093.4,270.2 C1106.5,270.2 1119.7,270.2 1132.8,270.2 C1145.9,270.2 1159,270.2 1172.1,270.2 C1185.2,270.2 1198.3,270.2 1211.4,270.2 C1224.5,270.2 1237.6,270.2 1250.7,270.2 C1263.8,270.2 1276.9,270.2 1290,270.2 C1340,270.2 1390,172.6 1440,123.8 L1440,300 Z" fill="var(--sf-slope)"/><circle cx="150" cy="108.7" r="9" fill="var(--sf-orb)"/><path d="M346.6,149.9 V115.9" stroke="var(--sf-ink)" stroke-width="1.3"/><path d="M346.6,115.9 l13,4.5 l-13,4.5 Z" fill="var(--sf-accent)"/><path d="M739.7,224.4 V190.4" stroke="var(--sf-ink)" stroke-width="1.3"/><path d="M739.7,190.4 l13,4.5 l-13,4.5 Z" fill="var(--sf-accent)"/><path d="M1054.1,248.2 V214.2" stroke="var(--sf-ink)" stroke-width="1.3"/><path d="M1054.1,214.2 l13,4.5 l-13,4.5 Z" fill="var(--sf-accent)"/><circle cx="150" cy="125.7" r="4.5" fill="var(--sf-dot)" stroke="var(--sf-dot-rim)" stroke-width="2"/></svg><span class="tag" style="left:11.7%;top:36.2%">зарплата</span><span class="tag" style="left:25.4%;top:40.1%">аренда</span><span class="tag" style="left:52.7%;top:65%">зуб</span><span class="tag" style="left:74.5%;top:72.9%">страховка</span><span class="tag c" style="left:84.6%;top:18.3%">зарплата · 5 дек.</span></div><div class="axis"><span style="left:10.4%">5 нояб.</span><span style="left:24.1%" class="mid">10 нояб.</span><span style="left:37.7%" class="mid">15 нояб.</span><span style="left:51.4%" class="mid">20 нояб.</span><span style="left:65%" class="mid">25 нояб.</span><span style="left:78.7%" class="mid">30 нояб.</span><span style="right:10.4%">4 дек.</span></div></div>
 </header>
 
 <main id="month">
@@ -259,20 +260,20 @@ footer a:focus-visible { outline-color: var(--sf-land-label); }
       <p class="say">Пришла зарплата. Сегодня кажется, что это много.</p>
       <p class="whole sum">80 000 ₽ на карте</p>
       <div class="turn">
-        <div class="text"><p>Но у большей части уже есть дела. Аренда десятого, страховка в конце месяца, еда каждую неделю. Их пока просто не видно.</p></div>
+        <div class="text"><p>Но у большей части уже есть дела. Аренда десятого, страховка двадцать восьмого, еда на весь месяц. Их пока просто не видно.</p></div>
         <div class="text"><p>Поэтому дели деньги сразу, когда пришли, а не когда тратишь. Сначала взнос на отпуск и обязательное. Остальное — твоё.</p></div>
       </div>
       <ul class="split" aria-label="Как разложились 80 000 ₽">
         <li style="--w:10;--from:0"><span>Отпуск <small>сразу</small></span> <span class="sum">8 000 ₽</span></li>
         <li style="--w:37.5;--from:10"><span>Аренда <small>10-го</small></span> <span class="sum">30 000 ₽</span></li>
-        <li style="--w:20;--from:47.5"><span>Продукты <small>каждую неделю</small></span> <span class="sum">около 16 000 ₽</span></li>
+        <li style="--w:20;--from:47.5"><span>Продукты <small>на месяц</small></span> <span class="sum">около 16 000 ₽</span></li>
         <li style="--w:7.5;--from:67.5"><span>Кеды <small>22-го</small></span> <span class="sum">6 000 ₽</span></li>
         <li style="--w:15;--from:75"><span>Страховка <small>28-го</small></span> <span class="sum">12 000 ₽</span></li>
         <li class="free" style="--w:10;--from:90"><span>Свободно</span> <span class="sum">8 000 ₽</span></li>
       </ul>
       <div class="after">
-        <div class="text"><p>До 5 декабря свободно восемь тысяч. Немного, зато трать на что хочешь: всё важное уже посчитано.</p></div>
-        <div class="text"><p class="small">Способ известный — «заплати сначала себе». Selfin считает его за тебя, по датам.</p></div>
+        <div class="text"><p>До 5 декабря свободно восемь тысяч. Немного, зато трать на что хочешь: на остальное уже хватает.</p></div>
+        <div class="text"><p class="small">Способ известный — «заплати сначала себе». Selfin считает так за тебя, по датам.</p></div>
       </div>
     </div>
   </section>
@@ -294,7 +295,7 @@ footer a:focus-visible { outline-color: var(--sf-land-label); }
         </div>
         <div class="text">
           <p class="key">Мелочь записывать не обязательно.</p>
-          <p>Кофе, такси, подарок другу — за две недели мимо плана ушло 4 000 ₽. Впиши остаток с карты, и число пересчитается. Хочешь следить за чем-то подробнее — следи только за этим.</p>
+          <p>Кофе, такси, подарок другу — за две недели ушло 4 000 ₽ из свободных. Впиши остаток с карты, и число пересчитается. Хочешь следить за чем-то подробнее — следи только за этим.</p>
         </div>
       </div>
       <figure class="app">
@@ -306,7 +307,7 @@ footer a:focus-visible { outline-color: var(--sf-land-label); }
               <p class="n">По плану на 5 дек. — 84 000 ₽</p>
               <p class="tiles"><span>30 000 ₽ <small>на картах, 18 нояб.</small></span><span>28 нояб. <small>самый низкий</small></span></p>
             </div>
-            <div class="land"><div class="view"><svg viewBox="0 0 390 270" aria-hidden="true"><g><circle cx="300" cy="60" r="132" fill="url(#glow)"/><circle cx="300" cy="60" r="22" fill="var(--sf-sun-disc)"/></g><use href="#art-n" width="390" height="270"/><path d="M0,270 L0,122.9 L20,122.9 C27.3,127.8 34.6,137.5 41.9,137.5 C49.2,137.5 56.5,137.5 63.8,137.5 C71.1,137.5 78.3,137.5 85.6,137.5 C92.9,137.5 100.2,159.3 107.5,159.3 C114.8,159.3 122.1,159.3 129.4,159.3 C136.7,159.3 144,159.3 151.3,159.3 C158.6,159.3 165.8,159.3 173.1,159.3 C180.4,159.3 187.7,173.8 195,173.8 C202.3,173.8 209.6,173.8 216.9,173.8 C224.2,173.8 231.5,217.5 238.8,217.5 C246.1,217.5 253.3,217.5 260.6,217.5 C267.9,217.5 275.2,217.5 282.5,217.5 C289.8,217.5 297.1,217.5 304.4,217.5 C311.7,217.5 319,217.5 326.3,217.5 C333.6,217.5 340.8,217.5 348.1,217.5 C355.4,217.5 362.7,217.5 370,217.5 C376.7,217.5 383.3,137.8 390,98 L390,270 Z" fill="var(--sf-slope)"/><circle cx="20" cy="122.9" r="4.5" fill="var(--sf-dot)" stroke="var(--sf-dot-rim)" stroke-width="2"/><circle cx="238.8" cy="217.5" r="5" fill="var(--sf-ring)" stroke="var(--sf-ring-rim)" stroke-width="2"/></svg><span class="tag c" style="left:76.9%;top:10%">Зарплата · 5 дек.</span></div><div class="axis" aria-hidden="true"><span style="left:5.1%">сегодня</span><span style="left:50%" class="mid">26 нояб.</span><span style="right:5.1%">4 дек.</span></div></div>
+            <div class="land" aria-hidden="true"><div class="view"><svg viewBox="0 0 390 270" aria-hidden="true"><g><circle cx="300" cy="60" r="132" fill="url(#glow)"/><circle cx="300" cy="60" r="22" fill="var(--sf-sun-disc)"/></g><use href="#art-n" width="390" height="270"/><path d="M0,270 L0,122.9 L20,122.9 C27.3,127.8 34.6,137.5 41.9,137.5 C49.2,137.5 56.5,137.5 63.8,137.5 C71.1,137.5 78.3,137.5 85.6,137.5 C92.9,137.5 100.2,159.3 107.5,159.3 C114.8,159.3 122.1,159.3 129.4,159.3 C136.7,159.3 144,159.3 151.3,159.3 C158.6,159.3 165.8,159.3 173.1,159.3 C180.4,159.3 187.7,173.8 195,173.8 C202.3,173.8 209.6,173.8 216.9,173.8 C224.2,173.8 231.5,217.5 238.8,217.5 C246.1,217.5 253.3,217.5 260.6,217.5 C267.9,217.5 275.2,217.5 282.5,217.5 C289.8,217.5 297.1,217.5 304.4,217.5 C311.7,217.5 319,217.5 326.3,217.5 C333.6,217.5 340.8,217.5 348.1,217.5 C355.4,217.5 362.7,217.5 370,217.5 C376.7,217.5 383.3,137.8 390,98 L390,270 Z" fill="var(--sf-slope)"/><circle cx="20" cy="122.9" r="4.5" fill="var(--sf-dot)" stroke="var(--sf-dot-rim)" stroke-width="2"/><circle cx="238.8" cy="217.5" r="5" fill="var(--sf-ring)" stroke="var(--sf-ring-rim)" stroke-width="2"/></svg><span class="tag c" style="left:76.9%;top:10%">Зарплата · 5 дек.</span></div><div class="axis"><span style="left:5.1%">сегодня</span><span style="left:50%" class="mid">26 нояб.</span><span style="right:5.1%">4 дек.</span></div></div>
           </div>
           <div class="sheet">
             <div class="plate">
@@ -358,15 +359,15 @@ footer a:focus-visible { outline-color: var(--sf-land-label); }
                 <p class="n">Самый низкий остаток — 28 нояб. По плану на 5 дек. — 81 000 ₽.</p>
               </div>
             </div>
-            <div class="land"><div class="view"><svg viewBox="0 0 390 270" aria-hidden="true"><g><circle cx="300" cy="60" r="132" fill="url(#glow)"/><circle cx="300" cy="60" r="22" fill="var(--sf-sun-disc)"/></g><use href="#art-n" width="390" height="270"/><g class="was"><path d="M0,270 L0,121.4 L20,121.4 C28.3,121.4 36.7,121.4 45,121.4 C53.3,121.4 61.7,149.6 70,149.6 C78.3,149.6 86.7,149.6 95,149.6 C103.3,149.6 111.7,149.6 120,149.6 C128.3,149.6 136.7,149.6 145,149.6 C153.3,149.6 161.7,168.5 170,168.5 C178.3,168.5 186.7,168.5 195,168.5 C203.3,168.5 211.7,224.9 220,224.9 C228.3,224.9 236.7,224.9 245,224.9 C253.3,224.9 261.7,224.9 270,224.9 C278.3,224.9 286.7,224.9 295,224.9 C303.3,224.9 311.7,224.9 320,224.9 C328.3,224.9 336.7,224.9 345,224.9 C353.3,224.9 361.7,224.9 370,224.9 C376.7,224.9 383.3,140.3 390,98 L390,270 Z" fill="var(--sf-slope)"/><rect y="201.4" width="390" height="68.6" fill="url(#water)"/><circle cx="220" cy="224.9" r="5" fill="var(--sf-ring)" stroke="var(--sf-ring-rim)" stroke-width="2"/></g><g class="now"><path d="M0,270 L0,121.4 L20,121.4 C28.3,121.4 36.7,121.4 45,121.4 C53.3,121.4 61.7,121.4 70,121.4 C78.3,121.4 86.7,121.4 95,121.4 C103.3,121.4 111.7,121.4 120,121.4 C128.3,121.4 136.7,121.4 145,121.4 C153.3,121.4 161.7,140.2 170,140.2 C178.3,140.2 186.7,140.2 195,140.2 C203.3,140.2 211.7,196.7 220,196.7 C228.3,196.7 236.7,196.7 245,196.7 C253.3,196.7 261.7,196.7 270,196.7 C278.3,196.7 286.7,196.7 295,196.7 C303.3,196.7 311.7,196.7 320,196.7 C328.3,196.7 336.7,196.7 345,196.7 C353.3,196.7 361.7,196.7 370,196.7 C376.7,196.7 383.3,130.9 390,98 L390,270 Z" fill="var(--sf-slope)"/><circle cx="220" cy="196.7" r="5" fill="var(--sf-ring)" stroke="var(--sf-ring-rim)" stroke-width="2"/></g><circle cx="20" cy="121.4" r="4.5" fill="var(--sf-dot)" stroke="var(--sf-dot-rim)" stroke-width="2"/></svg><span class="tag c" style="left:76.9%;top:10%">Зарплата · 5 дек.</span></div><div class="axis" aria-hidden="true"><span style="left:5.1%">сегодня</span><span style="left:50%" class="mid">27 нояб.</span><span style="right:5.1%">4 дек.</span></div></div>
+            <div class="land" aria-hidden="true"><div class="view"><svg viewBox="0 0 390 270" aria-hidden="true"><g><circle cx="300" cy="60" r="132" fill="url(#glow)"/><circle cx="300" cy="60" r="22" fill="var(--sf-sun-disc)"/></g><use href="#art-n" width="390" height="270"/><g class="was"><path d="M0,270 L0,121.4 L20,121.4 C28.3,121.4 36.7,121.4 45,121.4 C53.3,121.4 61.7,149.6 70,149.6 C78.3,149.6 86.7,149.6 95,149.6 C103.3,149.6 111.7,149.6 120,149.6 C128.3,149.6 136.7,149.6 145,149.6 C153.3,149.6 161.7,168.5 170,168.5 C178.3,168.5 186.7,168.5 195,168.5 C203.3,168.5 211.7,224.9 220,224.9 C228.3,224.9 236.7,224.9 245,224.9 C253.3,224.9 261.7,224.9 270,224.9 C278.3,224.9 286.7,224.9 295,224.9 C303.3,224.9 311.7,224.9 320,224.9 C328.3,224.9 336.7,224.9 345,224.9 C353.3,224.9 361.7,224.9 370,224.9 C376.7,224.9 383.3,140.3 390,98 L390,270 Z" fill="var(--sf-slope)"/><rect y="201.4" width="390" height="68.6" fill="url(#water)"/><circle cx="220" cy="224.9" r="5" fill="var(--sf-ring)" stroke="var(--sf-ring-rim)" stroke-width="2"/></g><g class="now"><path d="M0,270 L0,121.4 L20,121.4 C28.3,121.4 36.7,121.4 45,121.4 C53.3,121.4 61.7,121.4 70,121.4 C78.3,121.4 86.7,121.4 95,121.4 C103.3,121.4 111.7,121.4 120,121.4 C128.3,121.4 136.7,121.4 145,121.4 C153.3,121.4 161.7,140.2 170,140.2 C178.3,140.2 186.7,140.2 195,140.2 C203.3,140.2 211.7,196.7 220,196.7 C228.3,196.7 236.7,196.7 245,196.7 C253.3,196.7 261.7,196.7 270,196.7 C278.3,196.7 286.7,196.7 295,196.7 C303.3,196.7 311.7,196.7 320,196.7 C328.3,196.7 336.7,196.7 345,196.7 C353.3,196.7 361.7,196.7 370,196.7 C376.7,196.7 383.3,130.9 390,98 L390,270 Z" fill="var(--sf-slope)"/><circle cx="220" cy="196.7" r="5" fill="var(--sf-ring)" stroke="var(--sf-ring-rim)" stroke-width="2"/></g><circle cx="20" cy="121.4" r="4.5" fill="var(--sf-dot)" stroke="var(--sf-dot-rim)" stroke-width="2"/></svg><span class="tag c" style="left:76.9%;top:10%">Зарплата · 5 дек.</span></div><div class="axis"><span style="left:5.1%">сегодня</span><span style="left:50%" class="mid">27 нояб.</span><span style="right:5.1%">4 дек.</span></div></div>
           </div>
           <div class="sheet">
             <div class="plate">
-              <b>Можно сдвинуть на после 5 дек.</b>
+              <b><span class="was">Можно сдвинуть</span><span class="now">Сдвинуто</span> на после 5 дек.</b>
               <div class="move">
                 <span class="was">Кеды<small>22 нояб. · 6 000 ₽</small><small>→ разрыва не будет</small></span>
                 <span class="now">Кеды<small>6 дек. · 6 000 ₽</small><small>на остальное хватает</small></span>
-                <label class="switch"><input type="checkbox" id="move" aria-label="Сдвинуть кеды на 6 декабря"><span><span class="was">Сдвинуть</span><span class="now">Вернуть</span></span></label>
+                <label class="switch"><input type="checkbox" id="move" onkeydown="if(event.key==='Enter')this.click()"><span><span class="was">Сдвинуть</span><span class="now">Вернуть</span><span class="sr"> кеды</span></span></label>
               </div>
             </div>
           </div>
@@ -387,14 +388,14 @@ footer a:focus-visible { outline-color: var(--sf-land-label); }
     <div class="wrap story">
       <p class="say">Снова зарплата. До неё хватило.</p>
       <div class="turn">
-        <div class="text"><p>На отпуск отложено уже 16 000 ₽. Это не то, что чудом осталось: взнос ушёл первым.</p></div>
+        <div class="text"><p>На отпуск отложено 8 000 ₽, и сегодня первыми уйдут ещё 8 000 — а не то, что останется к концу месяца.</p></div>
         <div class="text"><p>Деньги опять делятся сразу. Страховки в декабре нет, поэтому свободно больше — 21 000 ₽. Захочешь — посмотришь и дальше: на три месяца, на полгода, на годы.</p></div>
       </div>
       <ul class="split" aria-label="Как разложились 81 000 ₽">
         <li style="--w:9.9;--from:0"><span>Отпуск <small>сразу</small></span> <span class="sum">8 000 ₽</span></li>
         <li style="--w:7.4;--from:9.9"><span>Кеды <small>6-го</small></span> <span class="sum">6 000 ₽</span></li>
         <li style="--w:37;--from:17.3"><span>Аренда <small>10-го</small></span> <span class="sum">30 000 ₽</span></li>
-        <li style="--w:19.8;--from:54.3"><span>Продукты <small>каждую неделю</small></span> <span class="sum">около 16 000 ₽</span></li>
+        <li style="--w:19.8;--from:54.3"><span>Продукты <small>на месяц</small></span> <span class="sum">около 16 000 ₽</span></li>
         <li class="free" style="--w:25.9;--from:74.1"><span>Свободно</span> <span class="sum">21 000 ₽</span></li>
       </ul>
     </div>
@@ -406,9 +407,9 @@ footer a:focus-visible { outline-color: var(--sf-land-label); }
       <div class="text">
         <p>Selfin не подключается к банку и не спрашивает номер карты: остаток и платежи вписываешь сам.</p>
         <p>Из Telegram он берёт имя и ник. Телефон, контакты и переписку не получает.</p>
-        <p>Другие люди твоих записей не видят, в рекламу и рассылки они не идут. Попросишь удалить — сотрём и записи, и учётную запись. Где всё хранится, сколько и у кого есть доступ — в <a href="/privacy">политике обработки данных</a>.</p>
+        <p>Другие пользователи твоих записей не видят. В рекламу и рассылки данные не идут. Попросишь — за 30 дней сотрём и записи, и учётную запись. Где всё хранится, сколько и у кого есть доступ — в <a href="/privacy">политике обработки данных</a>.</p>
       </div>
-      <p class="text ai">Пользуешься нейронкой? Подключи её к Selfin по MCP: ответит, сколько свободно, и запишет траты, когда подтвердишь.</p>
+      <p class="text ai">Нейронку, которая умеет MCP, можно подключить: ответит, сколько свободно, и запишет траты, когда подтвердишь. Но твои записи увидит и она, а это сервис другой компании.</p>
     </div>
   </section>
 </main>
@@ -430,7 +431,7 @@ footer a:focus-visible { outline-color: var(--sf-land-label); }
       <p class="small">Больше в начале настраивать нечего. Два последних вопроса можно пропустить.</p>
     </div>
   </div>
-  <div class="land narrow"><div class="view"><svg viewBox="0 0 390 270" aria-hidden="true"><use href="#art-n" width="390" height="270"/><circle cx="300" cy="60" r="28" fill="none" stroke="var(--sf-kind-ozh)" stroke-width="1.5" stroke-dasharray="3 5"/><path d="M0,172 H390 V270 H0 Z" fill="var(--sf-slope)"/><circle cx="20" cy="172" r="4.5" fill="var(--sf-dot)" stroke="var(--sf-dot-rim)" stroke-width="2"/></svg><span class="tag" style="left:8.2%;top:58.5%">ты здесь</span><span class="tag c" style="left:76.9%;top:7%">твой доход</span></div></div><div class="land wide"><div class="view"><svg viewBox="0 0 1440 300" aria-hidden="true"><use href="#art-w" width="1440" height="300"/><circle cx="1218" cy="92" r="30" fill="none" stroke="var(--sf-kind-ozh)" stroke-width="1.5" stroke-dasharray="3 5"/><path d="M0,196 H1440 V300 H0 Z" fill="var(--sf-slope)"/><circle cx="150" cy="196" r="4.5" fill="var(--sf-dot)" stroke="var(--sf-dot-rim)" stroke-width="2"/></svg><span class="tag" style="left:11.3%;top:60.7%">ты здесь</span><span class="tag c" style="left:84.6%;top:16.3%">твой доход</span></div></div>
+  <div class="land narrow" aria-hidden="true"><div class="view"><svg viewBox="0 0 390 270" aria-hidden="true"><use href="#art-n" width="390" height="270"/><circle cx="300" cy="60" r="28" fill="none" stroke="var(--sf-kind-ozh)" stroke-width="1.5" stroke-dasharray="3 5"/><path d="M0,172 H390 V270 H0 Z" fill="var(--sf-slope)"/><circle cx="20" cy="172" r="4.5" fill="var(--sf-dot)" stroke="var(--sf-dot-rim)" stroke-width="2"/></svg><span class="tag" style="left:8.2%;top:58.5%">ты здесь</span><span class="tag c" style="left:76.9%;top:7%">твой доход</span></div></div><div class="land wide" aria-hidden="true"><div class="view"><svg viewBox="0 0 1440 300" aria-hidden="true"><use href="#art-w" width="1440" height="300"/><circle cx="1218" cy="92" r="30" fill="none" stroke="var(--sf-kind-ozh)" stroke-width="1.5" stroke-dasharray="3 5"/><path d="M0,196 H1440 V300 H0 Z" fill="var(--sf-slope)"/><circle cx="150" cy="196" r="4.5" fill="var(--sf-dot)" stroke="var(--sf-dot-rim)" stroke-width="2"/></svg><span class="tag" style="left:11.3%;top:60.7%">ты здесь</span><span class="tag c" style="left:84.6%;top:16.3%">твой доход</span></div></div>
 </section>
 <footer>
   <div class="wrap"><span>Selfin</span><a href="/privacy">Политика обработки данных</a></div>
