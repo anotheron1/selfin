@@ -7,6 +7,8 @@
 set -euo pipefail
 
 DUMP="${1:-}"
+# До DROP DATABASE: опечатка в пути, пустой или обрезанный дамп оставили бы стенд без базы. Метку пишет pg_dump последней.
+[ $# -eq 0 ] || grep -qs '^-- PostgreSQL database dump complete' "$DUMP" || { echo "нет целого дампа: $DUMP — стенд не тронут" >&2; exit 1; }
 COMPOSE="docker compose -f docker-compose.yml -f docker-compose.test.yml"
 export COMPOSE_PROJECT_NAME=selfin-test
 
@@ -14,7 +16,7 @@ $COMPOSE stop backend >/dev/null
 docker exec selfin-test-db psql -U admin -d postgres -c "DROP DATABASE selfin" >/dev/null
 docker exec selfin-test-db psql -U admin -d postgres -c "CREATE DATABASE selfin OWNER admin" >/dev/null
 if [ -n "$DUMP" ]; then
-  docker exec -i selfin-test-db psql -U admin -d selfin -q < "$DUMP" >/dev/null
+  docker exec -i selfin-test-db psql -U admin -d selfin -q -v ON_ERROR_STOP=1 < "$DUMP" >/dev/null
   echo "восстановлено из $DUMP"
 else
   echo "база пустая, флайвей поднимет схему с нуля"
