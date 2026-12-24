@@ -76,6 +76,7 @@ class BaselineTimelineBuilderTest {
         // Прошлые месяцы вычитают из остатка копилки (Р10-А): без заглушек мок отдал бы null.
         when(accountBalanceService.accountsBalanceAt(any())).thenReturn(BigDecimal.ZERO);
         when(accountBalanceService.envelopesAt(any())).thenReturn(BigDecimal.ZERO);
+        when(accountBalanceService.history()).thenReturn(accountBalanceService);
         assembler = mock(PocketInputAssembler.class);
         PredictionService predictionService = mock(PredictionService.class);
 

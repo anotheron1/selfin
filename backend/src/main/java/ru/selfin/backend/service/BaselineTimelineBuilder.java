@@ -303,6 +303,7 @@ public class BaselineTimelineBuilder {
 
     List<StrategyTimelinePointDto> buildPastPoints(YearMonth from, YearMonth currentMonth,
                                                    Map<YearMonth, List<FinancialEvent>> facts) {
+        AccountBalanceService balances = accountBalanceService.history();
         List<StrategyTimelinePointDto> points = new ArrayList<>();
         for (YearMonth ym = from; ym.isBefore(currentMonth); ym = ym.plusMonths(1)) {
             List<FinancialEvent> monthFacts = facts.getOrDefault(ym, List.of());
@@ -313,7 +314,7 @@ public class BaselineTimelineBuilder {
                     ym,
                     StrategyPointPhase.PAST,
                     // Р10-А: остаток без копилок — так же траектория ядра идёт у текущего месяца.
-                    accountBalanceService.accountsBalanceAt(end).subtract(accountBalanceService.envelopesAt(end)),
+                    balances.accountsBalanceAt(end).subtract(balances.envelopesAt(end)),
                     income,
                     expense,
                     income.subtract(expense),

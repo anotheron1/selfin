@@ -11,7 +11,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
-import ru.selfin.backend.repository.FundTransactionRepository;
+import ru.selfin.backend.service.AccountBalanceService;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -38,7 +38,7 @@ class FundLinkMigrationIT {
     @ServiceConnection
     static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:15-alpine");
 
-    @Autowired FundTransactionRepository fundTxRepo;
+    @Autowired AccountBalanceService balances;
     @Autowired JdbcTemplate jdbc;
 
     @AfterEach
@@ -58,16 +58,16 @@ class FundLinkMigrationIT {
         insertLegacyLinkedFund("Живая на счёте", accountId, false, twoMonthsAgo);
         insertLegacyLinkedFund("Удалённая на счёте", accountId, true, twoMonthsAgo);
 
-        assertThat(fundTxRepo.sumEnvelopeFundsByTransactionDateLessThanEqual(LocalDate.now()))
+        assertThat(balances.envelopesAt(LocalDate.now()))
                 .as("без истории деньги копилок на счёте посчитались бы — ради этого перенос и нужен")
                 .isEqualByComparingTo("40000");
 
         applyMigrationSql();
 
-        assertThat(fundTxRepo.sumEnvelopeFundsByTransactionDateLessThanEqual(LocalDate.now()))
+        assertThat(balances.envelopesAt(LocalDate.now()))
                 .as("сегодня — как старым запросом: копилки на счёте отдельно не складываются")
                 .isEqualByComparingTo("0");
-        assertThat(fundTxRepo.sumEnvelopeFundsByTransactionDateLessThanEqual(twoMonthsAgo))
+        assertThat(balances.envelopesAt(twoMonthsAgo))
                 .as("и в прошлом тоже: старый запрос исключал их за все даты, "
                         + "миграция не сдвигает ни одного числа")
                 .isEqualByComparingTo("0");

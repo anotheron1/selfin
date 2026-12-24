@@ -52,6 +52,18 @@ public interface CapitalRevaluationRepository extends JpaRepository<CapitalReval
             """, nativeQuery = true)
     List<CapitalSnapshotProjection> snapshotAt(@Param("asOfDate") LocalDate asOfDate);
 
+    /**
+     * Все живые оценки живых предметов, от свежих к старым, — срез на много дат одним чтением (ANO-117). Отбор и порядок —
+     * как у {@link #snapshotAt}: срез на дату — у каждого предмета первая строка с {@code valuedAt} не позже неё.
+     */
+    @Query("""
+            SELECT r.itemId AS itemId, i.kind AS kind, r.value AS value, r.valuedAt AS valuedAt
+            FROM CapitalRevaluation r, CapitalItem i
+            WHERE i.id = r.itemId AND r.deleted = false AND i.deleted = false
+            ORDER BY r.valuedAt DESC, r.createdAt DESC
+            """)
+    List<CapitalSnapshotProjection> findLiveValuations();
+
     /** Самая ранняя дата переоценки (для дефолтного {@code from} в траектории). */
     @Query("SELECT MIN(r.valuedAt) FROM CapitalRevaluation r WHERE r.deleted = false")
     Optional<LocalDate> findEarliestValuedAt();
