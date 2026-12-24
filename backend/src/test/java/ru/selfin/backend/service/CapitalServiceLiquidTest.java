@@ -11,6 +11,8 @@ import ru.selfin.backend.model.Account;
 import ru.selfin.backend.model.BalanceCheckpoint;
 import ru.selfin.backend.model.EventKind;
 import ru.selfin.backend.model.FinancialEvent;
+import ru.selfin.backend.model.FundTransaction;
+import ru.selfin.backend.model.TargetFund;
 import ru.selfin.backend.model.enums.AccountKind;
 import ru.selfin.backend.model.enums.EventStatus;
 import ru.selfin.backend.model.enums.EventType;
@@ -117,7 +119,7 @@ class CapitalServiceLiquidTest {
                 fact(anchorDate.plusDays(7), EventType.FUND_TRANSFER, "30000")
         ));
         // lenient: правильный код сумму копилок не спрашивает, а вернувшийся вычет даст 270 000.
-        lenient().when(fundTxRepo.sumEnvelopeFundsByTransactionDateLessThanEqual(any())).thenReturn(new BigDecimal("30000"));
+        lenient().when(fundTxRepo.findAllByDeletedFalseAndTransactionDateLessThanEqual(any())).thenReturn(List.of(move("30000")));
         when(revRepo.snapshotAt(any())).thenReturn(List.of());
         when(itemRepo.findAllActive(null)).thenReturn(List.of());
 
@@ -163,7 +165,7 @@ class CapitalServiceLiquidTest {
         when(eventRepo.findAllByDeletedFalseAndDateBetween(any(), any())).thenReturn(List.of());
         // 12 000 в копилке без счёта лежат на карте: перевод их не вычел, сверка видит их в банке.
         // lenient: правильный код сумму копилок не спрашивает, а вернувшееся прибавление даст 112 000.
-        lenient().when(fundTxRepo.sumEnvelopeFundsByTransactionDateLessThanEqual(any())).thenReturn(new BigDecimal("12000"));
+        lenient().when(fundTxRepo.findAllByDeletedFalseAndTransactionDateLessThanEqual(any())).thenReturn(List.of(move("12000")));
         when(revRepo.snapshotAt(any())).thenReturn(List.of());
         when(itemRepo.findAllActive(null)).thenReturn(List.of());
 
@@ -311,5 +313,11 @@ class CapitalServiceLiquidTest {
         // без фильтра wishlistStatus) вычла бы эти 15 000 → 85 000 (зафиксировано и
         // подтверждено на реальной БД в CapitalWishlistFactIT перед этой правкой).
         assertThat(s.liquid()).isEqualByComparingTo("100000");
+    }
+
+    /** Взнос в копилку без счёта. */
+    private static FundTransaction move(String amount) {
+        return FundTransaction.builder().fund(TargetFund.builder().id(UUID.randomUUID()).build())
+                .amount(new BigDecimal(amount)).transactionDate(LocalDate.now().minusDays(1)).build();
     }
 }

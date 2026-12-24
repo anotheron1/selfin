@@ -7,12 +7,16 @@ import ru.selfin.backend.model.Account;
 import ru.selfin.backend.model.BalanceCheckpoint;
 import ru.selfin.backend.model.EventKind;
 import ru.selfin.backend.model.FinancialEvent;
+import ru.selfin.backend.model.FundAccountLink;
+import ru.selfin.backend.model.FundTransaction;
+import ru.selfin.backend.model.TargetFund;
 import ru.selfin.backend.model.enums.AccountKind;
 import ru.selfin.backend.model.enums.EventStatus;
 import ru.selfin.backend.model.enums.EventType;
 import ru.selfin.backend.model.enums.Priority;
 import ru.selfin.backend.model.enums.WishlistStatus;
 import ru.selfin.backend.repository.AccountRepository;
+import ru.selfin.backend.repository.FundAccountLinkRepository;
 import ru.selfin.backend.repository.FundTransactionRepository;
 import ru.selfin.backend.repository.BalanceCheckpointRepository;
 import ru.selfin.backend.repository.FinancialEventRepository;
@@ -28,7 +32,9 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -41,6 +47,8 @@ class AccountBalanceServiceTest {
     private AccountRepository accountRepository;
     private BalanceCheckpointRepository checkpointRepository;
     private FinancialEventRepository eventRepository;
+    private FundTransactionRepository fundTransactionRepository;
+    private FundAccountLinkRepository linkRepository;
     private AccountBalanceService service;
 
     @BeforeEach
@@ -48,7 +56,9 @@ class AccountBalanceServiceTest {
         accountRepository = mock(AccountRepository.class);
         checkpointRepository = mock(BalanceCheckpointRepository.class);
         eventRepository = mock(FinancialEventRepository.class);
-        service = new AccountBalanceService(accountRepository, checkpointRepository, eventRepository, mock(FundTransactionRepository.class), org.mockito.Mockito.mock(ru.selfin.backend.repository.FundAccountLinkRepository.class));
+        fundTransactionRepository = mock(FundTransactionRepository.class);
+        linkRepository = mock(FundAccountLinkRepository.class);
+        service = new AccountBalanceService(accountRepository, checkpointRepository, eventRepository, fundTransactionRepository, linkRepository);
     }
 
     // ── хелперы ──────────────────────────────────────────────────────────────
@@ -592,5 +602,77 @@ class AccountBalanceServiceTest {
                         fact(LocalDate.of(2026, 10, 2), EventType.FUND_TRANSFER, 10_000)));
 
         assertThat(service.noAnchorFallbackAt(t)).isEqualByComparingTo(BigDecimal.valueOf(90_000));
+    }
+
+    // ── ANO-117: то же правило над строками, прочитанными один раз. На случайной истории — BalanceHistoryIT ──
+
+    @Test
+    @DisplayName("ANO-117: history() — на каждую дату свой последний остаток и записи по эту дату включительно")
+    void history_boundariesPerDate() {
+        Account main = AccountFixtures.defaultAccount();
+        Account deposit = AccountFixtures.account(AccountKind.DEPOSIT, true).build();
+        Account credit = AccountFixtures.account(AccountKind.CREDIT, true).creditLimit(BigDecimal.valueOf(300_000)).build();
+        TargetFund trip = TargetFund.builder().id(UUID.randomUUID()).build();     // с 5 марта — на вкладе
+        TargetFund gift = TargetFund.builder().id(UUID.randomUUID()).build();     // конверт
+        TargetFund back = TargetFund.builder().id(UUID.randomUUID()).build();     // со 2 по 5 марта на вкладе, дальше конверт
+        TargetFund home = TargetFund.builder().id(UUID.randomUUID()).build();     // на самой основной карте
+        when(accountRepository.findAllByDeletedFalseOrderBySortOrderAscNameAsc()).thenReturn(List.of(main, deposit, credit));
+        when(checkpointRepository.findAllByOrderByDateDesc()).thenReturn(List.of(
+                anchor(main, day(8), 50_000, day(8).atTime(12, 0)), anchor(main, day(8), 40_000, day(8).atTime(9, 0)), anchor(main, day(1), 10_000, day(1).atTime(12, 0)),
+                anchor(deposit, day(1), 100_000), anchor(credit, day(4), 280_000)));
+        when(linkRepository.findAll()).thenReturn(List.of(
+                FundAccountLink.builder().fundId(trip.getId()).accountId(deposit.getId()).linkedFrom(day(5)).build(),
+                FundAccountLink.builder().fundId(back.getId()).accountId(deposit.getId()).linkedFrom(day(2)).linkedTo(day(6)).build(),
+                FundAccountLink.builder().fundId(home.getId()).accountId(main.getId()).linkedFrom(day(1)).build()));
+        when(eventRepository.findAllByDeletedFalseAndFactAmountNotNullAndDateNotNull()).thenReturn(List.of(
+                fact(LocalDate.of(2026, 2, 10), EventType.INCOME, 5_000),
+                fact(day(1), EventType.INCOME, 7, day(1).atTime(9, 0)),     // записано до остатка — уже в нём
+                fact(day(8), EventType.INCOME, 11, day(8).atTime(20, 0)),   // записано после остатка — в него не вошло
+                fact(day(7), EventType.EXPENSE, 1_000), fact(day(9), EventType.EXPENSE, 3_000), fact(day(10), EventType.INCOME, 500),
+                transfer(day(3), trip, 200), transfer(day(9), trip, 2_000), transfer(day(9), gift, 700),
+                transfer(day(9), home, 300), spentOn(day(9), trip, 60)));
+        when(fundTransactionRepository.findAllByDeletedFalse()).thenReturn(List.of(
+                move(day(3), trip, 200), move(day(3), back, 40), move(day(9), trip, 2_000), move(day(9), gift, 700), move(day(10), gift, 90)));
+
+        AccountBalanceService history = service.history();
+
+        assertThat(history.accountsBalanceAt(day(7))).as("остаток от 1-го минус запись 7-го").isEqualByComparingTo("9000");
+        assertThat(history.accountsBalanceAt(day(8))).as("из двух остатков за день — последний").isEqualByComparingTo("50011");
+        assertThat(history.accountsBalanceAt(day(9))).as("перевод на вклад ушёл с карты, в конверт — нет")
+                .isEqualByComparingTo("44951");             // 50 011 − 3 000 − 2 000 − 60
+        assertThat(history.accountsBalanceAt(day(10))).as("запись дня точки внутри").isEqualByComparingTo("45451");
+        assertThat(history.semiLiquidAt(day(8))).isEqualByComparingTo("100000");
+        assertThat(history.semiLiquidAt(day(9))).as("на вклад пришёл только перевод").isEqualByComparingTo("102000");
+        assertThat(history.creditDebtAt(day(3))).as("остатка ещё нет — карта молчит").isEqualByComparingTo("0");
+        assertThat(history.creditDebtAt(day(4))).isEqualByComparingTo("20000");
+        assertThat(history.envelopesAt(day(4))).as("до переезда — конверт").isEqualByComparingTo("200");
+        assertThat(history.envelopesAt(day(9))).as("копилка на вкладе — не в счёт, как и взнос, сделанный на вкладе до отвязки")
+                .isEqualByComparingTo("700");
+        assertThat(history.envelopesAt(day(10))).isEqualByComparingTo("790");
+        assertThat(history.accountsBalanceAt(LocalDate.of(2026, 2, 28))).as("остатков ещё не было — записи с нуля")
+                .isEqualByComparingTo("5000");
+        verify(eventRepository).findAllByDeletedFalseAndFactAmountNotNullAndDateNotNull();
+        verifyNoMoreInteractions(eventRepository);
+    }
+
+    private static LocalDate day(int d) {
+        return LocalDate.of(2026, 3, d);
+    }
+
+    private static FinancialEvent transfer(LocalDate date, TargetFund fund, long amount) {
+        FinancialEvent e = fact(date, EventType.FUND_TRANSFER, amount);
+        e.setTargetFundId(fund.getId());
+        return e;
+    }
+
+    /** Трата на цель: копилка указана, но это не перевод — на её счёт ничего не приходит. */
+    private static FinancialEvent spentOn(LocalDate date, TargetFund fund, long amount) {
+        FinancialEvent e = transfer(date, fund, amount);
+        e.setType(EventType.EXPENSE);
+        return e;
+    }
+
+    private static FundTransaction move(LocalDate date, TargetFund fund, long amount) {
+        return FundTransaction.builder().fund(fund).amount(BigDecimal.valueOf(amount)).transactionDate(date).build();
     }
 }

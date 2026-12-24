@@ -24,8 +24,10 @@ import java.time.LocalDate;
 import java.time.YearMonth;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
-import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -33,6 +35,7 @@ import java.util.Set;
 import java.util.SortedMap;
 import java.util.TreeMap;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 /**
  * Доменный сервис модуля «Капитал».
@@ -220,9 +223,9 @@ public class CapitalService {
 
         List<CapitalItemDto> items = list(null, true); // все, включая архивные — UI решит
 
-        BigDecimal capitalMonthAgo   = capitalAt(today.minusMonths(1));
-        BigDecimal capitalQuarterAgo = capitalAt(today.minusMonths(3));
-        BigDecimal capitalYearAgo    = capitalAt(today.minusYears(1));
+        BigDecimal capitalMonthAgo   = pointAt(today.minusMonths(1)).capital();
+        BigDecimal capitalQuarterAgo = pointAt(today.minusMonths(3)).capital();
+        BigDecimal capitalYearAgo    = pointAt(today.minusYears(1)).capital();
 
         return new CapitalSummaryDto(
                 total, liquid, assetsTotal, liabilitiesTotal, cardDebts, items,
@@ -250,16 +253,13 @@ public class CapitalService {
             points.add(today);
         }
 
-        List<CapitalTrajectoryDto.Point> result = new ArrayList<>();
-        for (LocalDate t : points) {
-            BigDecimal liquid = liquidAt(t);
-            Map<CapitalItemKind, BigDecimal> sums = sumByKindAt(t);
-            BigDecimal assets = sums.getOrDefault(CapitalItemKind.ASSET, BigDecimal.ZERO);
-            BigDecimal liabilities = liabilitiesAt(t, sums);
-            result.add(new CapitalTrajectoryDto.Point(
-                    t, liquid.add(assets).subtract(liabilities), liquid, assets, liabilities, cashLiquidAt(t)));
-        }
-        return new CapitalTrajectoryDto(result);
+        // Строки читаются один раз на весь путь: запрос на точку делал его дороже с каждым месяцем истории (ANO-117).
+        AccountBalanceService balances = accountBalanceService.history();
+        List<CapitalSnapshotProjection> valuations = revRepo.findLiveValuations();
+        DebtRows debts = debtRows(valuations, Collections.max(points));
+        return new CapitalTrajectoryDto(points.stream()
+                .map(t -> pointAt(t, latest(valuations, t), debts, balances))
+                .toList());
     }
 
     /**
@@ -272,22 +272,44 @@ public class CapitalService {
 
     // === helpers ===
 
-    private BigDecimal capitalAt(LocalDate t) {
-        BigDecimal liquid = liquidAt(t);
-        Map<CapitalItemKind, BigDecimal> sums = sumByKindAt(t);
+    /** Капитал на одну дату; {@link #trajectory} считает точки тем же расчётом, но строки берёт из памяти. */
+    CapitalTrajectoryDto.Point pointAt(LocalDate t) {
+        List<CapitalSnapshotProjection> snapshot = revRepo.snapshotAt(t);
+        return pointAt(t, snapshot, debtRows(snapshot, t), accountBalanceService);
+    }
+
+    private CapitalTrajectoryDto.Point pointAt(LocalDate t, List<CapitalSnapshotProjection> snapshot, DebtRows debts,
+                                               AccountBalanceService balances) {
+        BigDecimal cash = balances.accountsBalanceAt(t);
+        BigDecimal liquid = cash.add(balances.semiLiquidAt(t));
+        Map<CapitalItemKind, BigDecimal> sums = sumByKind(snapshot, linkedDebts(t, snapshot, debts, balances));
         BigDecimal assets = sums.getOrDefault(CapitalItemKind.ASSET, BigDecimal.ZERO);
-        BigDecimal liabilities = liabilitiesAt(t, sums);
-        return liquid.add(assets).subtract(liabilities);
+        BigDecimal liabilities = liabilities(sums, balances.creditDebtAt(t));
+        return new CapitalTrajectoryDto.Point(
+                t, liquid.add(assets).subtract(liabilities), liquid, assets, liabilities, cash);
+    }
+
+    /** Срез на дату из всех оценок ({@link CapitalRevaluationRepository#findLiveValuations}): у предмета — последняя не позже неё. */
+    private static List<CapitalSnapshotProjection> latest(List<CapitalSnapshotProjection> valuations, LocalDate t) {
+        Map<UUID, CapitalSnapshotProjection> byItem = new LinkedHashMap<>();
+        for (CapitalSnapshotProjection v : valuations) {
+            if (!v.getValuedAt().isAfter(t)) byItem.putIfAbsent(v.getItemId(), v);
+        }
+        return List.copyOf(byItem.values());
     }
 
     private Map<CapitalItemKind, BigDecimal> sumByKindAt(LocalDate t) {
-        Map<CapitalItemKind, BigDecimal> result = new HashMap<>();
         List<CapitalSnapshotProjection> snapshot = revRepo.snapshotAt(t);
+        return sumByKind(snapshot, linkedDebts(t, snapshot, debtRows(snapshot, t), accountBalanceService));
+    }
+
+    private static Map<CapitalItemKind, BigDecimal> sumByKind(List<CapitalSnapshotProjection> snapshot, List<LinkedDebt> debts) {
+        Map<CapitalItemKind, BigDecimal> result = new HashMap<>();
         for (CapitalSnapshotProjection p : snapshot) {
             result.merge(p.getKind(), p.getValue(), BigDecimal::add);
         }
         // V45: долг с привязанной бронью и ставкой — оценка минус тело платежей после неё.
-        for (LinkedDebt d : linkedDebts(t, snapshot)) {
+        for (LinkedDebt d : debts) {
             result.merge(CapitalItemKind.LIABILITY, d.remaining().subtract(d.valued()), BigDecimal::add);
         }
         return result;
@@ -320,31 +342,48 @@ public class CapitalService {
 
     /** Долги с привязанной бронью и ставкой на дату {@code t} — см. {@link LinkedDebt}. */
     public List<LinkedDebt> linkedDebtsAt(LocalDate t) {
-        return linkedDebts(t, revRepo.snapshotAt(t));
+        List<CapitalSnapshotProjection> snapshot = revRepo.snapshotAt(t);
+        return linkedDebts(t, snapshot, debtRows(snapshot, t), accountBalanceService);
     }
 
-    private List<LinkedDebt> linkedDebts(LocalDate t, List<CapitalSnapshotProjection> snapshot) {
+    /**
+     * Строки, которыми гасятся долги с привязанной бронью: записанные платежи и брони, которые могло снять обновление
+     * остатка. Что из них успело к дате, решает {@link #linkedDebts}: одно правило и для даты, и для всего графика.
+     */
+    private record DebtRows(List<CapitalItem> debts, List<FinancialEventRepository.RulePayment> recorded,
+                            List<FinancialEventRepository.RulePayment> bookings) {}
+
+    /** Платежи на даты по {@code to} — от самой ранней из этих оценок долга. */
+    private DebtRows debtRows(List<CapitalSnapshotProjection> valuations, LocalDate to) {
         List<CapitalItem> debts = itemRepo.findLinkedDebts();
-        if (debts.isEmpty()) return List.of();
+        Set<UUID> ids = debts.stream().map(CapitalItem::getId).collect(Collectors.toSet());
+        LocalDate from = valuations.stream().filter(v -> ids.contains(v.getItemId()))
+                .map(CapitalSnapshotProjection::getValuedAt).min(Comparator.naturalOrder()).orElse(null);
+        if (from == null) return new DebtRows(List.of(), List.of(), List.of());
+
+        Set<UUID> ruleIds = debts.stream().map(CapitalItem::getPaymentRuleId).collect(Collectors.toSet());
+        List<FinancialEventRepository.RulePayment> recorded = new ArrayList<>(eventRepo.findRuleFactPayments(ruleIds, from, to));
+        recorded.addAll(eventRepo.findRulePlanPayments(ruleIds, from, to));
+        return new DebtRows(debts, recorded, bookings(ruleIds, from));
+    }
+
+    private List<LinkedDebt> linkedDebts(LocalDate t, List<CapitalSnapshotProjection> snapshot, DebtRows rows,
+                                         AccountBalanceService balances) {
+        if (rows.debts().isEmpty()) return List.of();
         Map<UUID, CapitalSnapshotProjection> valued = new HashMap<>();
         for (CapitalSnapshotProjection p : snapshot) valued.put(p.getItemId(), p);
-        debts = debts.stream().filter(d -> valued.containsKey(d.getId())).toList();
-        if (debts.isEmpty()) return List.of();
 
-        Set<UUID> ruleIds = new HashSet<>();
-        LocalDate from = t;
-        for (CapitalItem d : debts) {
-            ruleIds.add(d.getPaymentRuleId());
-            LocalDate at = valued.get(d.getId()).getValuedAt();
-            if (at.isBefore(from)) from = at;
-        }
-        List<FinancialEventRepository.RulePayment> payments = new ArrayList<>(eventRepo.findRuleFactPayments(ruleIds, from, t));
-        payments.addAll(eventRepo.findRulePlanPayments(ruleIds, from, t));
-        payments.addAll(releasedPayments(ruleIds, from, t));
+        // Записанное позже даты в ней ещё не оплачено; бронь без записи оплатило обновление остатка — последнее на дату.
+        List<FinancialEventRepository.RulePayment> payments = new ArrayList<>(
+                rows.recorded().stream().filter(p -> !p.getRecordedOn().isAfter(t)).toList());
+        balances.defaultAccount().flatMap(a -> balances.anchorAt(a, t))
+                .map(c -> PocketInputAssembler.releasedBefore(c.getDate(), LocalDate.now(clock)))
+                .ifPresent(before -> rows.bookings().stream().filter(b -> b.getDate().isBefore(before)).forEach(payments::add));
 
-        List<LinkedDebt> out = new ArrayList<>(debts.size());
-        for (CapitalItem d : debts) {
+        List<LinkedDebt> out = new ArrayList<>();
+        for (CapitalItem d : rows.debts()) {
             CapitalSnapshotProjection v = valued.get(d.getId());
+            if (v == null) continue;   // на эту дату оценки ещё нет
             // Платёж в день оценки уже в ней: человек вводит число банка после платежа. Досрочка — и записанная
             // не позже оценки: окно запроса — от самой ранней оценки, оценка этого долга может быть позже.
             TreeMap<YearMonth, BigDecimal> paid = new TreeMap<>();
@@ -369,18 +408,14 @@ public class CapitalService {
     }
 
     /**
-     * Платежи без записи (решение 82): брони серий, которые сняло обновление остатка основной, — остатком, не покрытым
-     * записями. Отбор — тот же, что у «Свободно» ({@code PocketInputAssembler}, шаг 3): тело долга уходит ровно с той
-     * брони, которую ядро больше не держит, — платёж не пропадает и не считается дважды. Обновление — последнее на дату
-     * {@code t}; записи — все, и поздние: записанное стоит своей датой.
+     * Платежи без записи (решение 82): брони серий с прошедшей датой — остатком, не покрытым записями. Снимает их
+     * обновление остатка основной; отбор — тот же, что у «Свободно» ({@code PocketInputAssembler}, шаг 3): тело долга
+     * уходит ровно с той брони, которую ядро больше не держит, — платёж не пропадает и не считается дважды. Здесь —
+     * все такие брони, какие из них сняты к дате — в {@link #linkedDebts}; записи — все, и поздние: записанное стоит
+     * своей датой.
      */
-    private List<FinancialEventRepository.RulePayment> releasedPayments(Set<UUID> ruleIds, LocalDate after, LocalDate t) {
-        LocalDate anchor = accountBalanceService.defaultAccount()
-                .flatMap(a -> accountBalanceService.anchorAt(a, t))
-                .map(BalanceCheckpoint::getDate).orElse(null);
-        if (anchor == null) return List.of();
-        List<FinancialEvent> plans = eventRepo.findOverdueMandatoryExpenses(
-                        after, PocketInputAssembler.releasedBefore(anchor, LocalDate.now(clock))).stream()
+    private List<FinancialEventRepository.RulePayment> bookings(Set<UUID> ruleIds, LocalDate after) {
+        List<FinancialEvent> plans = eventRepo.findOverdueMandatoryExpenses(after, LocalDate.now(clock)).stream()
                 .filter(e -> e.getRecurringRule() != null && ruleIds.contains(e.getRecurringRule().getId()))
                 .filter(e -> e.getFactAmount() == null)   // факт на самой строке — уже в findRulePlanPayments
                 .toList();
@@ -400,17 +435,7 @@ public class CapitalService {
         return out;
     }
 
-    /**
-     * Обязательства на дату {@code t} = ручные {@code CapitalItem(LIABILITY)} + долг по
-     * кредитным счетам, посчитанный от лимита и доступного (спека §4.4). Единая точка для
-     * {@code summary}/{@code capitalAt}/{@code trajectory} — обе части обязаны считаться
-     * согласованно во всех трёх местах, а не разъезжаться.
-     */
-    private BigDecimal liabilitiesAt(LocalDate t, Map<CapitalItemKind, BigDecimal> sums) {
-        return liabilities(sums, accountBalanceService.creditDebtAt(t));
-    }
-
-    /** Обязательства: статьи-долги плюс долг по кредитным картам. */
+    /** Обязательства: статьи-долги плюс долг по кредитным картам — от лимита и доступного (спека §4.4). */
     private static BigDecimal liabilities(Map<CapitalItemKind, BigDecimal> sums, BigDecimal cardDebts) {
         return sums.getOrDefault(CapitalItemKind.LIABILITY, BigDecimal.ZERO).add(cardDebts);
     }

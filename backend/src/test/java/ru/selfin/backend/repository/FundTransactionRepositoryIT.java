@@ -14,6 +14,7 @@ import ru.selfin.backend.model.FundAccountLink;
 import ru.selfin.backend.model.FundTransaction;
 import ru.selfin.backend.model.TargetFund;
 import ru.selfin.backend.model.enums.AccountKind;
+import ru.selfin.backend.service.AccountBalanceService;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -21,13 +22,11 @@ import java.time.LocalDate;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * ANO-9 Task 2.3: {@code sumEnvelopeFundsByTransactionDateLessThanEqual} используется в
- * {@code CapitalService.liquidAt} (спека §4.4) и обязан суммировать ТОЛЬКО копилки-конверты —
+ * ANO-9 Task 2.3: {@link AccountBalanceService#envelopesAt} обязан суммировать ТОЛЬКО копилки-конверты —
  * копилка со счётом уже учтена внутри баланса своего счёта
  * ({@code AccountBalanceService.freeMoneyAt}/{@code semiLiquidAt}), повторное сложение
- * задвоило бы деньги. {@code CapitalServiceLiquidTest} проверяет это на моке репозитория
- * (что {@code CapitalService} не досчитывает сумму сам), а этот тест — единственное место,
- * которое реально исполняет JPQL-условие на настоящей БД.
+ * задвоило бы деньги. {@code CapitalServiceLiquidTest} проверяет, что {@code CapitalService} не досчитывает
+ * сумму сам, а этот тест гоняет правило по движениям и истории привязок из настоящей БД.
  *
  * <p><b>ANO-163:</b> «конверт» — это состояние копилки В ТОТ ДЕНЬ, а не сегодня. Условие
  * читает историю привязок ({@link FundAccountLink}), поэтому тесты кладут её строки сами —
@@ -42,6 +41,7 @@ class FundTransactionRepositoryIT {
     @ServiceConnection
     static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:15-alpine");
 
+    @Autowired AccountBalanceService balances;
     @Autowired FundTransactionRepository fundTxRepo;
     @Autowired FundAccountLinkRepository linkRepo;
     @Autowired TargetFundRepository fundRepo;
@@ -121,23 +121,23 @@ class FundTransactionRepositoryIT {
         envelope.setDeleted(true);
         fundRepo.save(envelope);
 
-        assertThat(fundTxRepo.sumEnvelopeFundsByTransactionDateLessThanEqual(past))
+        assertThat(balances.envelopesAt(past))
                 .as("месяц назад деньги в копилке были, и флаг «удалена сейчас» этого не отменяет")
                 .isEqualByComparingTo("20000");
-        assertThat(fundTxRepo.sumEnvelopeFundsByTransactionDateLessThanEqual(LocalDate.now()))
+        assertThat(balances.envelopesAt(LocalDate.now()))
                 .as("с даты выбытия их нет — ANO-86 держится компенсацией, а не фильтром")
                 .isEqualByComparingTo("0");
     }
 
     @Test
-    void sumEnvelopeFundsByTransactionDateLessThanEqual_emptyDb_returnsZero() {
-        BigDecimal sum = fundTxRepo.sumEnvelopeFundsByTransactionDateLessThanEqual(LocalDate.now());
+    void sumEnvelopeFunds_emptyDb_returnsZero() {
+        BigDecimal sum = balances.envelopesAt(LocalDate.now());
 
         assertThat(sum).isEqualByComparingTo(BigDecimal.ZERO);
     }
 
     private BigDecimal sum(LocalDate date) {
-        return fundTxRepo.sumEnvelopeFundsByTransactionDateLessThanEqual(date);
+        return balances.envelopesAt(date);
     }
 
     private Account saveAccount() {

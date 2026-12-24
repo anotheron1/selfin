@@ -10,7 +10,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
-import ru.selfin.backend.repository.FundTransactionRepository;
+import ru.selfin.backend.service.AccountBalanceService;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -40,7 +40,7 @@ class DisposedFundMigrationIT {
     @ServiceConnection
     static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:15-alpine");
 
-    @Autowired FundTransactionRepository fundTxRepo;
+    @Autowired AccountBalanceService balances;
     @Autowired JdbcTemplate jdbc;
 
     @AfterEach
@@ -55,16 +55,16 @@ class DisposedFundMigrationIT {
         LocalDate past = LocalDate.now().minusMonths(1);
         insertDisposedFundWithMovement(new BigDecimal("20000"), past);
 
-        assertThat(fundTxRepo.sumEnvelopeFundsByTransactionDateLessThanEqual(LocalDate.now()))
+        assertThat(balances.envelopesAt(LocalDate.now()))
                 .as("до компенсации деньги удалённой копилки висят в капитале — это ANO-86")
                 .isEqualByComparingTo("20000");
 
         applyMigrationSql();
 
-        assertThat(fundTxRepo.sumEnvelopeFundsByTransactionDateLessThanEqual(past))
+        assertThat(balances.envelopesAt(past))
                 .as("прошлое сохранено: месяц назад деньги в копилке были")
                 .isEqualByComparingTo("20000");
-        assertThat(fundTxRepo.sumEnvelopeFundsByTransactionDateLessThanEqual(LocalDate.now()))
+        assertThat(balances.envelopesAt(LocalDate.now()))
                 .as("сегодня их нет — ANO-86 не воскресла")
                 .isEqualByComparingTo("0");
     }
@@ -84,7 +84,7 @@ class DisposedFundMigrationIT {
 
         applyMigrationSql();
 
-        assertThat(fundTxRepo.sumEnvelopeFundsByTransactionDateLessThanEqual(LocalDate.now()))
+        assertThat(balances.envelopesAt(LocalDate.now()))
                 .as("компенсировать нечего — миграция не имеет права создавать отрицательные деньги")
                 .isEqualByComparingTo("0");
     }

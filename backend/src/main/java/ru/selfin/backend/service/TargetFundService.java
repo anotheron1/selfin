@@ -221,8 +221,7 @@ public class TargetFundService {
 
     /**
      * Пишет историю привязок (ANO-163): капитал за прошлую дату смотрит, жила ли копилка на
-     * счёте В ТОТ ДЕНЬ, а не сегодня ({@code FundTransactionRepository
-     * .sumEnvelopeFundsByTransactionDateLessThanEqual}).
+     * счёте В ТОТ ДЕНЬ, а не сегодня ({@link AccountBalanceService#envelopesAt}).
      *
      * <p>Раньше привязка была только признаком {@code accountId}, и привязка сегодня уменьшала
      * капитал за каждый прошлый месяц на взносы копилки. Замер на стенде: минус 20 000 в

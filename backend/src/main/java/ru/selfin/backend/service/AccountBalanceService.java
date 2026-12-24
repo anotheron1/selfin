@@ -6,6 +6,8 @@ import org.springframework.transaction.annotation.Transactional;
 import ru.selfin.backend.model.Account;
 import ru.selfin.backend.model.BalanceCheckpoint;
 import ru.selfin.backend.model.FinancialEvent;
+import ru.selfin.backend.model.FundAccountLink;
+import ru.selfin.backend.model.FundTransaction;
 import ru.selfin.backend.model.TargetFund;
 import ru.selfin.backend.model.enums.AccountKind;
 import ru.selfin.backend.model.enums.EventType;
@@ -19,9 +21,11 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 /**
  * Единственное место, где живёт правило «остаток счёта на дату» (спека §4.1).
@@ -31,6 +35,8 @@ import java.util.UUID;
  * чекпоинтами — известное ограничение первой версии (§6) — и переводами в свою копилку (срез 4, п. 6): у
  * перевода адрес есть. Фиктивных операций, чтобы это обойти, не выдумываем: замерший остаток честнее мусора
  * в аналитике.
+ *
+ * <p>Расчёт на много дат берёт {@link #history()}: те же методы, но строки прочитаны один раз (ANO-117).
  *
  * <p>NB: граница окна «что уже внутри якоря» живёт в {@link AnchorWindow} — одно место на
  * три бывших копии (ANO-82 централизовала то, что ANO-23 называла дублированием). Движок
@@ -121,8 +127,7 @@ public class AccountBalanceService {
         FundLinks links = fundLinks();
         List<UUID> funds = links.fundsEverOn(a.getId());
         if (funds.isEmpty()) return BigDecimal.ZERO;
-        return eventRepository.findAllByDeletedFalseAndTypeAndTargetFundIdInAndDateBetween(
-                        EventType.FUND_TRANSFER, funds, anchor.getDate(), t).stream()
+        return transfers(funds, anchor.getDate(), t).stream()
                 .filter(e -> e.getFactAmount() != null && e.getWishlistStatus() == null)
                 .filter(e -> a.getId().equals(links.accountOn(e.getTargetFundId(), e.getDate())))
                 .filter(e -> AnchorWindow.countsTowardBalance(
@@ -159,11 +164,24 @@ public class AccountBalanceService {
 
     /**
      * Сколько денег основной карты лежит в копилках без счёта на дату (Р10-А, ANO-212): сумма их
-     * движений, как её складывал капитал. Копилка на счёте не в счёт за те дни, что была на нём:
-     * её деньги — остаток своего счёта (§3.3).
+     * движений, как её складывал капитал. Ядро вычитает её из свободных строкой «Уже в копилках», прошлые месяцы
+     * «На годы вперёд» — из остатка на конец месяца.
+     *
+     * <p>Копилка, которая в день {@code t} на счёте, не в счёт: её деньги — остаток своего счёта (§3.3), вторая сумма
+     * задвоила бы их. Смотрим историю привязок, а не сегодняшний {@code accountId}: с ним привязка сегодня меняла бы
+     * каждый прошлый месяц (ANO-163). Движение, сделанное в день на счёте, — деньги, ушедшие с карты: отложенными на
+     * карте их нет ни тогда, ни после отвязки (срез 4, п. 6; ANO-262).
+     *
+     * <p><b>Удалённую копилку не отсеивать</b> (ANO-156): её деньги списывает движение в день удаления, а признак
+     * «удалена сейчас» переписал бы прошлые месяцы.
      */
     public BigDecimal envelopesAt(LocalDate t) {
-        return fundTransactionRepository.sumEnvelopeFundsByTransactionDateLessThanEqual(t);
+        FundLinks links = fundLinks();
+        return fundMoves(t).stream()
+                .filter(m -> links.accountOn(m.getFund().getId(), t) == null)
+                .filter(m -> links.accountOn(m.getFund().getId(), m.getTransactionDate()) == null)
+                .map(FundTransaction::getAmount)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
     }
 
     /**
@@ -359,7 +377,7 @@ public class AccountBalanceService {
      */
     private BigDecimal factsDelta(LocalDate from, LocalDateTime fromCreatedAt, LocalDate to) {
         FundLinks links = fundLinks();
-        return eventRepository.findAllByDeletedFalseAndDateBetween(from, to).stream()
+        return facts(from, to).stream()
                 .filter(e -> e.getFactAmount() != null)
                 .filter(e -> e.getWishlistStatus() == null)
                 .filter(e -> AnchorWindow.countsTowardBalance(
@@ -367,5 +385,92 @@ public class AccountBalanceService {
                 .map(e -> AnchorWindow.balanceEffect(e.getType(), e.getFactAmount(), e.isOnCredit(),
                         links.leavesCard(e)))
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
+
+    // ── откуда правило берёт строки: здесь — запросом на дату, в History — из прочитанного ──
+
+    List<FinancialEvent> facts(LocalDate from, LocalDate to) {
+        return eventRepository.findAllByDeletedFalseAndDateBetween(from, to);
+    }
+
+    List<FinancialEvent> transfers(List<UUID> funds, LocalDate from, LocalDate to) {
+        return eventRepository.findAllByDeletedFalseAndTypeAndTargetFundIdInAndDateBetween(
+                EventType.FUND_TRANSFER, funds, from, to);
+    }
+
+    List<FundTransaction> fundMoves(LocalDate to) {
+        return fundTransactionRepository.findAllByDeletedFalseAndTransactionDateLessThanEqual(to);
+    }
+
+    /**
+     * То же правило для расчёта на много дат (ANO-117): счета, остатки, записи и движения копилок читаются один раз,
+     * пятью запросами, и дальше каждая дата берёт строки из памяти. Запрос на каждую дату делал график дороже с каждым
+     * месяцем истории.
+     *
+     * <p>Живёт один расчёт: записанного позже не видит.
+     */
+    public AccountBalanceService history() {
+        return new History(active(), checkpointRepository.findAllByOrderByDateDesc(), linkRepository.findAll(),
+                eventRepository.findAllByDeletedFalseAndFactAmountNotNullAndDateNotNull(), fundTransactionRepository.findAllByDeletedFalse());
+    }
+
+    /**
+     * Меняет только источник строк; что входит в остаток, решают методы выше. Репозиториев нет: метод, который пойдёт в
+     * базу мимо источника, упадёт, дойдя до запроса, а не вернёт графику запросы. {@link #fundBalanceAt} и
+     * {@link #knowsFreeMoneyAt} — такие: на {@code history()} их не зовут.
+     */
+    private static final class History extends AccountBalanceService {
+        private final List<Account> active;
+        private final Map<UUID, List<BalanceCheckpoint>> anchors;
+        private final FundLinks links;
+        private final List<FinancialEvent> facts;
+        private final List<FundTransaction> moves;
+
+        /** {@code checkpoints} — от свежих к старым: порядок запроса решает, какой из двух остатков за день последний. */
+        History(List<Account> active, List<BalanceCheckpoint> checkpoints, List<FundAccountLink> links,
+                List<FinancialEvent> facts, List<FundTransaction> moves) {
+            super(null, null, null, null, null);
+            this.active = active;
+            this.anchors = checkpoints.stream().collect(Collectors.groupingBy(c -> c.getAccount().getId()));
+            this.links = new FundLinks(links, defaultAccount().map(Account::getId).orElse(null));
+            this.facts = facts;
+            this.moves = moves;
+        }
+
+        @Override
+        public List<Account> active() {
+            return active;
+        }
+
+        @Override
+        public Optional<Account> defaultAccount() {
+            return active.stream().filter(Account::isDefaultAccount).findFirst();
+        }
+
+        @Override
+        public Optional<BalanceCheckpoint> anchorAt(Account a, LocalDate t) {
+            return anchors.getOrDefault(a.getId(), List.of()).stream().filter(c -> !c.getDate().isAfter(t)).findFirst();
+        }
+
+        @Override
+        public FundLinks fundLinks() {
+            return links;
+        }
+
+        @Override
+        List<FinancialEvent> facts(LocalDate from, LocalDate to) {
+            return facts.stream().filter(e -> !e.getDate().isBefore(from) && !e.getDate().isAfter(to)).toList();
+        }
+
+        @Override
+        List<FinancialEvent> transfers(List<UUID> funds, LocalDate from, LocalDate to) {
+            return facts(from, to).stream()
+                    .filter(e -> e.getType() == EventType.FUND_TRANSFER && funds.contains(e.getTargetFundId())).toList();
+        }
+
+        @Override
+        List<FundTransaction> fundMoves(LocalDate to) {
+            return moves.stream().filter(m -> !m.getTransactionDate().isAfter(to)).toList();
+        }
     }
 }

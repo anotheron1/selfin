@@ -2,6 +2,7 @@ package ru.selfin.backend.service;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import ru.selfin.backend.dto.capital.CapitalTrajectoryDto;
 import ru.selfin.backend.model.Account;
 import ru.selfin.backend.model.BalanceCheckpoint;
 import ru.selfin.backend.model.CapitalItem;
@@ -26,6 +27,7 @@ import java.time.ZoneId;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -236,6 +238,82 @@ class CapitalServiceDebtTest {
         assertThat(service.linkedDebtsAt(TODAY).get(0).remaining()).as("не обновляли").isEqualByComparingTo("10000");
         anchor(TODAY, VALUED);
         assertThat(service.linkedDebtsAt(TODAY).get(0).remaining()).as("в день оценки").isEqualByComparingTo("10000");
+    }
+
+    // ── ANO-117: путь капитала считает те же числа по строкам, прочитанным один раз ──
+
+    @Test
+    @DisplayName("ANO-117: у каждой точки пути — своя оценка, платежи по эту дату и брони, снятые обновлением на неё")
+    void trajectory_debtOfEachDate() {
+        stubDebt("0");
+        LocalDate octEnd = LocalDate.of(2026, 10, 31), novEnd = LocalDate.of(2026, 11, 30), decEnd = LocalDate.of(2026, 12, 31);
+        LocalDate revalued = LocalDate.of(2026, 11, 30);
+        List<CapitalSnapshotProjection> all = List.of(
+                valuation(item, CapitalItemKind.LIABILITY, 5_000, revalued), valuation(item, CapitalItemKind.LIABILITY, 7_777, revalued),
+                valuation(item, CapitalItemKind.LIABILITY, 10_000, VALUED),
+                valuation(UUID.randomUUID(), CapitalItemKind.ASSET, 90_000, novEnd));
+        when(revRepo.findLiveValuations()).thenReturn(all);
+        when(balances.history()).thenReturn(balances);
+        when(balances.accountsBalanceAt(any())).thenReturn(BigDecimal.valueOf(1_000));
+        when(balances.semiLiquidAt(any())).thenReturn(BigDecimal.valueOf(200));
+        when(balances.creditDebtAt(any(LocalDate.class))).thenReturn(BigDecimal.valueOf(30));
+        anchor(octEnd, LocalDate.of(2026, 10, 25));
+        anchor(novEnd, LocalDate.of(2026, 10, 25));
+        anchor(TODAY, TODAY);
+        anchor(decEnd, TODAY);
+        bookings(booking(LocalDate.of(2026, 10, 25), "100"), booking(LocalDate.of(2026, 10, 26), "900"),
+                booking(LocalDate.of(2026, 12, 1), "50"));
+        when(eventRepo.findRuleFactPayments(Set.of(rule), VALUED, decEnd)).thenReturn(List.of(
+                payment(octEnd, "400"), payment(LocalDate.of(2026, 11, 1), "3000"), payment(LocalDate.of(2026, 12, 3), "7")));
+        when(eventRepo.findRulePlanPayments(Set.of(rule), VALUED, decEnd)).thenReturn(List.of(
+                payment(LocalDate.of(2026, 10, 20), "20")));
+
+        List<CapitalTrajectoryDto.Point> points = service.trajectory(LocalDate.of(2026, 9, 1), decEnd).points();
+
+        assertThat(points).extracting(CapitalTrajectoryDto.Point::date)
+                .containsExactly(LocalDate.of(2026, 9, 30), octEnd, novEnd, decEnd, TODAY);
+        assertThat(points).extracting(p -> p.liabilities().intValueExact()).containsExactly(
+                30,                        // оценки ещё нет — только карты
+                10_000 - 400 - 20 - 100 + 30,   // запись дня точки, факт на строке и бронь по день обновления
+                5_000 + 30,                // новая оценка: прежние платежи уже в ней, из двух за день — первая в списке
+                5_000 - 50 - 7 + 30, 5_000 - 50 - 7 + 30);
+        assertThat(points).extracting(p -> p.assets().intValueExact()).containsExactly(0, 0, 90_000, 90_000, 90_000);
+        assertThat(points).allSatisfy(p -> {
+            assertThat(p.liquid()).isEqualByComparingTo("1200");
+            assertThat(p.capital()).isEqualByComparingTo(p.liquid().add(p.assets()).subtract(p.liabilities()));
+        });
+        verify(revRepo, never()).snapshotAt(any());
+        verify(eventRepo).findOverdueMandatoryExpenses(any(), any());
+    }
+
+    @Test
+    @DisplayName("ANO-117: изменение капитала — против месяца, квартала и года назад, по капиталу целиком")
+    void summary_deltas_monthQuarterYearAgo() {
+        UUID flat = UUID.randomUUID();
+        List<CapitalSnapshotProjection> now = List.of(valuation(flat, CapitalItemKind.ASSET, 1_000, TODAY)),
+                month = List.of(valuation(flat, CapitalItemKind.ASSET, 900, TODAY.minusMonths(1))),
+                quarter = List.of(valuation(flat, CapitalItemKind.ASSET, 700, TODAY.minusMonths(3))),
+                year = List.of(valuation(flat, CapitalItemKind.ASSET, 400, TODAY.minusYears(1)));
+        when(revRepo.snapshotAt(TODAY)).thenReturn(now);
+        when(revRepo.snapshotAt(TODAY.minusMonths(1))).thenReturn(month);
+        when(revRepo.snapshotAt(TODAY.minusMonths(3))).thenReturn(quarter);
+        when(revRepo.snapshotAt(TODAY.minusYears(1))).thenReturn(year);
+        when(balances.accountsBalanceAt(any())).thenReturn(BigDecimal.TEN);
+        when(balances.semiLiquidAt(any())).thenReturn(BigDecimal.ZERO);
+        when(balances.creditDebtAt(any(LocalDate.class))).thenReturn(BigDecimal.ZERO);
+
+        var deltas = service.summary().deltas();
+
+        assertThat(deltas.month()).isEqualByComparingTo("100");
+        assertThat(deltas.quarter()).isEqualByComparingTo("300");
+        assertThat(deltas.year()).isEqualByComparingTo("600");
+    }
+
+    private static CapitalSnapshotProjection valuation(UUID item, CapitalItemKind kind, long value, LocalDate valuedAt) {
+        CapitalSnapshotProjection snap = snapshot(item, valuedAt);
+        when(snap.getKind()).thenReturn(kind);
+        when(snap.getValue()).thenReturn(BigDecimal.valueOf(value));
+        return snap;
     }
 
     /** Обновление остатка основной, последнее на дату {@code at}. */
