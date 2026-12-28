@@ -11,7 +11,7 @@
 - **План и факт.** Частичные оплаты плана, сверка с банковским остатком, повторяющиеся платежи, копилки на общей карте и на отдельных счетах, капитал.
 - **MCP-сервер.** Подключает к Selfin внешних ИИ-ассистентов: пятнадцать инструментов, чтение прогноза и запись плана и трат после подтверждения человеком.
 
-Чего в продукте нет намеренно: бюджетов и лимитов по категориям, оценок «вы много тратите». Правила продукта — [`2026-09-01-product-rules.md`](docs/superpowers/specs/2026-09-01-product-rules.md).
+Чего в продукте нет намеренно: бюджетов и лимитов по категориям, оценок «вы много тратите». Правила продукта — [`product-rules.md`](docs/product-rules.md).
 
 ## Архитектура
 
@@ -60,9 +60,9 @@ flowchart LR
 3. [`TwoPeopleIsolationIT.java`](backend/src/test/java/ru/selfin/backend/TwoPeopleIsolationIT.java) — изоляция как инвариант на всех маршрутах.
 4. [`mcp/`](mcp/) и [`EntryDraftService.java`](backend/src/main/java/ru/selfin/backend/service/EntryDraftService.java) — запись из ИИ-ассистента в две фазы, сериализуемая транзакция и блокировка на человека.
 5. [`ci.yml`](.github/workflows/ci.yml) (джоба `migrations`) и [`ci-migrations.sh`](tools/ci-migrations.sh) — миграции на данных старой версии.
-6. [`02-system-design.md`](docs/specs/02-system-design.md) — устройство целиком: компоненты, изоляция людей, расчёт «Свободно», запись из MCP, копии и CI, со ссылками на код.
+6. [`system-design.md`](docs/system-design.md) — устройство целиком: компоненты, изоляция людей, расчёт «Свободно», запись из MCP, копии и CI, со ссылками на код.
 
-Процесс — [правила продукта](docs/superpowers/specs/2026-09-01-product-rules.md) и, например, [ретроспектива спринта](docs/superpowers/specs/2026-09-26-sprint-retro.md).
+Документы — с [`docs/README.md`](docs/README.md): концепция, модель расчёта, правила продукта, решения. Процесс — [цикл разработки](docs/ai-sdlc.md) и, например, [ретроспектива спринта](docs/superpowers/specs/2026-09-26-sprint-retro.md).
 
 ## Известные ограничения
 
