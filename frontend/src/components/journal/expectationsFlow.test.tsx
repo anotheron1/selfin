@@ -350,15 +350,19 @@ const { default: QuickAddModal } = await import('../Fab');
 const { default: EventCard } = await import('./EventCard');
 const { UNDO_TOAST_MS } = await import('../UndoToast');
 const { latestAllowedIso } = await import('../../lib/factDate');
+const { addMonths } = await import('../../lib/quickAdd');
 
 const TODAY = latestAllowedIso(new Date());
 const [NOW_Y, NOW_M] = TODAY.split('-').map(Number);
 const ym = (y: number, m: number, d: number) => `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
 
+/** Конец срока — всегда позже сегодня, как у бэка: 28-е число месяца с 29-го оказывалось в прошлом. */
+const TERM_END = addMonths(TODAY, 1);
+
 const POCKET: PocketResponse = {
     pocket: 50000, currentBalance: 60000, buffer: 0, checkpointDate: ym(NOW_Y, NOW_M, 1),
-    horizon: { type: 'NEXT_INCOME', endDate: ym(NOW_Y, NOW_M, 28), label: 'до зарплаты', fallback: false },
-    minPoint: { date: ym(NOW_Y, NOW_M, 28), balance: 50000, drivenBy: null },
+    horizon: { type: 'NEXT_INCOME', endDate: TERM_END, label: 'до зарплаты', fallback: false },
+    minPoint: { date: TERM_END, balance: 50000, drivenBy: null },
     minPointWithForecast: null, breakdown: [],
     trajectory: [{ date: TODAY, balance: 50000, income: 0, expense: 0, balanceWithForecast: null, items: [] }],
     wishlistCandidates: [], upcoming: [], pocketAfterCreditRestore: null, pocketWithDeposits: null,
