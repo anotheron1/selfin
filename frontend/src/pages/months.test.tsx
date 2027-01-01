@@ -147,13 +147,21 @@ describe('«Год» клетками (п. 16)', () => {
 describe('экран', () => {
     const html = render(<Months />);
 
-    it('открывается на «6 мес» столбцами, окно кончается текущим месяцем', () => {
-        expect(html).toMatch(/checked="" value="6m"/);
-        expect(html).toMatch(/checked="" value="bars"/);
-        const now = new Date();
-        const end = now.toLocaleDateString('ru-RU', { month: 'long' });
-        expect(text(html)).toContain(`${end} ${now.getFullYear()}`);
-        expect(text(html)).toContain('Загрузка...');
+    // «Сегодня» — подставное: с января по май окно начинается в прошлом году и подписано короткими именами.
+    it.each([
+        ['2026-11-30', 'июнь – ноябрь 2026'],
+        ['2027-01-02', 'авг. 2026 – янв. 2027'],
+    ])('открывается на «6 мес» столбцами, окно кончается текущим месяцем (%s)', (today, title) => {
+        vi.useFakeTimers({ now: new Date(`${today}T12:00:00`), toFake: ['Date'] });
+        try {
+            const at = render(<Months />);
+            expect(at).toMatch(/checked="" value="6m"/);
+            expect(at).toMatch(/checked="" value="bars"/);
+            expect(text(at)).toContain(title);
+            expect(text(at)).toContain('Загрузка...');
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     it('опись: период «3 мес · 6 мес · Год» и два вида (функция 2, решение 69)', () => {
